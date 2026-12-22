@@ -31,8 +31,8 @@ It checks for Apple's developer tools and Ollama, downloads a small AI model, in
 Needs macOS on Apple Silicon or Intel, Xcode Command Line Tools (`xcode-select --install`) and [Ollama](https://ollama.com/download).
 
 ```bash
-ollama pull qwen2.5:7b        # text model (reads documents)
-ollama pull qwen2.5vl:7b      # optional vision model (reads images and screenshots)
+ollama pull qwen2.5:3b        # text model (names files)
+ollama pull qwen2.5vl:3b      # optional vision model (photos with no text in them)
 git clone https://github.com/GetSakD/muru-organizer.git
 cd muru-organizer
 ./install.sh
@@ -47,12 +47,21 @@ muru-organize run --dry-run   # preview: shows new names, moves nothing
 muru-organize run             # organize now
 muru-organize undo            # put the last batch back
 muru-organize history         # list past batches
+muru-organize update          # check GitHub for a newer version now
 muru-organize status          # models in use, files waiting
-muru-organize-auto on         # run every 15 min and whenever Downloads/Desktop change
+muru-organize-auto on         # run when Downloads/Desktop change, and every 15 min
 muru-organize-auto off
 ```
 
 (`muru-organize` lives in `~/.local/bin`; add it to your PATH or call `~/.local/bin/muru-organize`.)
+
+## Updates
+
+In automatic mode the app checks this repo every 7 days. If `VERSION` in `organizer.py` on `main` is higher than the installed one, it downloads the new script, checks that it starts, and swaps it in. The old one is kept as `organizer.previous.py`. Set `"auto_update": false` in the settings to turn this off.
+
+Only `organizer.py` updates itself. Changes to `install.sh`, `launcher.c` or `ocr.swift` need the install command run again.
+
+Releasing: change the code, raise `VERSION`, push to `main`.
 
 ## Settings
 

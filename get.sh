@@ -2,6 +2,9 @@
 # One-line installer:
 #   curl -fsSL https://raw.githubusercontent.com/GetSakD/muru-organizer/main/get.sh | bash
 set -euo pipefail
+
+# Everything is in a function so bash reads the whole script before running any of it.
+main() {
 REPO="GetSakD/muru-organizer"
 echo "==> Installing Muru Organizer"
 
@@ -16,7 +19,7 @@ fi
 if ! command -v ollama >/dev/null 2>&1 && [[ ! -d /Applications/Ollama.app ]]; then
   if command -v brew >/dev/null 2>&1; then
     echo "==> Installing Ollama (free local AI)"
-    brew install --cask ollama
+    brew install --cask ollama-app
   else
     echo "==> Ollama is needed. Download it from https://ollama.com/download, open it once, then run this command again."
     open "https://ollama.com/download"
@@ -43,3 +46,6 @@ open "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles" 
 echo
 echo "Then preview what it would do:   ~/.local/bin/muru-organize run --dry-run"
 echo "Turn on automatic mode:         ~/.local/bin/muru-organize-auto on"
+}
+
+main "$@" </dev/null

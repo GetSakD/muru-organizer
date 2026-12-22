@@ -1,0 +1,30 @@
+name: bench
+on: [push]
+permissions:
+  contents: read
+jobs:
+  bench:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          git fetch --depth=1 origin main && git show FETCH_HEAD:organizer.py > /tmp/old.py
+          ./install.sh
+          brew install ollama && (nohup ollama serve >/tmp/ollama.log 2>&1 &) ; sleep 5
+          ollama pull qwen2.5:3b
+      - run: |
+          PY="$HOME/Library/Application Support/Muru Organizer/venv/bin/python3"
+          make() { D=$1; mkdir -p $D/Downloads
+            for t in "Midterm 2 study guide for CSS 142 Java: arrays loops methods" "Chase checking account statement November 2026 ending balance 812.44" "Resume: software engineering intern, Java, Python, Flutter" "STMATH 207 worksheet: Laplace transform of initial value problems" "Lease agreement for apartment 4B between landlord and tenant" "Recipe: chicken biryani, basmati rice, yogurt, saffron"; do
+              n=$((n+1)); { for i in $(seq 1 40); do echo "$t. Section $i."; done; } > "$D/Downloads/download ($n).txt"; done
+            echo "Canvas Calculus III Quiz 4 Results score 18 out of 20" > w.txt; qlmanage -t -s 900 -o . w.txt >/dev/null
+            cp w.txt.png "$D/Downloads/Screenshot 2026-12-01 at 9.41.03 AM.png"
+            echo z > "$D/Downloads/Blender-4.3.dmg"; echo z > "$D/Downloads/assets.zip"; echo z > "$D/Downloads/song.mp3"
+            touch -t 202612010900 $D/Downloads/*; }
+          make /tmp/h1; make /tmp/h2; sleep 25
+          mkdir -p "/tmp/h2/Library/Application Support/Muru Organizer"
+          cp "$HOME/Library/Application Support/Muru Organizer/muru-ocr" "/tmp/h2/Library/Application Support/Muru Organizer/"
+          ollama run qwen2.5:3b hi >/dev/null
+          echo OLD; time HOME=/tmp/h1 "$PY" /tmp/old.py run
+          echo NEW; time HOME=/tmp/h2 "$PY" organizer.py run

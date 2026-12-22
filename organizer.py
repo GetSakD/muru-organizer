@@ -6,6 +6,8 @@ Commands:
   organizer.py undo [--batch ID | --all]     put files back (default: last batch)
   organizer.py history                       list past batches
   organizer.py status                        show config, Ollama models, pending files
+  organizer.py update                        check GitHub for a newer version now
+  organizer.py version                       print the version
 
 Safety rules (always on):
   * never deletes or overwrites anything; name clashes get " (2)", " (3)" ...
@@ -17,20 +19,24 @@ Safety rules (always on):
 """
 import argparse
 import base64
+import concurrent.futures
 import datetime as dt
 import fcntl
 import json
 import os
-import plistlib
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 import uuid
 import zipfile
+
+VERSION = "1.1.0"  # raise this on every release: installed copies update when it goes up
+UPDATE_URL = "https://raw.githubusercontent.com/GetSakD/muru-organizer/main/organizer.py"
 
 HOME = os.path.expanduser("~")
 APP_DIR = os.path.join(HOME, "Library", "Application Support", "Muru Organizer")
@@ -38,6 +44,9 @@ CONFIG_PATH = os.path.join(APP_DIR, "config.json")
 JOURNAL_PATH = os.path.join(APP_DIR, "journal.jsonl")
 LOG_PATH = os.path.join(APP_DIR, "organizer.log")
 LOCK_PATH = os.path.join(APP_DIR, ".lock")
+STATE_PATH = os.path.join(APP_DIR, "state.json")
+KEEP_PATH = os.path.join(APP_DIR, "keep.json")
+OCR_PATH = os.path.join(APP_DIR, "muru-ocr")
 
 DEFAULT_CONFIG = {
     "destination": "~/Organized",
@@ -52,8 +61,11 @@ DEFAULT_CONFIG = {
     "ollama_url": "http://127.0.0.1:11434",
     "text_model": "auto",
     "vision_model": "auto",
-    "min_age_seconds": 180,
+    "min_age_seconds": 20,
     "max_files_per_run": 150,
+    "parallel": 3,
+    "auto_update": True,
+    "update_every_days": 7,
     # optional: your classes, so school files land in one folder per course
     # e.g. {"CSS 142": "Java Programming", "MATH 126": "Calculus III"}
     "my_courses": {},
@@ -79,6 +91,10 @@ SKIP_EXT = {
     ".crdownload", ".part", ".download", ".partial", ".tmp", ".opdownload",
     ".icloud", ".lnk", ".ds_store", ".localized", ".swp", ".lock",
 }
+# project files: moving these would break whatever they belong to
+SKIP_NAMES = {"package.json", "package-lock.json", "yarn.lock", "makefile", "dockerfile",
+              "docker-compose.yml", "requirements.txt", "pubspec.yaml", "podfile", "gemfile",
+              "cargo.toml", "go.mod", "pyproject.toml", "cmakelists.txt"}
 # bundles / packages that look like files to users but are folders on disk
 PACKAGE_EXT = {".app", ".photoslibrary", ".musiclibrary", ".band", ".logicx",
                ".fcpbundle", ".rtfd", ".pages", ".numbers", ".key", ".imovielibrary",
@@ -96,6 +112,8 @@ CODE_EXT = {".py", ".java", ".js", ".ts", ".c", ".cpp", ".h", ".swift", ".dart",
 INSTALLER_EXT = {".dmg", ".pkg", ".mpkg", ".exe", ".msi", ".apk", ".ipa"}
 ARCHIVE_EXT = {".zip", ".rar", ".7z", ".tar", ".gz", ".tgz", ".bz2", ".xz"}
 BLENDER_EXT = {".blend", ".blend1", ".fbx", ".obj", ".stl", ".glb", ".gltf", ".usdz", ".3mf", ".dwg", ".f3d"}
+# the file type already says where these go, and there is no text inside to read
+NO_AI_EXT = AUDIO_EXT | INSTALLER_EXT | ARCHIVE_EXT | BLENDER_EXT
 DESIGN_EXT = {".psd", ".ai", ".svg", ".fig", ".sketch", ".xd", ".indd", ".eps", ".afdesign"}
 
 
@@ -113,13 +131,30 @@ def load_config():
     cfg = dict(DEFAULT_CONFIG)
     if os.path.exists(CONFIG_PATH):
         with open(CONFIG_PATH, encoding="utf-8") as f:
-            cfg.update(json.load(f))
+            saved = json.load(f)
+        if saved.get("min_age_seconds") == 180:  # the old default, before 1.1
+            saved.pop("min_age_seconds")
+        cfg.update(saved)
     else:
         with open(CONFIG_PATH, "w", encoding="utf-8") as f:
             json.dump(DEFAULT_CONFIG, f, indent=2)
     cfg["destination"] = os.path.expanduser(cfg["destination"])
     cfg["watch_folders"] = [os.path.expanduser(p) for p in cfg["watch_folders"]]
     return cfg
+
+
+def read_json(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def write_json(path, data):
+    with open(path + ".new", "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2)
+    os.replace(path + ".new", path)
 
 
 def ext_of(path):
@@ -152,8 +187,12 @@ def file_date(path):
 
 
 # ----------------------------------------------------------------- scanning
-def candidates(cfg):
-    """Yield loose top-level files that are safe to organize."""
+def candidates(cfg, too_new=None):
+    """Yield loose top-level files that are safe to organize.
+
+    Files that changed seconds ago are skipped, and added to too_new if given.
+    """
+    keep = read_json(KEEP_PATH)
     dest = os.path.realpath(cfg["destination"])
     now = time.time()
     seen = set()
@@ -176,16 +215,20 @@ def candidates(cfg):
             if e.is_symlink() or not e.is_file(follow_symlinks=False):
                 continue  # folders, packages, aliases-as-links: left alone
             ext = ext_of(e.name)
-            if ext in SKIP_EXT or ext in PACKAGE_EXT:
+            if ext in SKIP_EXT or ext in PACKAGE_EXT or e.name.lower() in SKIP_NAMES:
                 continue
             try:
                 st = e.stat(follow_symlinks=False)
             except OSError:
                 continue
-            if now - st.st_mtime < cfg["min_age_seconds"]:
-                continue  # still being written / downloaded
             if st.st_size == 0:
                 continue
+            if keep.get(p) == st.st_size:
+                continue  # the user undid this one, so leave it where it is
+            if now - max(st.st_mtime, st.st_ctime) < cfg["min_age_seconds"]:
+                if too_new is not None:
+                    too_new.append(p)
+                continue  # still being written / downloaded
             # skip Finder alias files
             if ext == "" and mdls(p, "kMDItemKind") in ("Alias",):
                 continue
@@ -193,7 +236,7 @@ def candidates(cfg):
 
 
 # ----------------------------------------------------------------- reading content
-def read_text(path, limit=3500):
+def read_text(path, limit=1800):
     ext = ext_of(path)
     try:
         if ext in TEXT_EXT:
@@ -223,7 +266,7 @@ def read_pdf(path, limit):
         from pypdf import PdfReader  # installed into the app's venv
         r = PdfReader(path)
         text = ""
-        for page in r.pages[:4]:
+        for page in r.pages[:2]:
             text += (page.extract_text() or "") + "\n"
             if len(text) > limit:
                 break
@@ -247,6 +290,17 @@ def read_ooxml(path, pattern, limit):
             if sum(map(len, parts)) > limit:
                 break
     return "\n".join(parts)[:limit]
+
+
+def ocr_text(path, limit=1800):
+    """Read the words in an image with Apple's built-in text recognition."""
+    if not os.path.exists(OCR_PATH):
+        return ""
+    try:
+        out = subprocess.run([OCR_PATH, path], capture_output=True, text=True, timeout=30).stdout
+        return out.strip()[:limit]
+    except Exception:
+        return ""
 
 
 def image_b64(path):
@@ -277,36 +331,59 @@ def image_b64(path):
 
 # ----------------------------------------------------------------- ollama
 def ollama_models(cfg):
+    """Installed models as {name: size in bytes}. Empty if Ollama isn't running."""
     try:
         with urllib.request.urlopen(cfg["ollama_url"] + "/api/tags", timeout=5) as r:
-            return [m["name"] for m in json.load(r).get("models", [])]
+            return {m["name"]: m.get("size", 0) for m in json.load(r).get("models", [])}
     except Exception:
-        return []
+        return {}
+
+
+def wake_ollama(cfg):
+    """Open Ollama in the background if it isn't running. Returns its models."""
+    models = ollama_models(cfg)
+    if models:
+        return models
+    subprocess.run(["open", "-g", "-a", "Ollama"], capture_output=True)
+    for _ in range(15):
+        time.sleep(2)
+        models = ollama_models(cfg)
+        if models:
+            break
+    return models
 
 
 VISION_HINTS = ("llava", "vision", "-vl", "vl:", "gemma3", "moondream", "minicpm-v", "bakllava", "qwen2.5vl", "llama4", "mistral-small3")
-TEXT_PREF = ("qwen3", "qwen2.5", "llama3.2", "llama3.1", "gemma3", "mistral", "phi4", "phi3", "llama3")
+TEXT_PREF = ("qwen2.5:", "gemma3:", "llama3.2:", "qwen3:", "llama3.1:", "mistral", "phi4", "phi3", "llama3")
+SMALL_MODEL = (1.2e9, 4e9)  # about 2B to 4B parameters: quick, and enough for naming files
 
 
 def pick_models(cfg, models):
     text = cfg["text_model"]
     vision = cfg["vision_model"]
-    usable = [m for m in models if "embed" not in m]
+    usable = [m for m in models if "embed" not in m.lower()]
     if vision == "auto":
-        vision = next((m for m in usable if any(h in m.lower() for h in VISION_HINTS)), None)
+        eyes = [m for m in usable if any(h in m.lower() for h in VISION_HINTS)]
+        vision = min(eyes, key=lambda m: models[m]) if eyes else None
     if text == "auto":
-        text = None
-        for pref in TEXT_PREF:
-            text = next((m for m in usable if m.lower().startswith(pref)), None)
-            if text:
-                break
-        text = text or vision or (usable[0] if usable else None)
+        known = [m for pref in TEXT_PREF for m in usable if m.lower().startswith(pref)]
+        small = [m for m in known if SMALL_MODEL[0] <= models[m] <= SMALL_MODEL[1]]
+        if small:
+            text = small[0]
+        elif known:
+            text = min(known, key=lambda m: (models[m] < SMALL_MODEL[0], models[m]))
+        else:
+            text = vision or (usable[0] if usable else None)
     return text, vision
 
 
 def ask_ollama(cfg, model, prompt, image=None):
-    body = {"model": model, "prompt": prompt, "stream": False, "format": "json",
-            "options": {"temperature": 0.1}, "think": False}
+    schema = {"type": "object", "required": ["category", "subfolder", "title"],
+              "properties": {"category": {"type": "string", "enum": cfg["categories"]},
+                             "subfolder": {"type": "string"}, "title": {"type": "string"}}}
+    body = {"model": model, "prompt": prompt, "stream": False, "format": schema,
+            "keep_alive": "10m", "think": False,
+            "options": {"temperature": 0.1, "num_predict": 120, "num_ctx": 4096}}
     if image:
         body["images"] = [image]
     req = urllib.request.Request(cfg["ollama_url"] + "/api/generate",
@@ -373,11 +450,13 @@ def clean_folder(name):
 
 
 def decide(cfg, path, text_model, vision_model):
-    """Return (category, subfolder or None, title, date)."""
+    """Return (category, subfolder or None, title, date), or None if the AI failed on it."""
     name = os.path.basename(path)
     ext = ext_of(path)
     fallback_cat = guess_category(path)
     date = file_date(path)
+    if ext in NO_AI_EXT:
+        return fallback_cat, None, clean_title(os.path.splitext(name)[0]) or "Untitled", date
     where_from = mdls(path, "kMDItemWhereFroms") or []
     if isinstance(where_from, str):
         where_from = [where_from]
@@ -392,31 +471,26 @@ def decide(cfg, path, text_model, vision_model):
     image = None
     content = ""
     if ext in IMAGE_EXT or ext in VIDEO_EXT:
-        if vision_model:
-            image = image_b64(path)
-            model = vision_model if image else text_model
+        if ext in IMAGE_EXT:
+            content = ocr_text(path)
+        if len(content) < 40:  # hardly any words in it, so it has to be looked at
+            image = image_b64(path) if vision_model else None
+            model = vision_model if image else None
     else:
         content = read_text(path)
 
     if not model:
-        return fallback_cat, None, clean_title(os.path.splitext(name)[0]), date
+        return fallback_cat, None, clean_title(os.path.splitext(name)[0]) or "Untitled", date
 
     if content:
-        about = "File contents (start):\n" + content
+        about = ("Words in the image:\n" if ext in IMAGE_EXT else "File contents (start):\n") + content
     elif image:
         about = "An image of the file is attached."
     else:
         about = "Contents not readable; go by the name and type."
     courses = "; ".join(f"{k} = {v}" for k, v in cfg["my_courses"].items()) or "unknown"
+    # The rules come first and never change, so Ollama can reuse them from file to file.
     prompt = f"""You organize files on a person's Mac. Pick a folder and write a clear, detailed file name.
-
-Current file name: {name}
-File type: {ext or 'unknown'}
-Size: {os.path.getsize(path)} bytes
-Downloaded from: {', '.join(where_from[:2]) or 'unknown'}
-Date: {date.isoformat()}
-The person's current classes (if a student): {courses}
-{about}
 
 Rules:
 - "category" must be exactly one of: {', '.join(cfg['categories'])}.
@@ -424,13 +498,20 @@ Rules:
 - "title" is a detailed, human-readable name in Title Case, topic first, 3 to 10 words, no date, no file extension, no underscores. Example: "CSS 142 Midterm 2 Study Guide", "Chase Bank Statement November", "Diff Eq Laplace Transform Worksheet Key".
 - Keep any real meaningful info from the old name (assignment numbers, versions, people's names). Drop junk like "IMG_4821", "download (3)", "Untitled", random ids.
 - If you are not sure what it is, keep the title close to the old name.
+- Answer only with JSON: {{"category": "...", "subfolder": "...", "title": "..."}}
 
-Answer only with JSON: {{"category": "...", "subfolder": "...", "title": "..."}}"""
+The person's current classes (if a student): {courses}
+
+Current file name: {name}
+File type: {ext or 'unknown'}
+Downloaded from: {', '.join(where_from[:2])[:300] or 'unknown'}
+Date: {date.isoformat()}
+{about}"""
     try:
         ans = ask_ollama(cfg, model, prompt, image)
     except Exception as ex:
-        log(f"Ollama failed on {name}: {ex}")
-        ans = {}
+        log(f"left {name} alone, Ollama failed on it: {ex}")
+        return None
 
     cat = ans.get("category")
     if cat not in cfg["categories"]:
@@ -443,17 +524,17 @@ Answer only with JSON: {{"category": "...", "subfolder": "...", "title": "..."}}
     return cat, sub, title, date
 
 
-def unique_path(folder, base, ext):
+def unique_path(folder, base, ext, taken=()):
     candidate = os.path.join(folder, base + ext)
     n = 2
-    while os.path.exists(candidate):
+    while os.path.exists(candidate) or candidate in taken:
         candidate = os.path.join(folder, f"{base} ({n}){ext}")
         n += 1
     return candidate
 
 
 # ----------------------------------------------------------------- run / undo
-def run(dry_run=False, limit=None):
+def run(dry_run=False, limit=None, auto=False):
     cfg = load_config()
     lock = open(LOCK_PATH, "w")
     try:
@@ -461,42 +542,130 @@ def run(dry_run=False, limit=None):
     except BlockingIOError:
         log("another run is already going; skipping")
         return []
-    models = ollama_models(cfg)
-    text_model, vision_model = pick_models(cfg, models)
-    if not models:
-        log("Ollama is not running; using file type rules only (names stay close to the originals)")
-    files = list(candidates(cfg))[: (limit or cfg["max_files_per_run"])]
+    if not auto:
+        return organize(cfg, list(candidates(cfg)), dry_run, limit)
+
+    # Automatic mode starts the moment a file lands, so wait for new files to finish.
+    results = []
+    for _ in range(6):
+        too_new = []
+        files = list(candidates(cfg, too_new))
+        if files:
+            results += organize(cfg, files, auto=True)
+        if not too_new:
+            break
+        time.sleep(cfg["min_age_seconds"] + 1)
+    if cfg["auto_update"]:
+        update(cfg)
+    return results
+
+
+def organize(cfg, files, dry_run=False, limit=None, auto=False):
+    files = files[: (limit or cfg["max_files_per_run"])]
     if not files:
         log("nothing to organize")
         return []
+    started = time.time()
+    models = wake_ollama(cfg)
+    text_model, vision_model = pick_models(cfg, models)
+    if not models:
+        if auto:
+            log("Ollama is not running; will try again later")
+            return []
+        log("Ollama is not running; using file type rules only (names stay close to the originals)")
     batch = dt.datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4]
     log(f"{'PREVIEW' if dry_run else 'RUN'} {batch}: {len(files)} files, text model={text_model}, vision model={vision_model}")
     results = []
-    for src in files:
-        if not os.path.exists(src):
-            continue
-        cat, sub, title, date = decide(cfg, src, text_model, vision_model)
-        folder = os.path.join(cfg["destination"], cat, *( [sub] if sub else []))
-        ext = os.path.splitext(src)[1]
-        ext = ext.lower() if ext.lower() in IMAGE_EXT | VIDEO_EXT | {".pdf", ".docx", ".txt"} else ext
-        base = f"{title} {date.isoformat()}"
-        if dry_run:
-            dst = os.path.join(folder, base + ext)
-        else:
-            os.makedirs(folder, exist_ok=True)
-            dst = unique_path(folder, base, ext)
-            if os.path.exists(dst):
+    taken = set()
+
+    def decide_safely(src):
+        try:
+            return decide(cfg, src, text_model, vision_model)
+        except Exception as ex:
+            log(f"left {os.path.basename(src)} alone: {ex}")
+            return None
+
+    # Reading and naming happen side by side; the moves happen one at a time, in order.
+    with concurrent.futures.ThreadPoolExecutor(max(1, int(cfg["parallel"]))) as pool:
+        for src, decision in zip(files, pool.map(decide_safely, files)):
+            if not decision or not os.path.exists(src):
                 continue
-            os.rename(src, dst) if os.stat(src).st_dev == os.stat(folder).st_dev else shutil.move(src, dst)
-            with open(JOURNAL_PATH, "a", encoding="utf-8") as j:
-                j.write(json.dumps({"batch": batch, "time": time.time(), "from": src, "to": dst}) + "\n")
-        rel_from = src.replace(HOME, "~")
-        rel_to = dst.replace(HOME, "~")
-        log(f"  {rel_from}  ->  {rel_to}")
-        results.append({"from": src, "to": dst})
-    if not dry_run:
+            cat, sub, title, date = decision
+            folder = os.path.join(cfg["destination"], cat, *([sub] if sub else []))
+            ext = os.path.splitext(src)[1]
+            ext = ext.lower() if ext.lower() in IMAGE_EXT | VIDEO_EXT | {".pdf", ".docx", ".txt"} else ext
+            dst = unique_path(folder, f"{title} {date.isoformat()}", ext, taken)
+            taken.add(dst)
+            if not dry_run:
+                try:
+                    os.makedirs(folder, exist_ok=True)
+                    # written first, so a crash can never leave a move that undo doesn't know about
+                    with open(JOURNAL_PATH, "a", encoding="utf-8") as j:
+                        j.write(json.dumps({"batch": batch, "time": time.time(), "from": src, "to": dst}) + "\n")
+                    shutil.move(src, dst)
+                except OSError as ex:
+                    log(f"could not move {os.path.basename(src)}: {ex}")
+                    continue
+            log(f"  {src.replace(HOME, '~')}  ->  {dst.replace(HOME, '~')}")
+            results.append({"from": src, "to": dst})
+    took = time.time() - started
+    log(f"{len(results)} files in {took:.1f}s ({took / len(files):.1f}s each)")
+    if results and not dry_run:
         notify(f"Organized {len(results)} file{'s' if len(results) != 1 else ''}")
     return results
+
+
+# ----------------------------------------------------------------- updates
+def version_tuple(v):
+    return tuple(int(n) for n in v.split("."))
+
+
+def update(cfg, force=False):
+    """Install a newer organizer.py from GitHub, at most once every update_every_days.
+
+    Only this script is replaced. The .app around it stays the same, so macOS
+    keeps its Full Disk Access.
+    """
+    state = read_json(STATE_PATH)
+    now = time.time()
+    if not force:
+        if now - state.get("last_check", 0) < cfg["update_every_days"] * 86400:
+            return False
+        if now - state.get("last_try", 0) < 6 * 3600:
+            return False  # offline or GitHub was down; don't ask on every run
+    state["last_try"] = now
+    write_json(STATE_PATH, state)
+    me = os.path.join(APP_DIR, "organizer.py")
+    new = os.path.join(APP_DIR, "organizer.new.py")
+    try:
+        # curl uses the Mac's own certificates; some Python installs have none
+        code = subprocess.run(["curl", "-fsSL", "--max-time", "30", UPDATE_URL],
+                              capture_output=True, check=True, timeout=40).stdout.decode("utf-8")
+        latest = re.search(r'^VERSION = "(\d+\.\d+\.\d+)"', code, re.M).group(1)
+        if version_tuple(latest) > version_tuple(VERSION):
+            with open(new, "w", encoding="utf-8") as f:
+                f.write(code)
+            # the new version has to start and know its own version before it replaces this one
+            out = subprocess.run([sys.executable, new, "version"], capture_output=True, text=True,
+                                 check=True, timeout=30).stdout.strip()
+            if out != latest:
+                raise ValueError("the download did not start correctly")
+            if os.path.exists(me):
+                shutil.copy2(me, os.path.join(APP_DIR, "organizer.previous.py"))
+            os.replace(new, me)
+            log(f"updated from {VERSION} to {latest}")
+            notify(f"Updated to version {latest}")
+        elif force:
+            log(f"already on the newest version ({VERSION})")
+    except Exception as ex:
+        log(f"update check failed, staying on {VERSION}: {ex}")
+        return False
+    finally:
+        if os.path.exists(new):
+            os.remove(new)
+    state["last_check"] = now
+    write_json(STATE_PATH, state)
+    return True
 
 
 def read_journal():
@@ -521,16 +690,19 @@ def undo(batch=None, everything=False):
         batch = batch or entries[-1]["batch"]
         entries = [e for e in entries if e["batch"] == batch]
     n = 0
+    keep = read_json(KEEP_PATH)
     for e in reversed(entries):
         if os.path.exists(e["to"]) and not os.path.exists(e["from"]):
             os.makedirs(os.path.dirname(e["from"]), exist_ok=True)
             shutil.move(e["to"], e["from"])
+            keep[e["from"]] = os.path.getsize(e["from"])  # so it isn't organized again
             n += 1
             log(f"  undo: {e['to'].replace(HOME, '~')} -> {e['from'].replace(HOME, '~')}")
         else:
             log(f"  can't undo {e['to'].replace(HOME, '~')} (moved again or original name taken)")
         with open(undone_path, "a") as f:
             f.write(e["to"] + "|" + e["batch"] + "\n")
+    write_json(KEEP_PATH, keep)
     log(f"put back {n} files")
     return n
 
@@ -547,6 +719,7 @@ def status():
     cfg = load_config()
     models = ollama_models(cfg)
     t, v = pick_models(cfg, models)
+    print(f"Version: {VERSION}")
     print(f"Config: {CONFIG_PATH}")
     print(f"Destination: {cfg['destination']}")
     print(f"Ollama models: {', '.join(models) or 'Ollama not running'}")
@@ -571,20 +744,27 @@ def main():
     r = sub.add_parser("run")
     r.add_argument("--dry-run", action="store_true")
     r.add_argument("--limit", type=int)
+    r.add_argument("--auto", action="store_true", help="used by automatic mode")
     u = sub.add_parser("undo")
     u.add_argument("--batch")
     u.add_argument("--all", action="store_true")
     sub.add_parser("history")
     sub.add_parser("status")
+    sub.add_parser("update")
+    sub.add_parser("version")
     a = ap.parse_args()
     if a.cmd in (None, "run"):
-        run(getattr(a, "dry_run", False), getattr(a, "limit", None))
+        run(getattr(a, "dry_run", False), getattr(a, "limit", None), getattr(a, "auto", False))
     elif a.cmd == "undo":
         undo(a.batch, a.all)
     elif a.cmd == "history":
         history()
     elif a.cmd == "status":
         status()
+    elif a.cmd == "update":
+        update(load_config(), force=True)
+    elif a.cmd == "version":
+        print(VERSION)
 
 
 if __name__ == "__main__":

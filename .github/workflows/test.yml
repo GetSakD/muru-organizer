@@ -1,0 +1,30 @@
+name: test
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover tests -v
+      - name: Install the app
+        run: ./install.sh && ~/.local/bin/muru-organize version
+      - name: Read the words in a screenshot
+        run: |
+          echo "Calculus III Quiz 4 Results" > words.txt
+          qlmanage -t -s 900 -o . words.txt
+          "$HOME/Library/Application Support/Muru Organizer/muru-ocr" words.txt.png | tee ocr.out
+          grep -i "Quiz 4" ocr.out
+      - name: Automatic mode picks up a new file
+        run: |
+          ~/.local/bin/muru-organize-auto on
+          sleep 5
+          launchctl print "gui/$(id -u)/com.muru.organizer" | head -20
+      - name: Reinstalling keeps the same app
+        run: |
+          before=$(stat -f %i "$HOME/Applications/Muru Organizer.app/Contents/MacOS/MuruOrganizer")
+          ./install.sh
+          test "$before" = "$(stat -f %i "$HOME/Applications/Muru Organizer.app/Contents/MacOS/MuruOrganizer")"
+          ~/.local/bin/muru-organize-auto off
