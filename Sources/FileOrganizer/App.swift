@@ -252,6 +252,10 @@ struct CleanUpView: View {
                 if org.didMove, org.lastRun?.undone != true { Button("Browse the New Folders") { org.reset(); org.section = .browse }.buttonStyle(.borderedProminent) }
                 Button(org.didMove ? "Done" : "OK") { org.reset() }
             }
+            if let next = org.nextAsk, org.lastRun?.undone != true || !org.didMove {
+                Button { org.reset(); org.check(org.understood(next)) } label: { Label("Next: \(next)", systemImage: "arrow.right.circle.fill").lineLimit(1) }
+                    .controlSize(.large).frame(maxWidth: 560)
+            }
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -350,6 +354,7 @@ struct CheckCard: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(what).font(.title3.weight(.medium))
                 if let cant = r.cant { Text(cant).font(.callout).foregroundStyle(.orange) }
+                if let next = r.next { Text("After that: \(next)").font(.callout).foregroundStyle(.secondary).lineLimit(2) }
                 Text(count).font(.callout).foregroundStyle(found?.isEmpty == true ? .orange : .secondary).lineLimit(2)
                 if let waiting { Text(waiting).font(.callout).foregroundStyle(.orange) }
             }

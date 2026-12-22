@@ -208,6 +208,10 @@ says "organize the PDFs in Talking Files."; says "organize the Documents in Talk
 [ -f "$D/Documents/Projects/Garden Notes 2026-12-01.txt" ] && [ -f "$D/scan1.txt" ] && [ ! -e "$D/Resume Old.txt" ] || { find "$D"; exit 1; }
 got="$(talk "organize the documents in my Talking Files folder" "together" "yes" "no" "stop")"; says "into a folder called Documents. Is that right?"; says "3 files go to Documents"
 got="$(talk "organize the documents in my Talking Files folder" "yes" "cancel" "do the same for downloads" "no" "stop")"; says "organize the Documents in Downloads"
+before2="$(cd "$D" && find . -type f | sort)"
+got="$(talk "from my Talking Files folder put the pdfs in a folder called Pages and the documents in a folder called Papers" "yes" "yes" "yes" "yes" "stop")"; says "After that comes: put the documents in a folder called Papers"; says "Now the next part"
+[ -d "$D/Papers" ] || { find "$D"; echo "$got"; exit 1; }
+"$BIN" --undo; [ "$(cd "$D" && find . -type f | sort)" = "$before2" ] || { find "$D" -type f; exit 1; }
 got="$(talk "always put receipts in Money" "no")"; says "I didn't add that rule."
 got="$(talk "undo that" "yes please")"; says "Put back 2 items"; [ "$(cd "$D" && ls)" = "$before" ] || { ls "$D"; exit 1; }
 rm -rf "$D"

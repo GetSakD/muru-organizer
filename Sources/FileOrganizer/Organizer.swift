@@ -229,6 +229,8 @@ final class Organizer: ObservableObject {
 
     /// The last thing they asked for, so "do the same for Downloads" works.
     private var lastAsk: Request?
+    /// The second half of a request, offered when the first one is done.
+    @Published var nextAsk: String?
 
     func understood(_ text: String) -> Request {
         if let lastAsk, let what = Request.same(text), let r = Dialog.corrected(lastAsk, by: what) { return r }
@@ -241,6 +243,7 @@ final class Organizer: ObservableObject {
         askProblem = ""
         if let cant = r.cant, r.isEmpty { askProblem = cant; return }
         lastAsk = r
+        nextAsk = r.next
         scanTask = Task {
             guard let folder = await Task.detached(operation: { r.folder(current: current) }).value else {
                 askProblem = "I couldn't find a folder called \(r.place ?? ""). Pick it below, then ask again without the folder name."
@@ -1042,7 +1045,7 @@ final class Organizer: ObservableObject {
             .sorted { $0.date > $1.date }
     }
 
-    func reset() { phase = .idle; plan = [] }
+    func reset() { phase = .idle; plan = []; nextAsk = nil }
 }
 
 // MARK: - Scan log (Applications/File Organizer/Data/scan-log.txt), so speed and AI answers can be checked

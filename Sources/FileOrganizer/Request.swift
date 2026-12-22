@@ -54,6 +54,7 @@ struct Request {
     var smaller: Int64?
     var count: Int?                         // only this many: "the 5 newest PDFs"
     var oldest = false                      // the oldest ones instead of the newest
+    var next: String?                       // what comes after it, in their words: "… and PDFs to Documents"
     var cant: String?                       // the part it can't do, said in full
 
     var isEmpty: Bool {
@@ -108,7 +109,7 @@ struct Request {
         if stay { s += ", only better names" }
         if let byDate { s += ", sorted by \(byDate.rawValue)" }
         if let into { s += ", into a folder called \(into)" }
-        if keepNames { s += ", with the names they have" } else if rename { s += ", with better names" }
+        if keepNames { s += ", with the names they have" } else if rename && to != nil { s += ", with better names" }
         return s
     }
 
@@ -136,7 +137,7 @@ struct Request {
         }
         if saysNothing { return "nothing" }
         if let cant, isEmpty { return cant }
-        return summary(in: place ?? "here") + (byTopic ? ", by topic" : "") + (cant.map { ". " + $0 } ?? "")
+        return summary(in: place ?? "here") + (byTopic ? ", by topic" : "") + (cant.map { ". " + $0 } ?? "") + (next.map { ". Then: " + $0 } ?? "")
     }
 
     // MARK: reading it
@@ -314,13 +315,28 @@ struct Request {
             return
         }
 
-        // two things at once: "move photos to Pictures and PDFs to Documents"
-        let goal = "\\b(?:in|into|to)\\s+(?:my |the |a )?(?:(?:\(Self.places))\\b(?:\\s+folder)?|(?:new )?folder (?:called|named)\\s+[^,]+?|\\S+)"
-        if let g = Rx.groups("(?i)^(.*\(goal))\\s*(?:,|\\band\\b|\\bthen\\b)[\\s,]*(?:(?:and|then|also)\\s+)*((?:the rest|everything else|the others?|(?!(?:them|it|those|these)\\b)(?:\\w+\\s+){0,3}\\w+)\\s+\(goal)[\\s.!]*)$", in: t), !Rx.has("(?i)\\bfrom\\b|^\\s*(?:name|call|rename|sort|organi[sz]e|leave|keep)\\b|\\b(?:them|it|those|these)\\b", g[2]),
-           Rx.has("(?i)\\b(?:put|move|send|file|transfer|bring|take)\\b", g[1]) {
+        // it gives everything better names anyway: "sort and rename my photos"
+        turn("\\b(organi[sz]e|sort|clean|tidy|move|group)\\s+(?:up\\s+)?and\\s+rename\\b", into: "$1")
+        turn("\\brename\\s+and\\s+(?=(?:organi[sz]e|sort|clean|tidy|move|group)\\b)", into: "")
+        if take("[ ,]*\\b(?:and|then)\\s+(?:then\\s+)?rename\\s+(?:it|them|those|these|all of them)\\b(?!\\s+(?:to|as|into)\\b)") != nil { rename = true }
+
+        // two things at once: "move photos to Pictures and PDFs to Documents", "clean Downloads and move the photos to Pictures"
+        let named2 = "(?:new )?folder (?:called|named)\\s+[^,]+?"
+        let goal = "\\b(?:(?:into|to)\\s+(?:my |the |a )?(?:(?:\(Self.places))\\b(?:\\s+folder)?|\(named2)|\\S+)|in\\s+(?:my |the |a )?(?:(?:documents|pictures|movies)\\b(?:\\s+folder)?|\(named2)|(?!(?:my|the|a|one|separate|\(Self.places))\\b)\\w+))"
+        let between = "\\s*(?:,|\\band\\b|\\bthen\\b)[\\s,]*(?:(?:and|then|also)\\s+)*"
+        if let g = Rx.groups("(?i)^(.*?\(goal))\(between)((?:the rest|everything else|the others?|(?!(?:them|it|those|these|folder)\\b)(?:\\w+\\s+){0,3}?\\w+)\\s+\(goal)(?=\\W|$).*)$", in: t),
+           !Rx.has("(?i)^\\s*(?:name|call|rename|sort|organi[sz]e|leave|keep|group|from|in|on)\\b|^(?:\\w+\\s+){0,2}(?:them|it|those|these)\\b", g[2]), Rx.has("(?i)\\b(?:put|move|send|file|transfer|bring|take)\\b", g[1]) {
             t = g[1] + " "
-            cant = "I do one move at a time, so I'd start with this one. Ask again after that: \(g[2].trimmingCharacters(in: CharacterSet(charactersIn: " .!")))."
+            next = Rx.has("(?i)^(?:put|move|send|transfer|bring|take)\\b", g[2]) ? g[2] : "put " + g[2]
+        } else if let g = Rx.groups("(?i)^(\\W*(?:\(Self.verbs))\\s+(?:up\\s+)?(\\S.*?))(?:,\\s*(?:and\\s+)?(?:then\\s+)?|\\s+and\\s+(?:then\\s+)?|\\s+then\\s+)((?:move|put|group|sort|organi[sz]e|clean(?: up)?|tidy(?: up)?|rename)\\s+(?!(?:them|it|those|these|by|into|in|together|up)\\b)\\S.*)$", in: t),
+                  !Rx.has("(?i)^(?:up|out|and|or|then|it|them)\\b", g[2]), !Rx.has("(?i)^\\W*(?:make|create)\\b", g[1]) {
+            // only if both halves say which files or which folder, so "clean up and sort my desktop" stays one thing
+            let second = Request(g[3], now: now), first = Request(g[1], now: now)
+            func says(_ r: Request) -> Bool { r.place != nil || r.kinds != nil || r.to != nil || !r.about.isEmpty || r.into != nil }
+            if says(first), says(second), second.cant == nil, first.cant == nil, !first.isEmpty { t = g[1] + " "; next = g[3] }
         }
+        else if let g = Rx.groups("(?i)^(.*\\bby\\s+\\w+)\(between)((?!(?:by|then)\\b)(?:\\w+\\s+){1,3}by\\s+\\w+)\\W*$", in: t) { t = g[1] + " "; next = "sort " + g[2] }
+        next = next.map { $0.trimmingCharacters(in: CharacterSet(charactersIn: " .!,")) }
 
         // names someone chose stay as they typed them
         if let g = Rx.groups("(?i)^(.*?)(\\b(?:called|named|into)\\b.*|[\"“].*)$", in: t) { t = Self.spell(g[1]) + g[2] } else { t = Self.spell(t) }
@@ -425,7 +441,6 @@ struct Request {
                 return
             }
             if to != nil, Rx.has("(?i)^\\s*copy\\b", t) { cant = "I move files, I don't make copies." }
-            if to != nil { _ = take("\\b(?:and|then)\\s+(?:then\\s+)?rename\\s+(?:it|them|those|these|all of them)\\b").map { _ in rename = true } }
             if to != nil { _ = take("^\\s*(?:send|transfer|bring|copy|take)\\b") }
             if to != nil { _ = take("\\b(?:and|then)\\s+(?:organi[sz]e|sort)\\s+(?:it|them|those)(?:\\s+there)?\\b").map { _ in loose = false } }
         }
@@ -469,8 +484,9 @@ struct Request {
         } else if let g = take("\\b(?:in|on|from|inside)\\s+(?:my |the )?([^,.]+?)\\s+folder\\b") { place = clean(g[1]) }
         else if let g = take("(?<=organize |organise |sort |clean |up |tidy )(?:my |the )(?!\\w+ (?:in|on|from) )([^,.]+?)\\s+folder\\b") { place = clean(g[1]) }
 
-        if let p = place, let g = take("\\b(?:and|or|,)\\s+(?:(?:in|on|from|inside)\\s+)?(?:my |the )?(desktop|downloads)\\b") {
-            cant = "I work in one folder at a time, so I'd start with \(p). Ask again for \(g[1].capitalized) after that."
+        if let p = place, let g = take("(?:\\b(?:and|or)|,)\\s+(?:(?:and|then|also)\\s+)*(?:(?:in|on|from|inside)\\s+)?(?:my |the )?(desktop|downloads)\\b") {
+            // one folder at a time
+            next = "the same for \(g[1].lowercased().hasPrefix("download") ? "Downloads" : "Desktop")"
         }
         let asTyped = t
         if let g = take("(?:(?:[,;]|\\b(?:but|and|except)\\b)\\s*)+(?:(?:keep|leave|skip|ignore|not|except|without|(?:don't|dont|do not) (?:move|touch|include))\\s+)?(?:for\\s+)?(?:(?:the|any|all)\\s+)*(?:ones?|files?|those|anything|everything|stuff|things)\\s+((?:from|in|since|before|older|newer|made|saved)\\b.+?)(?:\\s+(?:where (?:it is|they are)|alone|out|there|as (?:it is|they are)))?\\s*$"),
@@ -531,6 +547,12 @@ struct Request {
         if stay { byDate = nil }
         if let i = into { together = true; stay = false; byDate = nil; into = Taxonomy.type(i)?.name ?? i }
         if onlyThat && together { keepNames = true }
+        // "and the rest in Old": everything but the kind of files that went first
+        if let g = Rx.groups("(?i)^put (?:the rest|everything else|the others?)\\b(.*)$", in: next ?? "") {
+            let goal = Rx.replace("(?i)^\\s+(?:in|into|to)\\s+(?!(?:a|the|my|one|\(Self.places))\\b)(\\w+)$", in: g[1], with: " in a folder called $1")
+            next = (kinds ?? (about.isEmpty ? nil : "the ones about " + about)).map { "put everything except \($0)" + goal }
+            if next == nil { cant = "Tell me about the rest after this, because I do one at a time." }
+        }
     }
 
     /// The words that say what files are about. Drops the filler at both ends, but keeps what's between: "that lab with the robot".

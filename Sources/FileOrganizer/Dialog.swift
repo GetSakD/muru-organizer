@@ -239,8 +239,15 @@ final class Dialog {
         let n = org.plan.filter(\.include).count
         guard n > 0 else { return "Everything in the plan is unticked, so there is nothing to move." }
         await org.apply()
-        if case .done(let msg) = org.phase { return msg + (org.lastRun != nil ? " Say undo if you want it all back." : "") }
+        if case .done(let msg) = org.phase { return org.nextAsk != nil ? await andNext(msg) : msg + (org.lastRun != nil ? " Say undo if you want it all back." : "") }
         return "Done."
+    }
+
+    /// Goes on with the second half of what they asked for.
+    private func andNext(_ msg: String) async -> String {
+        guard let next = org.nextAsk else { return msg }
+        org.nextAsk = nil
+        return msg + " Now the next part. " + (await start(org.understood(next))).say
     }
 
     private func askUndo() -> String {
@@ -279,6 +286,7 @@ final class Dialog {
         let new = Request(t)
         guard new.action == r.action, !new.isEmpty, t.split(separator: " ").count <= 12 else { return nil }
         var all = r
+        (all.cant, all.next) = (new.cant, new.next)
         if new.place != nil { all.place = new.place }
         if new.to != nil { all.to = new.to; all.loose = nil }
         if new.dates != nil { all.dates = new.dates; all.datesText = new.datesText }
@@ -318,7 +326,8 @@ final class Dialog {
         if action == .storage { return Answer(say: "You want me to look for duplicates and huge files in \(spaceFolder(r).name == "Everything" ? "your whole home folder" : spaceFolder(r).name). Is that right?") }
         let what = r.summary(in: r.place ?? lastPlace.map { Place($0).name } ?? org.place.name)
         let sorted = r.cant != nil ? " " + r.cant! : r.into == nil && r.to == nil && !r.byTopic && !r.stay && r.byDate == nil && r.kinds != nil ? " They'd be sorted by topic, unless you say together." : ""
-        return Answer(say: "You want me to organize \(what.hasPrefix("Everything") ? "e" + what.dropFirst() : "the " + what).\(sorted) Is that right?")
+        let then = r.next.map { " After that comes: \($0)." } ?? ""
+        return Answer(say: "You want me to organize \(what.hasPrefix("Everything") ? "e" + what.dropFirst() : "the " + what).\(sorted)\(then) Is that right?")
     }
 
     private func organize(_ r: Request) async -> Answer {
@@ -340,7 +349,7 @@ final class Dialog {
         lastPlace = org.root
         switch org.phase {
         case .review: return Answer(say: ask(summary()))
-        case .done(let msg): return Answer(say: msg)
+        case .done(let msg): return Answer(say: await andNext(msg))
         default: return Answer(say: "Okay, I stopped. Nothing was moved.")
         }
     }

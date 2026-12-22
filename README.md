@@ -79,9 +79,12 @@ move the PDFs from Desktop to Documents
 move last week's photos from Downloads to Pictures by month
 move my Robotics folder to Documents
 put the receipts from Downloads in a folder called Taxes in Documents
+move photos to Pictures and PDFs to Documents
 ```
 
 A folder that was organized before stays organized: new files go into its folders by type. In any other folder they land right where you said, with the names they have. You can change both before it starts, and **Undo** brings everything back.
+
+Ask for several things in one sentence and it does them one after the other. Each part gets its own plan. "Do the same for Downloads" repeats the last request in another folder.
 
 ### Rules it always follows
 
