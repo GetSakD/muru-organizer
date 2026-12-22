@@ -810,8 +810,8 @@ final class Organizer: ObservableObject {
         var descs: [String] = []
         var images: [CGImage] = []
         for (i, p) in items.enumerated() {
-            var d = "### Item \(i + 1)\n\(p.text)"
-            if let img = p.image { images.append(img); d += "\n(Picture \(images.count) shows this item.)" }
+            var d = "### Item \(rules.isEmpty ? Prompt.code(i) : "\(i + 1)")\n\(p.text)"
+            if let img = p.image { images.append(img); d += Prompt.split ? "\n(The picture above shows this item.)" : "\n(Picture \(images.count) shows this item.)" }
             descs.append(d)
         }
         let fixed = Prompt.fixed(courses: courses, rules: rules, lessons: lessons)
@@ -823,7 +823,7 @@ final class Organizer: ObservableObject {
         } catch { ScanLog.raw("error: \(error.localizedDescription)") }
         // whatever is missing is asked on its own
         for (i, p) in items.enumerated() where res[i] == nil && !Task.isCancelled {
-            let one = Prompt.batch(["### Item 1\n\(p.text)" + (p.image != nil ? "\n(Picture 1 shows this item.)" : "")], ruled: !rules.isEmpty)
+            let one = Prompt.batch(["### Item \(rules.isEmpty ? Prompt.code(0) : "1")\n\(p.text)" + (p.image != nil ? Prompt.split ? "\n(The picture above shows this item.)" : "\n(Picture 1 shows this item.)" : "")], ruled: !rules.isEmpty)
             guard let out = try? await ai.ask(one, images: p.image.map { [$0] } ?? [], instructions: fixed) else { continue }
             ScanLog.raw("again: " + out)
             res[i] = Prompt.parseBatch(out, count: 1)[0]

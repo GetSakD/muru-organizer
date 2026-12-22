@@ -69,8 +69,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         rules = rules.partition("own rules.")[2].partition("Reply with ONLY")[0]
         with open(os.environ["ASKED"], "a") as f:
             f.write("".join(n + "\n" for n in re.findall(r"Name: (.+?)\. Now at", rest)))
-        items = re.split(r"### Item (\d+)\n", rest)[1:]
-        out = [answer(int(n), t, rules) for n, t in zip(items[::2], items[1::2])]
+        items = re.split(r"### Item (\w+)\n", rest)[1:]
+        out = [answer(int(n) if n.isdigit() else n, t, rules) for n, t in zip(items[::2], items[1::2])]
         if '"item"' not in prompt:                     # without rules it wants short lines
             if "split" in rest.lower():                # the real AI sometimes answers like this
                 text = "\n".join(json.dumps([[a["title"], a["branch"], a["confidence"]]]) for a in out)

@@ -198,8 +198,13 @@ enum Qwen {
         let pictures = images.map { UserInput.Image.ciImage(CIImage(cgImage: $0)) }
         return try await container.perform { context in
             func prepared(_ text: String, _ pictures: [UserInput.Image]) async throws -> LMInput {
-                try await context.processor.prepare(input: UserInput(
-                    chat: [.system(instructions), .user(text, images: pictures)],
+                var left = pictures[...]
+                let parts = text.components(separatedBy: "\u{1E}")
+                // one message per item, so every picture stands right next to its own item
+                let chat: [Chat.Message] = parts.count == 1 ? [.user(text, images: pictures)]
+                    : parts.map { .user($0, images: $0.contains("(The picture above shows this item.)") ? left.popFirst().map { [$0] } ?? [] : []) }
+                return try await context.processor.prepare(input: UserInput(
+                    chat: [.system(instructions)] + chat,
                     processing: .init(resize: CGSize(width: 448, height: 448)),
                     additionalContext: ["enable_thinking": false]))
             }
@@ -260,6 +265,13 @@ struct AIAnswer: Codable {
 }
 
 enum Prompt {
+    /// Only on this test branch: json, lines or letters, with "split" for one message per item.
+    static let style = ProcessInfo.processInfo.environment["FO_STYLE"] ?? "lines"
+    static var json: Bool { style.hasPrefix("json") }
+    static var letters: Bool { style.hasPrefix("letters") }
+    static var split: Bool { style.hasSuffix("split") }
+    static let codes = Array("KRFTMWBHPXDN").map(String.init)
+    static func code(_ i: Int) -> String { letters ? codes[i % codes.count] : "\(i + 1)" }
     static let instructions = """
     You organize a person's files so anything can be found in seconds. \
     For each item you get, decide two things: a clear title and the one branch it belongs to. \
@@ -292,13 +304,28 @@ enum Prompt {
             p += rules.map { "- \($0)" }.joined(separator: "\n")
         }
         // every word the AI writes takes time, so the names of the fields are only spelled out when there are rules
+        if rules.isEmpty && json {
+            return p + """
+
+
+            Reply with ONLY a JSON array, one short list per item, in order: number, clear title (2 to 7 words, no date, no extension), one branch from the list, confidence from 0 to 1:
+            [[1, "clear title", "branch", 0.9]]
+            """
+        }
+        if rules.isEmpty && letters {
+            return p + """
+
+
+            Every item has a letter. Reply with ONLY one line per item, starting with that item's own letter: letter | clear title (2 to 7 words, no date, no extension) | one branch from the list | how sure you are, from 0 to 9. Like this:
+            G | Chase Bank Statement | Money | 9
+            """
+        }
         if rules.isEmpty {
             return p + """
 
 
-            Reply with ONLY one line per item, in order: number | clear title (2 to 7 words, no date, no extension) | one branch from the list | how sure you are, from 0 to 9. Like these:
+            Reply with ONLY one line per item, in order: number | clear title (2 to 7 words, no date, no extension) | one branch from the list | how sure you are, from 0 to 9. Like this:
             1 | Chase Bank Statement | Money | 9
-            2 | Unknown Diagram | Projects | 2
             """
         }
         return p + """
@@ -313,13 +340,23 @@ enum Prompt {
     static func batch(_ items: [String], ruled: Bool = false) -> String {
         lastBatchSize = items.count
         let n = items.count
-        return "Items to organize:\n\n" + items.joined(separator: "\n\n") + "\n\nReply with ONLY "
+        let gap = split ? "\u{1E}" : "\n\n"
+        if json { return "Items to organize:" + gap + items.joined(separator: gap) + gap + "Reply with ONLY one JSON array for \(n == 1 ? "this item" : "these \(n) items"): [[1, \"clear title\", \"branch\", 0.9]\(n == 1 ? "" : ", ...")]" }
+        if letters { return "Items to organize:" + gap + items.joined(separator: gap) + gap + "Reply with ONLY \(n) line\(n == 1 ? "" : "s"), for \(items.indices.map(code).joined(separator: ", ")): letter | clear title | branch | 0 to 9" }
+        return "Items to organize:" + gap + items.joined(separator: gap) + gap + "Reply with ONLY "
             + (ruled ? "one JSON array with \(n) object\(n == 1 ? "" : "s")." : "\(n) line\(n == 1 ? "" : "s"): number | clear title | branch | 0 to 9")
     }
 
     /// The answers by 0-based item. Reads lines like `1 | title | branch | 9` and JSON: `[{"item": 1, ...}, ...]` or `[[1, "title", "branch", 0.9]]`.
     /// The AI sometimes splits its lists, forgets a number or stops halfway, so everything that can be read counts.
-    static func parseBatch(_ text: String, count: Int) -> [Int: AIAnswer] {
+    static func parseBatch(_ typed: String, count: Int) -> [Int: AIAnswer] {
+        var text = typed
+        if letters && !typed.contains("{") {
+            text = typed.split(whereSeparator: \.isNewline).map { l -> String in
+                guard let g = Rx.groups("^\\W*(?:Item )?([A-Z])\\s*(\\|.*)$", in: String(l)), let i = codes.firstIndex(of: g[1]) else { return "" }
+                return "\(i + 1) \(g[2])"
+            }.joined(separator: "\n")
+        }
         var res: [Int: AIAnswer] = [:], place = 0
         func add(_ a: AIAnswer, _ item: Int?) {
             // a second list may start at 1 again

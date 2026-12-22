@@ -218,7 +218,7 @@ fresh; echo "x" > "$T/d/garden party 2026-12-01.txt"; age; clean --ask "give my 
 
 echo "== storage finds copies, old installers and huge files, and leaves projects alone"
 fresh; cd "$T/d"; mkdir -p site Films
-head -c 300000 /dev/urandom > report.pdf; cp report.pdf "report copy.pdf"; cp report.pdf "report (1).pdf"
+{ head -c 299999 /dev/urandom; printf 'a'; } > report.pdf; cp report.pdf "report copy.pdf"; cp report.pdf "report (1).pdf"
 head -c 300000 /dev/urandom > other.pdf                                                 # same size, not a copy
 { head -c 299999 report.pdf; printf 'z'; } > almost.pdf                                  # differs at the very end
 echo small > a.txt; cp a.txt b.txt; echo '{}' > site/package.json; cp report.pdf site/logo.pdf; ln report.pdf link.pdf
