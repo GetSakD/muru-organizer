@@ -455,7 +455,7 @@ struct FoundCard: View {
 
     private var title: String {
         if lookup.hits.isEmpty { return lookup.guessing ? "Looking…" : "I couldn't find that" }
-        return lookup.hits.count == 1 ? "I found 1 file" : "I found \(lookup.hits.count)\(lookup.hits.count >= 60 ? " or more" : "") files"
+        return lookup.total == 1 ? "I found 1 file" : "I found \(lookup.total) files\(lookup.total > lookup.hits.count ? ". Here are the first \(lookup.hits.count)" : "")"
     }
 
     var body: some View {

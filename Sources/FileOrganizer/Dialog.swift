@@ -226,12 +226,15 @@ final class Dialog {
         await org.lookupDone()
         guard let l = org.lookup else { return "Okay, I stopped." }
         let what = r.about.isEmpty ? r.summary(in: r.place ?? "your folders") : r.about
+        let counting = Rx.has("(?i)^\\W*(?:\\w+ )?how many\\b", r.text)
+        if counting && l.hits.isEmpty { return "You have no \(r.about.isEmpty ? r.kinds ?? "files" : "files about " + r.about) in \(r.place ?? "your folders"), as far as I can see." }
         guard let first = l.hits.first else { return "I couldn't find \(what). Try other words, or something that's written in it." }
+        if counting { return "I found \(files(l.total))\(r.about.isEmpty ? "" : " that could be about \(r.about)") in \(r.place ?? "your folders"). They're on the screen." }
         question = .show(first)
         let at = first.url.deletingLastPathComponent().path.replacingOccurrences(of: Rules.home.path + "/", with: "").split(separator: "/").suffix(3)
         let one = "\(first.name), in \(at.joined(separator: ", "))"
-        if l.hits.count == 1 { return "I found \(one). Should I show it to you?" }
-        return l.isSure || r.about.isEmpty ? "I found \(l.hits.count). The best one is \(one). Should I show it to you?"
+        if l.total == 1 { return "I found \(one). Should I show it to you?" }
+        return l.isSure || r.about.isEmpty ? "I found \(l.total). The best one is \(one). Should I show it to you?"
             : "I'm not sure, but it could be \(one). \(l.hits.count - 1 == 1 ? "One more is" : "\(l.hits.count - 1) more are") on the screen. Should I show it to you?"
     }
 

@@ -212,7 +212,7 @@ final class Organizer: ObservableObject {
         let all = memory.all
         let hits = await Task.detached { Lookup.search(r, memory: all, more: Spotlight.search) }.value
         guard !Task.isCancelled else { return }
-        var now = Lookup(request: r, hits: hits)
+        var now = Lookup(request: r, hits: Array(hits.prefix(Lookup.most)), total: hits.count)
         now.guessing = !r.about.isEmpty && !now.isSure && ai.isReady && !isBusy
         lookup = now
         guard now.guessing else { return }
@@ -222,6 +222,7 @@ final class Organizer: ObservableObject {
         guard !Task.isCancelled else { return }
         let have = Set(hits.map(\.id))
         now.hits += more.filter { !have.contains($0.id) }
+        now.total = max(now.total, now.hits.count)
         now.guessed = words
         now.guessing = false
         lookup = now

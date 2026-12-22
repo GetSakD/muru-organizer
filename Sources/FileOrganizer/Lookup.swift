@@ -14,6 +14,8 @@ struct Lookup {
 
     let request: Request
     var hits: [Hit]
+    var total = 0                   // how many fit, which can be more than are listed
+    static let most = 60
     var guessing = false            // the AI thinks about other words for it
     var guessed: [String] = []      // the words it came up with
     /// The name of the first one has everything they asked for.
@@ -107,7 +109,7 @@ struct Lookup {
             let (x, y) = ((a.0.score * step).rounded(), (b.0.score * step).rounded())
             return x != y ? x > y : a.1 != b.1 ? a.1 > b.1 : a.0.id < b.0.id
         }
-        .prefix(min(r.count ?? 60, 60)).map(\.0)
+        .prefix(r.count ?? .max).map(\.0)
     }
 
     /// Every file in these folders, for "show me the photos from last week", which has no words to search for.
@@ -146,7 +148,7 @@ struct Lookup {
         for (i, w) in list.enumerated() {
             var one = r
             (one.about, one.inName, one.nameStart) = (w, "", "")
-            for h in search(one, memory: memory, more: more) {
+            for h in search(one, memory: memory, more: more).prefix(most) {
                 let s = h.score / Double(i + 2)
                 sum[h.id] = Hit(url: h.url, why: sum[h.id]?.why ?? (h.why.isEmpty ? "it's about “\(w)”" : h.why), score: (sum[h.id]?.score ?? 0) + s)
             }

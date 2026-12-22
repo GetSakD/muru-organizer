@@ -540,7 +540,7 @@ struct Request {
             (fileNames, notAbout) = ([], "")
             (to, into, together, stay, keepNames, byDate, byTopic, cant) = (nil, nil, false, false, false, nil, false, nil)
             // "where should I start" has nothing to look for
-            if isEmpty || place != nil && kinds == nil && dates == nil && about.isEmpty && inName.isEmpty && nameStart.isEmpty && bigger == nil && smaller == nil && count == nil { action = .organize }
+            if isEmpty || place != nil && !Rx.has("(?i)^\\W*how many\\b", text) && kinds == nil && dates == nil && about.isEmpty && inName.isEmpty && nameStart.isEmpty && bigger == nil && smaller == nil && count == nil { action = .organize }
             return
         }
         if together && into == nil { into = groupName ?? "All Files" }
@@ -639,6 +639,7 @@ struct Request {
             "^(?:is|are) there\\s+(?:a |an )?\(the)(.+)$",
             "^(?:which|what)\\s+(.+?)\\s+(?:do i have\\b|did i (?:save|download|make|get)\\b|are\\b|is\\b|have\\b|has\\b|mentions?\\b|talks?\\b|says?\\b)(.*)$",
         ]
+        if let g = Rx.groups("(?i)^how many\\s+(.+?)(?:\\s+(?:do|did|have|are|is|were)\\s+(?:(?:i|we|there)\\b\\s*)?(?:(?:have|got|save|saved|download|downloaded|take|make)\\b)?(?:\\s*\\bthere\\b)?(.*))?$", in: t), !Rx.has("(?i)\\b(?:you|minutes?|hours?|seconds?|days?|weeks?|times|left|gb|gigabytes)\\b", t) { return g[1] + " " + g[2] }
         for p in patterns {
             guard let g = Rx.groups("(?i)" + p, in: t) else { continue }
             let what = Rx.replace("(?i)^\\s*(?:(?:a|the|my|any)\\s+)?(?:copy|scan|picture|photo|version) of\\s+(?=\\S)", in: g.dropFirst().joined(separator: " "), with: "")

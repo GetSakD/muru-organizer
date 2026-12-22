@@ -274,6 +274,7 @@ echo solid > "$T/d/hinge.stl"; age; is "find all the stl files from december" "h
 is "find scan1" "Documents/Money/Chase Bank Statement 2026-12-01.txt  (it was called scan1.txt)"
 is "where is my purple elephant" ""
 "$BIN" --find "the paper I signed for my flat in $T/d" --ollama fake | grep -F "Rental Agreement Elm Street" || { echo "it didn't think of the lease"; exit 1; }
+got="$(talk "how many pdfs do i have" "how many documents do i have" "stop")"; says "You have no PDFs"; says "on the screen"
 got="$(talk "where's my passport" "yes" "find my purple elephant" "stop")"; says "Passport Scan, in"; says "Should I show it to you?"; says "Okay, here it is."; says "I couldn't find purple elephant."
 
 echo "ALL PASSED"
