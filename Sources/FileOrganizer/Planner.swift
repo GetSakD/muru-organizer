@@ -167,7 +167,7 @@ enum Applier {
                             moves: [], createdFolders: [], undone: false)
         let log = try openLog(rec.file)
         var res = Result(record: rec)
-        var touchedParents = Set<String>()
+        var touchedParents = Set<String>(), numbers: [String: Int] = [:]
 
         for (n, item) in plan.enumerated() {
             tell(n)
@@ -186,7 +186,9 @@ enum Applier {
             do { try fm.createDirectory(at: item.destDir, withIntermediateDirectories: true) } catch { res.stays(Disk.reason(error)); continue }
             rec.createdFolders += missing
 
-            let target = Rules.uniqueURL(folder: item.destDir, filename: name, current: src)
+            let same = item.destDir.path + "/" + name.lowercased(), stays = item.destDir.path == src.deletingLastPathComponent().path
+            let (target, number) = Rules.uniqueURL(folder: item.destDir, filename: name, current: src, after: stays ? 1 : numbers[same] ?? 1)
+            numbers[same] = number
             if target.path == src.path { continue }
             var pairs = [(src, target)]
             let targetStem = item.unit.isFolder ? "" : String(target.lastPathComponent.dropLast(Rules.fullExt(src).count + 1))

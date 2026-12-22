@@ -238,18 +238,19 @@ enum Rules {
         return items.contains { projectMarkers.contains($0) || projectMarkerExt.contains(($0 as NSString).pathExtension.lowercased()) }
     }
 
-    static func uniqueURL(folder: URL, filename: String, current: URL? = nil) -> URL {
+    /// `after` is the last number that was given to this name, so thousands of files with one name don't all start counting at 2.
+    static func uniqueURL(folder: URL, filename: String, current: URL? = nil, after: Int = 1) -> (url: URL, number: Int) {
         var target = folder.appendingPathComponent(filename)
-        if let current, target.standardizedFileURL.path == current.standardizedFileURL.path { return target }
+        if let current, target.standardizedFileURL.path == current.standardizedFileURL.path { return (target, 1) }
         let ns = filename as NSString
         let ext = ns.pathExtension, stem = ns.deletingPathExtension
-        var n = 2
+        var n = max(after, 1)
         while FileManager.default.fileExists(atPath: target.path) {
-            if let current, Disk.same(target.path, current.path) { return target }
-            target = folder.appendingPathComponent(ext.isEmpty ? "\(stem) \(n)" : "\(stem) \(n).\(ext)")
+            if let current, Disk.same(target.path, current.path) { return (target, n) }
             n += 1
+            target = folder.appendingPathComponent(ext.isEmpty ? "\(stem) \(n)" : "\(stem) \(n).\(ext)")
         }
-        return target
+        return (target, n)
     }
 }
 
