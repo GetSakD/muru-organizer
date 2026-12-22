@@ -1,4 +1,5 @@
 import Foundation
+import IOKit
 import IOKit.ps
 import AppKit
 import SwiftUI
@@ -221,12 +222,18 @@ final class Organizer: ObservableObject {
         remembered = memory.count
     }
 
-    /// Plugged in, cool, and not saving power.
+    /// Plugged in, cool, not saving power, and with the lid open: a closed Mac may be in a bag, where it gets too hot.
     nonisolated static var hasPowerToSpare: Bool {
         let info = ProcessInfo.processInfo
-        guard !info.isLowPowerModeEnabled, info.thermalState == .nominal || info.thermalState == .fair else { return false }
+        guard !info.isLowPowerModeEnabled, info.thermalState == .nominal, !lidIsClosed else { return false }
         guard let power = IOPSCopyPowerSourcesInfo()?.takeRetainedValue() else { return true }
         return IOPSGetProvidingPowerSourceType(power)?.takeUnretainedValue() as String? != "Battery Power"
+    }
+
+    nonisolated private static var lidIsClosed: Bool {
+        let s = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
+        defer { IOObjectRelease(s) }
+        return IORegistryEntryCreateCFProperty(s, "AppleClamshellState" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? Bool ?? false
     }
 
     /// Waits for the scan that is running.
@@ -329,6 +336,7 @@ final class Organizer: ObservableObject {
 
         if !todo.isEmpty || !resort.isEmpty || !ask.isEmpty {
             show { current = "Getting the AI ready…" }
+            if !todo.isEmpty { Task.detached { Reader.warmUp() } }
             await ai.ready()
         }
         let groups = Dictionary(grouping: ask, by: \.pattern).values.sorted { $0[0].unit.url.path < $1[0].unit.url.path }

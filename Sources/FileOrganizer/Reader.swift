@@ -135,6 +135,13 @@ enum Reader {
         return try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: req).cgImage
     }
 
+    /// The first picture takes Vision many seconds, so it gets a blank one while the AI is still busy with the names.
+    static func warmUp() {
+        let c = CGContext(data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        if let blank = c?.makeImage() { _ = describe(blank) }
+    }
+
     /// Text that appears in the picture (Vision OCR) + what it looks like (Vision image classifier).
     static func describe(_ image: CGImage) -> String {
         let ocr = VNRecognizeTextRequest()

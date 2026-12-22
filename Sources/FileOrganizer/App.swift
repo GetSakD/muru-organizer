@@ -758,7 +758,7 @@ struct SettingsView: View {
                 Toggle("Show the review before moving anything", isOn: $org.reviewFirst)
                 Toggle("Open my folders and re-sort what's inside", isOn: $org.openFolders)
                 Toggle("Get new files ready in the background", isOn: $org.prepareAhead)
-                Text("While the app is open and your Mac is plugged in, it looks for new files in folders you organized before and works out their names and categories. Nothing moves until you say so.")
+                Text("While the app is open and your Mac is plugged in with the lid open, it looks for new files in folders you organized before and works out their names and categories. Nothing moves until you say so.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section {
