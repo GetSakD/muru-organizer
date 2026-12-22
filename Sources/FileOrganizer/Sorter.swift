@@ -162,29 +162,53 @@ enum Sorter {
 
         // the 8 most similar files vote too
         let bags = all.parallel(words)
-        var files: [String: [Int]] = [:]
-        for (i, b) in bags.enumerated() where start[i] != nil { for w in b { files[w, default: []].append(i) } }
+        var ids: [String: Int] = [:], files: [[Int]] = []           // words as numbers: thousands of files are compared
+        let bag = bags.enumerated().map { i, b in
+            b.map { w in
+                let id = ids[w] ?? files.count
+                if id == files.count { ids[w] = id; files.append([]) }
+                if start[i] != nil { files[id].append(i) }
+                return id
+            }
+        }
         let most = max(8, all.count / 6)
-        let rare = files.filter { $0.value.count > 1 && $0.value.count <= most }.mapValues { log(Double(all.count + 1) / Double($0.count)) }
-        let size = bags.map { b in b.reduce(0.0) { $0 + pow(rare[$1] ?? 0, 2) }.squareRoot() }
-        for i in items.indices where size[i] > 0 {
-            var near: [Int: Double] = [:]
-            for w in bags[i] { if let r = rare[w] { for j in files[w]! where j != i { near[j, default: 0] += r * r } } }
-            let top = near.map { ($0.key, $0.value / (size[i] * size[$0.key])) }.filter { $0.1 >= 0.25 }
-                .sorted { ($0.1, $1.0) > ($1.1, $0.0) }.prefix(8)
+        let rare = files.map { $0.count > 1 && $0.count <= most ? log(Double(all.count + 1) / Double($0.count)) : 0 }
+        let size = bag.map { b in b.reduce(0.0) { $0 + pow(rare[$1], 2) }.squareRoot() }
+        let step = 128
+        let near = stride(from: 0, to: items.count, by: step).map { $0..<min($0 + step, items.count) }.parallel { part in
+            var score = [Double](repeating: 0, count: all.count), seen: [Int] = []
+            return part.map { i -> [(Int, Double)] in
+                guard size[i] > 0 else { return [] }
+                for w in bag[i] where rare[w] > 0 {
+                    let r = rare[w] * rare[w]
+                    for j in files[w] where j != i {
+                        if score[j] == 0 { seen.append(j) }
+                        score[j] += r
+                    }
+                }
+                defer { for j in seen { score[j] = 0 }; seen.removeAll(keepingCapacity: true) }
+                return Array(seen.map { ($0, score[$0] / (size[i] * size[$0])) }.filter { $0.1 >= 0.25 }
+                    .sorted { ($0.1, $1.0) > ($1.1, $0.0) }.prefix(8))
+            }
+        }.flatMap { $0 }
+        for (i, top) in near.enumerated() {
             guard let closest = top.first?.1 else { continue }
             let weights = top.map { (j, s) in (j, s * start[j]!.trust) }
             let total = max(weights.reduce(0) { $0 + $1.1 }, 1)
             for (j, w) in weights {
                 let mine = all[j].chosen != nil
-                votes[i].add(start[j]!.branch, (mine ? 6 : 3) * min(1, closest / 0.6) * w / total,
-                             mine ? "it's like “\(short(all[j]))”, which you put there" : "it's like “\(short(all[j]))”")
+                votes[i].add(start[j]!.branch, (mine ? 6 : 3) * min(1, closest / 0.6) * w / total, "\(like)\(j)")
             }
+        }
+        /// The name of the similar file is only written out for the reason that gets shown.
+        func say(_ why: String) -> String {
+            guard why.hasPrefix(like), let j = Int(why.dropFirst(like.count)) else { return why }
+            return "it's like “\(short(all[j]))”" + (all[j].chosen != nil ? ", which you put there" : "")
         }
 
         // copies and versions of one file stay together, unless a file has clear signs of its own
         var sets: [String: [Int]] = [:]
-        for i in all.indices { for key in [family(all[i]), series(all[i])] { if let key { sets[key, default: []].append(i) } } }
+        for (i, keys) in all.parallel({ [family($0), series($0)] }).enumerated() { for key in keys { if let key { sets[key, default: []].append(i) } } }
         var together: [Int: (String, String)] = [:]
         for (_, list) in sets.sorted(by: { ($0.value.count, $0.key) < ($1.value.count, $1.key) }) where list.count > 1 {     // the bigger set has the last word
             var sum = Votes()
@@ -198,11 +222,13 @@ enum Sorter {
 
         return items.indices.map { i in
             if let c = items[i].chosen { return Verdict(branch: c, why: "you chose it") }
-            guard let own = votes[i].best, clear[i] || names.contains(items[i].pick) || own.lead >= sure else { return Verdict(branch: together[i]?.0 ?? "", why: together[i]?.1 ?? "") }
-            if let t = together[i], t.0 != own.branch, !clear[i] || t.1.hasPrefix("you") { return Verdict(branch: t.0, why: t.1.hasPrefix("you") ? t.1 : "it's kept with other versions of it") }
-            return Verdict(branch: own.branch, why: votes[i].why[own.branch]!.1)
+            guard let own = votes[i].best, clear[i] || names.contains(items[i].pick) || own.lead >= sure else { return Verdict(branch: together[i]?.0 ?? "", why: say(together[i]?.1 ?? "")) }
+            if let t = together[i], t.0 != own.branch, !clear[i] || t.1.hasPrefix("you") { return Verdict(branch: t.0, why: t.1.hasPrefix("you") ? say(t.1) : "it's kept with other versions of it") }
+            return Verdict(branch: own.branch, why: say(votes[i].why[own.branch]!.1))
         }
     }
+
+    private static let like = "like #"
 
     private static func short(_ item: Item) -> String {
         let s = Rules.cleanName(item.stem)

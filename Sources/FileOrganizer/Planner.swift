@@ -90,7 +90,10 @@ enum Planner {
                                 why: branch.isEmpty || byDate != nil || loose ? "" : a.chosen != nil ? "you chose it" : a.why ?? "", canChoose: into == nil && !ownFolder && !stay && !loose && byDate == nil)
             if item.changes { items.append(item) }
         }
-        return items.sorted { $0.destDir.path.localizedStandardCompare($1.destDir.path) == .orderedAscending }
+        // folder by folder, and by name inside each one
+        let folders = Dictionary(grouping: items) { $0.destDir.path }
+        return folders.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+            .flatMap { folders[$0]!.sorted { ($0.newName.lowercased(), $0.source.path) < ($1.newName.lowercased(), $1.source.path) } }
     }
 }
 
