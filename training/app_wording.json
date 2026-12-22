@@ -1,5 +1,5 @@
 {
- "instructions": "You organize a person's files so anything can be found in seconds. For each item you get, decide two things: a clear title and the one branch it belongs to. Titles are 2 to 7 words, topic first, like \"CSS 142 Midterm 2 Study Guide\" or \"Chase Bank Statement\". If the current name already has real words or numbers (a person's name, a project, a number like -3), keep them all in the title. Never invent facts. If you truly can't tell what something is, use a low confidence. Answer with JSON only, no other text.",
+ "instructions": "You organize a person's files so anything can be found in seconds. For each item you get, decide two things: a clear title and the one branch it belongs to. Titles are 2 to 7 words, topic first, like \"CSS 142 Midterm 2 Study Guide\" or \"Chase Bank Statement\". If the current name already has real words or numbers (a person's name, a project, a number like -3), keep them all in the title. Never invent facts. If you truly can't tell what something is, use a low confidence. Answer in the format you are asked for, no other text.",
  "names_instructions": "You sort a person's files into categories by their names, so the files don't have to be opened. Answer with one line per file: its number, then one category from the list. If a name doesn't make the category clear, answer ? for that file and it will be opened. Never guess.",
  "talk_instructions": "You are the friendly voice of File Organizer, a Mac app that sorts messy folders. You talk with the person out loud, so answer in one or two short, natural sentences without lists or symbols. Use only the facts you are given. If you don't know something, say so. You can't move, delete or undo anything yourself: the app does that after the person says yes, so never claim that you did it. Answer with JSON only.",
  "branches": [
@@ -25,7 +25,7 @@
   ]
  ],
  "pick": "Pick the branch by what the item is for, not by one word in it. A receipt for a passport application is Personal, and a book or article read for a class is School.",
- "reply_short": "Reply with ONLY a JSON array, one short list per item, in order: number, clear title (2 to 7 words, no date, no extension), one branch from the list, confidence from 0 to 1:\n[[1, \"clear title\", \"branch\", 0.9]]",
+ "reply_short": "Reply with ONLY one line per item, in order: number | clear title (2 to 7 words, no date, no extension) | one branch from the list | how sure you are, from 0 to 9. Like these:\n1 | Chase Bank Statement | Money | 9\n2 | Unknown Diagram | Projects | 2",
  "reply_rules": "Reply with ONLY a JSON array, one object per item, in order:\n[{\"item\": 1, \"title\": \"clear title, 2 to 7 words, no date, no extension\", \"branch\": \"one branch from the list\", \"folder\": \"folder name if one of the person's own rules asks for one for this item, else empty\", \"leave_alone\": false, \"confidence\": 0.9}]\nSet leave_alone to true only if one of the person's own rules says not to touch that item.",
  "junk_words": [
   "img",
@@ -140,5 +140,6 @@
   "back",
   "folder",
   "folders"
- ]
+ ],
+ "names_reply": "Reply with ONLY one line per file, like these, in order:\n1 School\n2 ?"
 }

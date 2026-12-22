@@ -10,7 +10,7 @@ from pathlib import Path
 
 from mlx_lm import batch_generate, load
 
-from common import BRANCHES, HERE, W, chat, is_clear, item_text, items_prompt, name_title, names_prompt, read_items, read_names, real_words, wait_until_safe
+from common import BRANCHES, HERE, chat, is_clear, item_text, items_ask, name_title, names_ask, read_items, read_names, real_words, wait_until_safe
 
 
 def run(model, tok, asks, limit):
@@ -28,7 +28,7 @@ def groups(v, n):
 def names_score(model, tok, rows, title):
     """rows: (line, accepted categories)"""
     g = groups(rows, 25)
-    texts, sec = run(model, tok, [(W["names_instructions"], names_prompt([l for l, _ in p])) for p in g], 450)
+    texts, sec = run(model, tok, [names_ask([l for l, _ in p]) for p in g], 450)
     c = Counter()
     for p, t in zip(g, texts):
         got = read_names(t, len(p))
@@ -41,7 +41,7 @@ def names_score(model, tok, rows, title):
 def items_score(model, tok, rows, title):
     """rows: (text, accepted categories, name, all words the title may use)"""
     g = groups(rows, 6)
-    texts, sec = run(model, tok, [(W["instructions"], items_prompt([r[0] for r in p])) for p in g], 480)
+    texts, sec = run(model, tok, [items_ask([r[0] for r in p]) for p in g], 480)
     c, titles, conf = Counter(), Counter(), {True: [], False: []}
     for p, t in zip(g, texts):
         got = read_items(t, len(p))
@@ -88,7 +88,7 @@ def main():
         kind = lambda e: "PDFs" if e["was"].lower().endswith(".pdf") else "Photos" if re.search(r"\.(png|jpe?g|heic)$", e["was"].lower()) else "Documents"
         st = lambda e: e["was"].rsplit(".", 1)[0]
         names_score(model, tok, [(f"{kind(e)}: {name_title(st(e))} (from the folder Downloads)", ok) for e, ok in known if is_clear(st(e))], "Own files")
-        items_score(model, tok, [(f"A FILE. Name: {e['was']}. Now at: {e['was']}. Type: {'PDF' if kind(e) == 'PDFs' else 'image' if kind(e) == 'Photos' else 'document'}.\nContent: {e.get('hint', '')}",
+        items_score(model, tok, [(f"A FILE. Name: {e['was']}. Now at: {e['was']}. Type: {'PDF' if kind(e) == 'PDFs' else 'image' if kind(e) == 'Photos' else 'document'}.\nContent: {e.get('hint', '')[:800]}",
                                   ok, st(e), flat(e["was"], e.get("hint", ""))) for e, ok in known], "Own files")
 
 

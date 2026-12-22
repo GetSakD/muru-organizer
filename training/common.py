@@ -23,17 +23,26 @@ def categories(courses=(), lessons=()):
     return p
 
 
-def names_prompt(lines, courses=(), lessons=()):
-    p = categories(courses, lessons) + "\n\nFiles:\n" + "\n".join(f"{i + 1}. {l}" for i, l in enumerate(lines))
-    return p + f"\n\nReply with ONLY {len(lines)} line{'' if len(lines) == 1 else 's'} like these, in order:\n1 School\n2 ?"
+def names_ask(lines, courses=(), lessons=()):
+    """(system, user), as Names.fixed and Names.prompt. The system part is the same for a whole clean-up, so the app reads it once."""
+    n = len(lines)
+    return (W["names_instructions"] + "\n\n" + categories(courses, lessons) + "\n\n" + W["names_reply"],
+            "Files:\n" + "\n".join(f"{i + 1}. {l}" for i, l in enumerate(lines)) + f"\n\nReply with ONLY {n} line{'' if n == 1 else 's'}.")
 
 
-def items_prompt(items, courses=(), rules=(), lessons=()):
-    p = categories(courses, lessons)
+def items_ask(items, courses=(), rules=(), lessons=()):
+    """(system, user), as Prompt.fixed and Prompt.batch."""
+    p, n = W["instructions"] + "\n\n" + categories(courses, lessons), len(items)
     if rules:
         p += "\n\nThe person's own rules. They win over everything above, but only for items they are about:\n" + "\n".join(f"- {r}" for r in rules)
-    p += "\n\nItems to organize:\n\n" + "\n\n".join(f"### Item {i + 1}\n{t}" for i, t in enumerate(items))
-    return p + "\n\n" + W["reply_rules" if rules else "reply_short"]
+    want = f"one JSON array with {n} object{'' if n == 1 else 's'}." if rules else f"{n} line{'' if n == 1 else 's'}: number | clear title | branch | 0 to 9"
+    return (p + "\n\n" + W["reply_rules" if rules else "reply_short"],
+            "Items to organize:\n\n" + "\n\n".join(f"### Item {i + 1}\n{t}" for i, t in enumerate(items)) + "\n\nReply with ONLY " + want)
+
+
+def item_line(i, title, branch, sure):
+    """The answer for one item, in the app's short form. `sure` is 0 to 1."""
+    return f"{i} | {title} | {branch} | {round(sure * 9)}"
 
 
 # ---------------------------------------------------------------- names, as in Rules.swift and Names.swift
@@ -91,6 +100,10 @@ def read_items(text, n):
     try:
         arr = json.loads(text[text.index("["):text.rindex("]") + 1])
     except ValueError:
+        for l in text.splitlines():             # 1 | title | branch | 9
+            p = [x.strip(" \t*`\"") for x in l.strip(" |").split("|")]
+            if len(p) >= 4 and re.fullmatch(r"\d+", p[0]) and re.fullmatch(r"\d", p[-1]) and 0 < int(p[0]) <= n:
+                out.setdefault(int(p[0]) - 1, (" ".join(p[1:-2]), p[-2], int(p[-1]) / 9))
         return out
     if arr and not isinstance(arr[0], (list, dict)):
         arr = [arr]
@@ -137,7 +150,7 @@ def item_text(d, name, folder="", kind="PDF", date="2026-05-04", site=True, meta
         t += f" Mac knows: {'; '.join(m)}."
     if site:
         t += f" Downloaded from: https://{d['site']}/{name.replace(' ', '%20')}."[:180]
-    return t + f"\nContent: {d['text'][:1200]}"
+    return t + f"\nContent: {d['text'][:800]}"
 
 
 # ---------------------------------------------------------------- keeping the Mac safe

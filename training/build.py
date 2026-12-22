@@ -5,7 +5,7 @@ import random
 import re
 from collections import Counter, defaultdict
 
-from common import BRANCHES, HERE, W, clean_name, is_clear, item_text, items_prompt, name_title, names_prompt, real_words, title_case
+from common import BRANCHES, HERE, clean_name, is_clear, item_line, item_text, items_ask, name_title, names_ask, real_words, title_case
 from personal import personal_names
 
 R = random.Random(5)
@@ -118,7 +118,7 @@ def items_example(docs, rules=False):
     texts, rows = opened(docs)
     rows = [(t, mine.get(d["id"], b), c) for d, (t, b, c) in zip(docs, rows)]
     if not rules:
-        return ex(W["instructions"], items_prompt(texts, courses), json.dumps([[i + 1, *r] for i, r in enumerate(rows)], ensure_ascii=False))
+        return ex(*items_ask(texts, courses), "\n".join(item_line(i + 1, *r) for i, r in enumerate(rows)))
     kinds = [("syllabuses", "Syllabi", r"syllab"), ("resumes", "Job Hunt", r"resume|curriculum vitae"), ("invoices", "Invoices", r"\binvoice"),
              ("recipes", "Cookbook", r"\brecipe"), ("warranties", "Warranties", r"warrant"), ("job descriptions", "Openings", r"job description"),
              ("worksheets", "Practice", r"worksheet"), ("business plans", "Startup", r"business plan"), ("medical forms", "Health", r"patient|medical history")]
@@ -130,7 +130,7 @@ def items_example(docs, rules=False):
     for i, (d, (t, b, c)) in enumerate(zip(docs, rows)):
         on = bool(re.search(pat, d["stem"] + " " + d["text"][:200], re.I))
         out.append({"item": i + 1, "title": t, "branch": b, "folder": folder if on and not leave else "", "leave_alone": on and leave, "confidence": c})
-    return ex(W["instructions"], items_prompt(texts, courses, [rule]), json.dumps(out, ensure_ascii=False))
+    return ex(*items_ask(texts, courses, [rule]), json.dumps(out, ensure_ascii=False))
 
 
 def names_example(pool, extra):
@@ -148,7 +148,7 @@ def names_example(pool, extra):
         s = f", downloaded from {site}" if site and R.random() < 0.4 else ""
         lines.append(f"{kind}: {title} (from the folder {R.choice(FOLDERS)}{s})")
         ans.append(f"{i + 1} {b}")
-    return ex(W["names_instructions"], names_prompt(lines, lessons=lesson), "\n".join(ans))
+    return ex(*names_ask(lines, lessons=lesson), "\n".join(ans))
 
 
 def main():
