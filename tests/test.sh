@@ -213,4 +213,19 @@ got="$("$BIN" --storage "$T/d" | cut -f1,3 | tr '\t' ':' | sort | paste -sd, -)"
 case "$got" in "copy:report (1).pdf,copy:report copy.pdf,installer:Old.dmg,keep:"*",large:Films/big.mov") echo "ok: $got" ;; *) echo "WRONG: $got"; exit 1 ;; esac
 [ "$(list)" = "$before" ]
 
+
+echo "== it finds a file from a few words"
+fresh; echo "Chase statement" > "$T/d/scan1.txt"; echo "nothing special" > "$T/d/Passport Scan.txt"; echo "I agree to pay the landlord" > "$T/d/Rental Agreement Elm Street.txt"; echo solid > "$T/d/bracket.stl"; age; clean >/dev/null
+find1() { "$BIN" --find "$1 in $T/d" | head -1 | sed "s#^$T/d/##"; }
+is() { got="$(find1 "$1")"; [ "$got" = "$2" ] || { echo "$1: got $got"; exit 1; }; echo "ok: $1  ->  $2"; }
+is "where's my passport?" "Documents/Personal/Passport Scan 2026-12-01.txt"
+is "find my pasport scan" "Documents/Personal/Passport Scan 2026-12-01.txt"
+is "can you find the lease" "$("$BIN" --find "elm street in $T/d" | head -1 | sed "s#^$T/d/##")"
+is "show me the stl files" "Design/Projects/Bracket 2026-12-01.stl"
+echo solid > "$T/d/hinge.stl"; age; is "find all the stl files from december" "hinge.stl" # not sorted yet, so it isn't remembered
+is "find scan1" "Documents/Money/Chase Bank Statement 2026-12-01.txt  (it was called scan1.txt)"
+is "where is my purple elephant" ""
+"$BIN" --find "the paper I signed for my flat in $T/d" --ollama fake | grep -F "Rental Agreement Elm Street" || { echo "it didn't think of the lease"; exit 1; }
+got="$(talk "where's my passport" "yes" "find my purple elephant" "stop")"; says "Passport Scan, in"; says "Should I show it to you?"; says "Okay, here it is."; says "I couldn't find purple elephant."
+
 echo "ALL PASSED"

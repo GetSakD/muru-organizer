@@ -9,13 +9,14 @@ import Foundation
 ///   FileOrganizer --talk [--ollama MODEL]      a conversation, typed instead of spoken
 ///   FileOrganizer --voice-check                it listens to its own voice and prints what it heard
 ///   FileOrganizer --explain                    how it reads each request typed in; does nothing
+///   FileOrganizer --find "where's my passport?"
 ///   FileOrganizer --undo
 ///   FileOrganizer --update
 @main
 enum Main {
     static func main() {
         let args = Array(CommandLine.arguments.dropFirst())
-        guard let first = args.first, ["--preview", "--clean", "--undo", "--update", "--storage", "--prepare", "--talk", "--voice-check", "--explain"].contains(first) else { FileOrganizerApp.main(); return }
+        guard let first = args.first, ["--preview", "--clean", "--undo", "--update", "--storage", "--prepare", "--talk", "--voice-check", "--explain", "--find"].contains(first) else { FileOrganizerApp.main(); return }
         Task { @MainActor in
             await terminal(args)
             exit(0)
@@ -50,6 +51,17 @@ enum Main {
         let org = Organizer(prepareAI: false)
         if args[0] == "--undo" {
             print(org.history.first { !$0.undone }.map(org.undo) ?? "Nothing to undo.")
+            return
+        }
+        if args[0] == "--find" {
+            if args.count == 4, args[2] == "--ollama" { org.ai.ollamaOnly = args[3] }
+            guard args.count >= 2 else { print("What are you looking for?"); exit(2) }
+            var r = Request(args[1])
+            r.action = .find
+            if org.ai.ollamaOnly != nil { await org.ai.ready() }
+            org.find(r)
+            await org.lookupDone()
+            for h in org.lookup?.hits ?? [] { print(h.url.path + (h.why.isEmpty ? "" : "  (\(h.why))")) }
             return
         }
         if args[0] == "--prepare" {

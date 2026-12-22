@@ -158,6 +158,7 @@ final class Organizer: ObservableObject {
     /// Shows what was understood first, so a mistake costs a click and not a long scan.
     func check(_ r: Request) {
         askProblem = ""
+        closeLookup()
         if r.saysNothing {
             askProblem = "Tell me which files and which folder, for example: group the STL files in Downloads together."
             return
@@ -184,6 +185,46 @@ final class Organizer: ObservableObject {
             if busy > 0 { later.append("\(busy) more \(busy == 1 ? "was" : "were") saved a few seconds ago. Ask again in a moment.") }
             return (r.pick(from: all.units, in: folder).map(\.url), later.isEmpty ? nil : later.joined(separator: " "))
         }.value
+    }
+
+    // MARK: - Finding files
+
+    /// What someone is looking for and the files that fit.
+    @Published private(set) var lookup: Lookup?
+    private var looking: Task<Void, Never>?
+
+    /// Shows what fits right away. If no name fits, the AI thinks of other words for it: "the thing I signed for my apartment" is a lease.
+    func find(_ r: Request) {
+        askProblem = ""
+        toCheck = nil
+        looking?.cancel()
+        looking = Task { await look(r) }
+    }
+
+    /// Shows a file in Finder. The window sets this.
+    var reveal: (URL) -> Void = { _ in }
+    func closeLookup() { looking?.cancel(); lookup = nil }
+    /// Waits for the search that is running.
+    func lookupDone() async { await looking?.value }
+
+    private func look(_ r: Request) async {
+        lookup = Lookup(request: r, hits: [], guessing: true)
+        let all = memory.all
+        let hits = await Task.detached { Lookup.search(r, memory: all, more: Spotlight.search) }.value
+        guard !Task.isCancelled else { return }
+        var now = Lookup(request: r, hits: hits)
+        now.guessing = !r.about.isEmpty && !now.isSure && ai.isReady && !isBusy
+        lookup = now
+        guard now.guessing else { return }
+        await stopPreparing()
+        let words = (try? await ai.ask(Lookup.prompt(r), images: [], maxTokens: 80)).map(Lookup.parse) ?? []
+        let more = words.isEmpty ? [] : await Task.detached { Lookup.guess(r, words, memory: all, more: Spotlight.search) }.value
+        guard !Task.isCancelled else { return }
+        let have = Set(hits.map(\.id))
+        now.hits += more.filter { !have.contains($0.id) }
+        now.guessed = words
+        now.guessing = false
+        lookup = now
     }
 
     /// Does what someone typed. Always shows the review, because words can be misunderstood.
@@ -280,6 +321,7 @@ final class Organizer: ObservableObject {
     /// Fills `plan`. Nothing moves.
     func scan(folder: URL, extraRules: [String] = [], request: Request? = nil) async {
         root = folder
+        closeLookup()
         toCheck = nil; plan = []; progress = 0; found = 0; known = 0; byName = 0; minutesLeft = nil; current = ""
         phase = .scanning; didMove = false
         await stopPreparing()

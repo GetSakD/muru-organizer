@@ -86,6 +86,7 @@ struct ContentView: View {
             }
         }
         .task {
+            org.reveal = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
             await Snapshot.run(talk, org)
             Task { await talk.warmUp() }
             while !Task.isCancelled {
@@ -177,10 +178,11 @@ struct CleanUpView: View {
     private var start: some View {
         ScrollView {
           VStack(spacing: 20) {
-            Text("What should I organize?").font(.largeTitle.weight(.semibold))
+            Text("What can I do for you?").font(.largeTitle.weight(.semibold))
             AskBox().frame(maxWidth: 640)
             if let r = org.toCheck { CheckCard(hasTopic: !r.about.isEmpty).id(r.text).frame(maxWidth: 640) }
-            if org.toCheck == nil { wholeFolder }
+            if let l = org.lookup { FoundCard(lookup: l).frame(maxWidth: 640) }
+            if org.toCheck == nil && org.lookup == nil { wholeFolder }
             AIBadge()
           }
           .padding(40).frame(maxWidth: .infinity)
@@ -281,6 +283,7 @@ struct AskBox: View {
             storage.scan(r.place.flatMap { p in Place.standard.first { $0.name == p } }?.url ?? Place.everything.url)
             org.section = .storage
         case .organize: org.check(r)
+        case .find: org.find(r)
         }
     }
 
@@ -298,7 +301,7 @@ struct AskBox: View {
             if !added.isEmpty {
                 Text("From now on: \(added). You can remove it in Settings.").font(.callout).foregroundStyle(.green)
             } else if org.askProblem.isEmpty {
-                Text("Say which files, where they are and where they should go. Without a folder name, it looks in \(org.place.name).")
+                Text("Say what to organize and where. Or ask for a file: where's my passport?")
                     .font(.caption).foregroundStyle(.secondary)
             } else {
                 Text(org.askProblem).font(.callout).foregroundStyle(.orange)
@@ -390,6 +393,66 @@ struct CheckCard: View {
             let (urls, later) = await Organizer.fitting(r, in: org.place.url, openFolders: org.openFolders)
             if !Task.isCancelled { found = urls; waiting = later }
         }
+    }
+}
+
+/// The files someone was looking for.
+struct FoundCard: View {
+    @EnvironmentObject var org: Organizer
+    let lookup: Lookup
+
+    private var title: String {
+        if lookup.hits.isEmpty { return lookup.guessing ? "Looking…" : "I couldn't find that" }
+        return lookup.hits.count == 1 ? "I found 1 file" : "I found \(lookup.hits.count)\(lookup.hits.count >= 60 ? " or more" : "") files"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Text(title).font(.headline)
+                if lookup.guessing { ProgressView().controlSize(.small) }
+                Spacer()
+                // "find all the STL files" is one step away from putting them together
+                if !lookup.hits.isEmpty, lookup.request.kinds != nil, lookup.request.about.isEmpty {
+                    Button("Organize These") { var r = lookup.request; r.action = .organize; org.check(r) }
+                }
+                Button("Close") { org.closeLookup() }.keyboardShortcut(.cancelAction)
+            }
+            if lookup.hits.isEmpty && !lookup.guessing {
+                Text("Try another word, or something that's written in it.").font(.callout).foregroundStyle(.secondary)
+            } else if lookup.guessing {
+                Text("Nothing has exactly that name, so I'm thinking about what else it could be called.").font(.callout).foregroundStyle(.secondary)
+            } else if !lookup.guessed.isEmpty {
+                Text("I also looked for: \(lookup.guessed.joined(separator: ", ")).").font(.caption).foregroundStyle(.secondary)
+            }
+            VStack(spacing: 0) {
+                ForEach(lookup.hits.prefix(shown)) { h in
+                    row(h)
+                    if h.id != lookup.hits.prefix(shown).last?.id { Divider() }
+                }
+            }
+            if lookup.hits.count > shown { Button("Show \(min(lookup.hits.count - shown, 20)) More") { shown += 20 }.buttonStyle(.link) }
+        }
+        .padding(16).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
+        .onChange(of: lookup.request.text) { _, _ in shown = 8 }
+    }
+    @State private var shown = 8
+
+    private func row(_ h: Lookup.Hit) -> some View {
+        HStack(spacing: 10) {
+            Image(nsImage: NSWorkspace.shared.icon(forFile: h.url.path)).resizable().frame(width: 28, height: 28)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(h.url.lastPathComponent).font(.body.weight(.medium)).lineLimit(1).truncationMode(.middle)
+                Text(prettyPath(h.url.deletingLastPathComponent().path) + (h.why.isEmpty ? "" : ", \(h.why)")).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            }
+            Spacer(minLength: 0)
+            Button("Open") { NSWorkspace.shared.open(h.url) }
+            Button { org.reveal(h.url) } label: { Image(systemName: "magnifyingglass") }.help("Show in Finder").accessibilityLabel("Show in Finder")
+        }
+        .buttonStyle(.borderless).padding(.vertical, 6)
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2) { NSWorkspace.shared.open(h.url) }
+        .onDrag { NSItemProvider(object: h.url as NSURL) }          // into a mail, for example
     }
 }
 

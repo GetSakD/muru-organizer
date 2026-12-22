@@ -48,6 +48,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 r = {"say": "I only know about files.", "do": "talk"}
             self.send({"response": json.dumps(r)})
             return
+        if "Which single words are likely" in prompt:
+            self.send({"response": '["lease", "landlord", "tenant"]' if "signed" in prompt.split('computer: "')[1].split('"')[0] else "[]"})
+            return
         if "could one of the rules be about" in prompt:
             rules = prompt.lower().partition("which of these")[0]
             words = [w for w in ("statement", "zip", "pdf") if w in rules]

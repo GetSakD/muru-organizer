@@ -40,6 +40,16 @@ give my screenshots better names
 
 Before it starts, it shows what it understood and how many files that is, and asks what you didn't say: which folder, together or sorted by topic, and whether to give them clearer names. If it can't tell what a file is, it asks you in the review.
 
+### Find any file
+
+```
+where's my passport?
+show me the photos from last week
+find the lease I signed for my apartment
+```
+
+It searches file names, the names files had before they were organized, categories and the text inside, in all your folders. If nothing has that name, the AI thinks of other words for it. Open a file from the list, show it in Finder, or drag it into a mail.
+
 ### Talk with it
 
 Press the microphone (⌘L) and have a conversation:
