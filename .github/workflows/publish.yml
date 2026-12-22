@@ -6,22 +6,15 @@ permissions:
   contents: write
 jobs:
   publish:
-    # GitHub is often short of Macs, so it asks for two kinds. The first one that is done publishes.
-    strategy:
-      fail-fast: false
-      matrix:
-        mac: [macos-26, macos-15]
-    runs-on: ${{ matrix.mac }}
+    runs-on: macos-26              # older ones have a Swift that is too old for the AI library
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache@v4
         with:
           path: .xcbuild
-          key: build-${{ matrix.mac }}-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
-          restore-keys: build-${{ matrix.mac }}-${{ hashFiles('Package.resolved') }}-
-      - if: matrix.mac == 'macos-15'
-        run: sudo xcode-select -s /Applications/Xcode_26.3.app
+          key: build-${{ runner.os }}-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
+          restore-keys: build-${{ runner.os }}-${{ hashFiles('Package.resolved') }}-
       - name: Is it out already?
         id: out
         env:
