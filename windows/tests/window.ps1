@@ -64,7 +64,7 @@ try {
         $before = Files
 
         $Running = Start-Process $Bin -PassThru
-        for ($i = 0; $i -lt 60 -and -not $Running.MainWindowHandle; $i++) { Start-Sleep 1; $Running.Refresh() }
+        for ($i = 0; $i -lt 60 -and $Running.MainWindowHandle -eq [IntPtr]::Zero; $i++) { Start-Sleep 1; $Running.Refresh() }
         $Window = $A::FromHandle($Running.MainWindowHandle)
         Type 'Tell it how you want things sorted' 'put receipts in a folder called Receipts'
         Press 'Add'
@@ -105,4 +105,8 @@ try {
         Write-Host "ok: $Look"
     }
 }
-finally { if ($Running -and -not $Running.HasExited) { $Running.Kill() }; if (-not $Fake.HasExited) { $Fake.Kill() } }
+finally {
+    Get-Content "$env:FILE_ORGANIZER_DATA\errors.txt" -ErrorAction Ignore
+    if ($Running -and -not $Running.HasExited) { $Running.Kill() }
+    if (-not $Fake.HasExited) { $Fake.Kill() }
+}

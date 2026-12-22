@@ -69,7 +69,7 @@ public static class Mover
         var inside = unit.IsFolder ? Disk.Inside(unit.Path).Take(20000).Select(f => f.FullName.Length - unit.Path.Length).DefaultIfEmpty().Max() : ext.Length + 1;
         var room = LongestPath - item.DestDir.Length - 1 - inside - 3;
         if (room < Math.Min(8, stem.Length)) throw new IOException("the new name would be too long for Windows");
-        stem = Rules.CleanName(stem, Math.Min(140, room));
+        stem = Rules.CleanName(stem, Math.Min(140, room), keepDate: true);
         if (stem == "") throw new IOException("it needs a name");
 
         for (var d = item.DestDir; !Disk.Same(d, root); d = Path.GetDirectoryName(d)!)

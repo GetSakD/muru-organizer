@@ -109,7 +109,8 @@ public static class Rules
     }
 
     /// Only letters (any language), digits, spaces and . - survive, so the name always works on Windows.
-    public static string CleanName(string text, int maxLength = 90)
+    /// A name that is too long loses words from its end, but not the date there when `keepDate` is set.
+    public static string CleanName(string text, int maxLength = 90, bool keepDate = false)
     {
         var b = new StringBuilder();
         foreach (var r in text.Replace("&", " and ").EnumerateRunes())
@@ -121,6 +122,8 @@ public static class Rules
         var t = Regex.Replace(b.ToString(), @"\s+", " ").Trim(' ', '.', '-');
         if (t.Length > maxLength)
         {
+            if (keepDate && maxLength > 20 && Regex.Match(t, @" \d{4}-\d{2}-\d{2}$") is { Success: true } date)
+                return CleanName(t[..date.Index], maxLength - date.Length) + date.Value;
             var cut = t[..(char.IsHighSurrogate(t[maxLength - 1]) ? maxLength - 1 : maxLength)];
             var space = cut.LastIndexOf(' ');
             t = (space > 0 ? cut[..space] : cut).Trim(' ', '.', '-');
