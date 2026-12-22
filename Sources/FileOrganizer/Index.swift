@@ -146,7 +146,8 @@ enum Clusterer {
             stem = Rx.replace("\\s*\\(\\d+\\)$", in: stem, with: "")
             stem = Rx.replace("\\d+", in: stem, with: "#")
             let letters = stem.filter { $0.isLetter }.count
-            guard letters >= 2 else { singles.append([u]); continue }     // "IMG_####" style junk is handled by content instead
+            // "download (1)", "download (2)" only share a name that says nothing, so each is read on its own
+            guard letters >= 2, !Rules.isJunk(Rules.baseStem(u.url)) else { singles.append([u]); continue }
             let key = u.url.deletingLastPathComponent().path + "|" + stem + "|" + Rules.fullExt(u.url)
             keyed[key, default: []].append(u)
         }

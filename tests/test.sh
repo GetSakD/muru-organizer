@@ -55,6 +55,12 @@ fresh; echo "Chase statement" > "$T/d/scan1.txt"; echo x > "$T/d/holiday.zip"; a
 clean --rule "put bank statements in a folder called Taxes" --rule "leave zip files alone"
 has "Taxes/Chase Bank Statement 2026-12-01.txt"; has "holiday.zip"
 
+echo "== downloads with the same empty name are read one by one"
+fresh; for i in 1 2 3 4; do echo "nothing special $i" > "$T/d/download ($i).txt"; done; echo "Chase statement" > "$T/d/download (3).txt"; age
+clean
+has "Documents/Money/Chase Bank Statement 2026-12-01.txt"
+[ "$(list | grep -c Chase)" = 1 ] || { list; exit 1; }
+
 echo "== someone's own Photos folder is safe"
 fresh; mkdir -p "$T/d/Photos"; for i in $(seq 1 13); do echo x > "$T/d/Photos/IMG_$i.jpg"; done; age; before="$(list)"
 clean; [ "$(list)" = "$before" ] || { list; exit 1; }
