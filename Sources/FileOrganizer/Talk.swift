@@ -113,6 +113,12 @@ final class Talk: ObservableObject {
 
     func sample() { Task { await speaker.speak("Hi! This is how I sound.", voice: voiceID) } }
 
+    /// For pictures of the window.
+    func demo(_ s: State, _ said: [String]) {
+        lines = said.enumerated().map { Dialog.Line(mine: $0.offset % 2 == 1, text: $0.element) }
+        state = s
+    }
+
     /// Gets something to say, says it, and listens again.
     private func run(_ next: @escaping () async -> Dialog.Answer) {
         state = .thinking

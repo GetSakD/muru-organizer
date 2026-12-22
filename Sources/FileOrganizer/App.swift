@@ -3,7 +3,7 @@ import AppKit
 import Quartz
 
 struct FileOrganizerApp: App {
-    @StateObject private var organizer = Organizer()
+    @StateObject private var organizer = Organizer(prepareAI: Snapshot.folder == nil)
     @StateObject private var updater = Updater()
     @StateObject private var storage = StorageCleaner()
     @StateObject private var talk = Talk()
@@ -62,6 +62,7 @@ struct ContentView: View {
             }
         }
         .task {
+            await Snapshot.run(talk)
             while !Task.isCancelled {
                 await updater.tick(busy: org.isBusy)
                 try? await Task.sleep(nanoseconds: 60_000_000_000)
