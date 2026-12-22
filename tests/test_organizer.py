@@ -16,6 +16,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 class FakeOllama(http.server.BaseHTTPRequestHandler):
     asked = []
     fail = False
+    extra = {}
 
     def reply(self, code, data):
         self.send_response(code)
@@ -33,7 +34,7 @@ class FakeOllama(http.server.BaseHTTPRequestHandler):
         FakeOllama.asked.append(body)
         if FakeOllama.fail:
             return self.reply(500, {"error": "broken"})
-        answer = {"category": "School", "subfolder": "MATH 207", "title": "Laplace/Worksheet 2026-12-01 Key"}
+        answer = {"branch": "School", "title": "Laplace/Worksheet 2026-12-01 Key", **FakeOllama.extra}
         self.reply(200, {"response": json.dumps(answer)})
 
     def log_message(self, *args):
@@ -54,6 +55,7 @@ class OrganizerTest(unittest.TestCase):
     def setUp(self):
         FakeOllama.asked = []
         FakeOllama.fail = False
+        FakeOllama.extra = {}
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.home = pathlib.Path(os.path.realpath(tmp.name))
@@ -72,8 +74,8 @@ class OrganizerTest(unittest.TestCase):
         path.write_text(text)
         return path
 
-    def organizer(self, *args, script=ROOT / "organizer.py"):
-        out = subprocess.run([sys.executable, str(script), *args], capture_output=True, text=True,
+    def organizer(self, *args, script=ROOT / "organizer.py", typed=""):
+        out = subprocess.run([sys.executable, str(script), *args], capture_output=True, text=True, input=typed,
                              env={**os.environ, "HOME": str(self.home)}, timeout=60)
         self.assertEqual(out.returncode, 0, out.stderr)
         return out.stdout
@@ -85,7 +87,7 @@ class OrganizerTest(unittest.TestCase):
         self.add("a.txt", "first")
         self.add("b.txt", "second")
         self.organizer("run")
-        files = [p for p in (self.home / "Organized/School/MATH 207").iterdir()]
+        files = [p for p in (self.home / "Organized/Documents/School").iterdir()]
         self.assertEqual(len(files), 2)
         self.assertEqual({p.read_text() for p in files}, {"first", "second"})
         self.assertTrue(all(p.name.startswith("Laplace Worksheet Key 20") for p in files))
@@ -135,6 +137,44 @@ class OrganizerTest(unittest.TestCase):
         path = self.add("a.txt")
         self.organizer("run", "--auto")
         self.assertFalse(path.exists())
+
+    def test_types_pick_the_top_folder(self):
+        for name in ("a.pdf", "b.docx", "c.py", "d.dmg", "e.zip", "f.mp3", "g.xyz"):
+            self.add(name)
+        self.organizer("run")
+        top = sorted(p.name for p in (self.home / "Organized").iterdir())
+        self.assertEqual(top, ["Apps", "Code", "Documents", "Files", "Music", "PDFs", "Zips"])
+
+    def test_rule_can_name_a_folder(self):
+        FakeOllama.extra = {"leave_alone": False, "folder": "Taxes", "branch": "None"}
+        self.organizer("tell", "put receipts in a folder called Taxes")
+        self.add("receipt.pdf")
+        self.organizer("run")
+        self.assertEqual(len(list((self.home / "Organized/Taxes").iterdir())), 1)
+        self.assertIn("put receipts in", FakeOllama.asked[0]["prompt"])
+
+    def test_ai_cannot_invent_folders(self):
+        FakeOllama.extra = {"leave_alone": False, "folder": "Banana", "branch": "../Up"}
+        self.organizer("tell", "keep names short")
+        self.add("a.pdf")
+        self.organizer("run")
+        self.assertEqual(len(list((self.home / "Organized/PDFs").glob("*.pdf"))), 1)
+
+    def test_rule_can_leave_files_alone(self):
+        FakeOllama.extra = {"leave_alone": True, "folder": ""}
+        self.organizer("tell", "leave zip files alone")
+        path = self.add("a.zip")
+        self.organizer("run")
+        self.assertTrue(path.exists())
+
+    def test_chat(self):
+        path = self.add("a.txt")
+        out = self.organizer("chat", typed="keep names short\nrules\npreview\norganise\nforget 1\nrules\nquit\n")
+        self.assertIn("1. keep names short", out)
+        self.assertIn("PREVIEW", out)
+        self.assertIn("Rules need a few words", out)
+        self.assertIn("No rules yet", out)
+        self.assertTrue(path.exists())
 
     # updates: an installed copy that reads its "GitHub" from a local file
     def install(self, latest):

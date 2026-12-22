@@ -3,6 +3,9 @@
 
 Commands:
   organizer.py run [--dry-run] [--limit N]   organize loose files now
+  organizer.py chat                          type your own rules in plain words
+  organizer.py tell "RULE"                   add one rule without opening the chat
+  organizer.py rules [--forget N]            list your rules, or drop one
   organizer.py undo [--batch ID | --all]     put files back (default: last batch)
   organizer.py history                       list past batches
   organizer.py status                        show config, Ollama models, pending files
@@ -45,6 +48,7 @@ JOURNAL_PATH = os.path.join(APP_DIR, "journal.jsonl")
 LOG_PATH = os.path.join(APP_DIR, "organizer.log")
 LOCK_PATH = os.path.join(APP_DIR, ".lock")
 STATE_PATH = os.path.join(APP_DIR, "state.json")
+RULES_PATH = os.path.join(APP_DIR, "rules.json")
 KEEP_PATH = os.path.join(APP_DIR, "keep.json")
 OCR_PATH = os.path.join(APP_DIR, "muru-ocr")
 
@@ -69,22 +73,8 @@ DEFAULT_CONFIG = {
     # optional: your classes, so school files land in one folder per course
     # e.g. {"CSS 142": "Java Programming", "MATH 126": "Calculus III"}
     "my_courses": {},
-    "categories": [
-        "School",
-        "Documents",
-        "Finance",
-        "Work and Career",
-        "Screenshots",
-        "Photos",
-        "Images and Design",
-        "Videos",
-        "Audio",
-        "Code",
-        "3D and Blender",
-        "Installers",
-        "Archives",
-        "Other",
-    ],
+    # the one level of folders inside each type folder (classes are added to these)
+    "branches": ["School", "Work", "Money", "Personal", "Projects"],
 }
 
 SKIP_EXT = {
@@ -97,7 +87,7 @@ SKIP_NAMES = {"package.json", "package-lock.json", "yarn.lock", "makefile", "doc
               "cargo.toml", "go.mod", "pyproject.toml", "cmakelists.txt"}
 # bundles / packages that look like files to users but are folders on disk
 PACKAGE_EXT = {".app", ".photoslibrary", ".musiclibrary", ".band", ".logicx",
-               ".fcpbundle", ".rtfd", ".pages", ".numbers", ".key", ".imovielibrary",
+               ".fcpbundle", ".rtfd", ".imovielibrary",
                ".xcodeproj", ".xcworkspace", ".bundle", ".framework", ".plugin"}
 
 TEXT_EXT = {".txt", ".md", ".csv", ".tsv", ".json", ".xml", ".html", ".htm", ".log",
@@ -112,9 +102,25 @@ CODE_EXT = {".py", ".java", ".js", ".ts", ".c", ".cpp", ".h", ".swift", ".dart",
 INSTALLER_EXT = {".dmg", ".pkg", ".mpkg", ".exe", ".msi", ".apk", ".ipa"}
 ARCHIVE_EXT = {".zip", ".rar", ".7z", ".tar", ".gz", ".tgz", ".bz2", ".xz"}
 BLENDER_EXT = {".blend", ".blend1", ".fbx", ".obj", ".stl", ".glb", ".gltf", ".usdz", ".3mf", ".dwg", ".f3d"}
+DOCUMENT_EXT = {".doc", ".docx", ".rtf", ".odt", ".pages", ".txt", ".md", ".tex", ".epub",
+                ".xls", ".xlsx", ".csv", ".tsv", ".numbers", ".ppt", ".pptx", ".key"}
 # the file type already says where these go, and there is no text inside to read
 NO_AI_EXT = AUDIO_EXT | INSTALLER_EXT | ARCHIVE_EXT | BLENDER_EXT
 DESIGN_EXT = {".psd", ".ai", ".svg", ".fig", ".sketch", ".xd", ".indd", ".eps", ".afdesign"}
+
+# The top folders. The file type alone picks one; anything else goes to OTHER_TYPE.
+TYPES = [
+    ("Photos", IMAGE_EXT),
+    ("Videos", VIDEO_EXT),
+    ("Music", AUDIO_EXT),
+    ("PDFs", {".pdf"}),
+    ("Documents", DOCUMENT_EXT),
+    ("Design", DESIGN_EXT | BLENDER_EXT),
+    ("Code", CODE_EXT | {".html", ".css", ".json", ".xml", ".yml", ".yaml"}),
+    ("Apps", INSTALLER_EXT),
+    ("Zips", ARCHIVE_EXT),
+]
+OTHER_TYPE = "Files"
 
 
 # ----------------------------------------------------------------- helpers
@@ -377,10 +383,7 @@ def pick_models(cfg, models):
     return text, vision
 
 
-def ask_ollama(cfg, model, prompt, image=None):
-    schema = {"type": "object", "required": ["category", "subfolder", "title"],
-              "properties": {"category": {"type": "string", "enum": cfg["categories"]},
-                             "subfolder": {"type": "string"}, "title": {"type": "string"}}}
+def ask_ollama(cfg, model, prompt, schema, image=None):
     body = {"model": model, "prompt": prompt, "stream": False, "format": schema,
             "keep_alive": "10m", "think": False,
             "options": {"temperature": 0.1, "num_predict": 120, "num_ctx": 4096}}
@@ -405,32 +408,27 @@ def ask_ollama(cfg, model, prompt, image=None):
 
 
 # ----------------------------------------------------------------- deciding
-def guess_category(path):
+def type_folder(path):
     ext = ext_of(path)
     name = os.path.basename(path).lower()
-    if ext in IMAGE_EXT and (name.startswith("screenshot") or name.startswith("screen shot") or "cleanshot" in name):
+    if ext in IMAGE_EXT | VIDEO_EXT and name.startswith(("screenshot", "screen shot", "screen recording", "cleanshot")):
         return "Screenshots"
-    if ext in VIDEO_EXT and name.startswith("screen recording"):
-        return "Screenshots"
-    if ext in IMAGE_EXT:
-        return "Photos"
-    if ext in VIDEO_EXT:
-        return "Videos"
-    if ext in AUDIO_EXT:
-        return "Audio"
-    if ext in INSTALLER_EXT:
-        return "Installers"
-    if ext in ARCHIVE_EXT:
-        return "Archives"
-    if ext in BLENDER_EXT:
-        return "3D and Blender"
-    if ext in DESIGN_EXT:
-        return "Images and Design"
-    if ext in CODE_EXT:
-        return "Code"
-    if ext in {".pdf", ".doc", ".docx", ".txt", ".md", ".rtf", ".pages", ".pptx", ".xlsx", ".csv", ".key", ".numbers"}:
-        return "Documents"
-    return "Other"
+    return next((folder for folder, exts in TYPES if ext in exts), OTHER_TYPE)
+
+
+def load_rules():
+    return read_json(RULES_PATH).get("rules", [])
+
+
+def save_rules(rules):
+    os.makedirs(APP_DIR, exist_ok=True)
+    write_json(RULES_PATH, {"rules": rules})
+
+
+def named_in(folder, rules):
+    """True if the user's own rules mention this folder, so the AI can't invent one."""
+    words = lambda text: " " + " ".join(re.findall(r"\w+", text.lower())) + " "
+    return bool(folder) and any(words(folder) in words(rule) for rule in rules)
 
 
 def clean_title(title, max_len=90):
@@ -450,13 +448,15 @@ def clean_folder(name):
 
 
 def decide(cfg, path, text_model, vision_model):
-    """Return (category, subfolder or None, title, date), or None if the AI failed on it."""
+    """Return (type folder, branch or None, title, date), or None to leave the file alone."""
     name = os.path.basename(path)
     ext = ext_of(path)
-    fallback_cat = guess_category(path)
+    folder = type_folder(path)
     date = file_date(path)
-    if ext in NO_AI_EXT:
-        return fallback_cat, None, clean_title(os.path.splitext(name)[0]) or "Untitled", date
+    plain_title = clean_title(os.path.splitext(name)[0]) or "Untitled"
+    rules = load_rules()
+    if ext in NO_AI_EXT and not rules:
+        return folder, None, plain_title, date
     where_from = mdls(path, "kMDItemWhereFroms") or []
     if isinstance(where_from, str):
         where_from = [where_from]
@@ -475,12 +475,15 @@ def decide(cfg, path, text_model, vision_model):
             content = ocr_text(path)
         if len(content) < 40:  # hardly any words in it, so it has to be looked at
             image = image_b64(path) if vision_model else None
-            model = vision_model if image else None
+            # with rules of your own, the name alone can be enough to follow one
+            model = vision_model if image else (text_model if rules else None)
     else:
         content = read_text(path)
 
     if not model:
-        return fallback_cat, None, clean_title(os.path.splitext(name)[0]) or "Untitled", date
+        # photos and videos nobody can look into are grouped by year
+        year = str(date.year) if ext in IMAGE_EXT | VIDEO_EXT else None
+        return folder, year, plain_title, date
 
     if content:
         about = ("Words in the image:\n" if ext in IMAGE_EXT else "File contents (start):\n") + content
@@ -488,40 +491,58 @@ def decide(cfg, path, text_model, vision_model):
         about = "An image of the file is attached."
     else:
         about = "Contents not readable; go by the name and type."
-    courses = "; ".join(f"{k} = {v}" for k, v in cfg["my_courses"].items()) or "unknown"
-    # The rules come first and never change, so Ollama can reuse them from file to file.
-    prompt = f"""You organize files on a person's Mac. Pick a folder and write a clear, detailed file name.
+    courses = {f"{code} {title}".strip(): code for code, title in cfg["my_courses"].items()}
+    branches = cfg["branches"] + list(courses) + ["None"]
+    fields = {"branch": {"type": "string"} if rules else {"type": "string", "enum": branches},
+              "title": {"type": "string"}}
+    own_rules = ""
+    if rules:
+        fields = {"leave_alone": {"type": "boolean"}, "folder": {"type": "string"}, **fields}
+        own_rules = f"""
+The person's own rules. They win over everything above, but only for files they are about:
+{chr(10).join('- ' + r for r in rules)}
+- "leave_alone" is true only if one of these rules says to skip, ignore or not touch this file.
+- "folder" is the main folder one of these rules asks for, or "" if none of them names a folder for this file.
+"""
+    # The rules come first and rarely change, so Ollama can reuse them from file to file.
+    prompt = f"""You organize files on a person's Mac. Pick a branch and write a short, clear file name.
 
-Rules:
-- "category" must be exactly one of: {', '.join(cfg['categories'])}.
-- Use "School" for anything from a class. Then "subfolder" is the course code and name, like "CSS 142 Java Programming". For other categories, "subfolder" is a short topic folder (like "Taxes", "Resumes", "Receipts", "Wallpapers") or "" if none fits.
-- "title" is a detailed, human-readable name in Title Case, topic first, 3 to 10 words, no date, no file extension, no underscores. Example: "CSS 142 Midterm 2 Study Guide", "Chase Bank Statement November", "Diff Eq Laplace Transform Worksheet Key".
-- Keep any real meaningful info from the old name (assignment numbers, versions, people's names). Drop junk like "IMG_4821", "download (3)", "Untitled", random ids.
+- "branch" is one of: {', '.join(branches)}.
+  School = classes, homework, study guides. Work = jobs, resumes, offers. Money = banks, bills, receipts, taxes. Personal = health, home, travel, family, recipes. Projects = things the person is building.
+  If a class is listed and the file is from it, use that class. Use "None" if nothing clearly fits.
+- "title" is a clear name in Title Case, topic first, 2 to 6 words, with no date, file extension or underscores. Examples: "CSS 142 Midterm 2 Study Guide", "Chase Bank Statement", "Laplace Transform Worksheet Key".
+- Keep real information from the old name (assignment numbers, versions, people's names). Drop junk like "IMG_4821", "download (3)", "Untitled" and random ids.
 - If you are not sure what it is, keep the title close to the old name.
-- Answer only with JSON: {{"category": "...", "subfolder": "...", "title": "..."}}
-
-The person's current classes (if a student): {courses}
-
+{own_rules}
 Current file name: {name}
-File type: {ext or 'unknown'}
+File type: {ext or 'unknown'} (goes in {folder})
 Downloaded from: {', '.join(where_from[:2])[:300] or 'unknown'}
 Date: {date.isoformat()}
-{about}"""
+{about}
+
+Answer only with JSON with these keys: {', '.join(fields)}."""
+    schema = {"type": "object", "required": list(fields), "properties": fields}
     try:
-        ans = ask_ollama(cfg, model, prompt, image)
+        ans = ask_ollama(cfg, model, prompt, schema, image)
     except Exception as ex:
         log(f"left {name} alone, Ollama failed on it: {ex}")
         return None
 
-    cat = ans.get("category")
-    if cat not in cfg["categories"]:
-        cat = fallback_cat
-    # screenshots stay screenshots even if the model calls them something else
-    if fallback_cat == "Screenshots" and cat not in ("School",):
-        cat = "Screenshots"
-    sub = clean_folder(ans.get("subfolder") or "")
-    title = clean_title(ans.get("title") or "") or clean_title(os.path.splitext(name)[0]) or "Untitled"
-    return cat, sub, title, date
+    if rules and ans.get("leave_alone") is True:
+        log(f"left {name} alone because of your rules")
+        return None
+    asked = clean_folder(ans.get("folder") or "")
+    if asked and asked.lower() != folder.lower() and named_in(asked, rules):
+        folder = asked
+    branch = clean_folder(ans.get("branch") or "")
+    known = {b.lower(): b for b in branches if b != "None"}
+    if branch and branch.lower() in known:
+        branch = known[branch.lower()]
+    elif not named_in(branch, rules):
+        branch = None
+    if branch and branch.lower() == folder.lower():
+        branch = None
+    return folder, branch, clean_title(ans.get("title") or "") or plain_title, date
 
 
 def unique_path(folder, base, ext, taken=()):
@@ -590,8 +611,8 @@ def organize(cfg, files, dry_run=False, limit=None, auto=False):
         for src, decision in zip(files, pool.map(decide_safely, files)):
             if not decision or not os.path.exists(src):
                 continue
-            cat, sub, title, date = decision
-            folder = os.path.join(cfg["destination"], cat, *([sub] if sub else []))
+            kind, branch, title, date = decision
+            folder = os.path.join(cfg["destination"], kind, *([branch] if branch else []))
             ext = os.path.splitext(src)[1]
             ext = ext.lower() if ext.lower() in IMAGE_EXT | VIDEO_EXT | {".pdf", ".docx", ".txt"} else ext
             dst = unique_path(folder, f"{title} {date.isoformat()}", ext, taken)
@@ -730,6 +751,79 @@ def status():
         print("  " + p.replace(HOME, "~"))
 
 
+def tell(rule):
+    rule = re.sub(r"\s+", " ", rule).strip()[:300]
+    if not rule:
+        return
+    rules = load_rules()
+    if rule not in rules:
+        rules.append(rule)
+        save_rules(rules)
+    print(f"Got it. Rule {rules.index(rule) + 1}: {rule}")
+
+
+def show_rules():
+    rules = load_rules()
+    for n, rule in enumerate(rules, 1):
+        print(f"  {n}. {rule}")
+    if not rules:
+        print("  No rules yet.")
+
+
+def forget(n):
+    rules = load_rules()
+    if not 1 <= n <= len(rules):
+        print(f"There is no rule {n}.")
+        return
+    print(f"Forgot: {rules.pop(n - 1)}")
+    save_rules(rules)
+
+
+CHAT_HELP = """Type a rule in plain words and press Return. For example:
+  put receipts in a folder called Taxes
+  leave zip files alone
+  start the name of every resume with my last name
+
+Or one of these:
+  preview     show what would happen, move nothing
+  organize    do it now
+  undo        put the last batch back
+  rules       list your rules
+  forget 2    drop rule 2
+  quit"""
+
+
+def chat():
+    print(f"Muru Organizer {VERSION}\n\n{CHAT_HELP}\n")
+    while True:
+        try:
+            line = input("organizer> ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return
+        word = line.lower()
+        drop = re.fullmatch(r"forget (\d+)", word)
+        if word in ("quit", "exit", "q"):
+            return
+        elif word == "preview":
+            run(dry_run=True)
+        elif word == "organize":
+            run()
+        elif word == "undo":
+            undo()
+        elif word == "rules":
+            show_rules()
+        elif word == "help":
+            print(CHAT_HELP)
+        elif drop:
+            forget(int(drop.group(1)))
+        elif len(line.split()) == 1:
+            print("Rules need a few words. Type help to see what you can do.")
+        elif line:
+            tell(line)
+            print("Type preview to see what it changes.")
+
+
 def notify(msg):
     try:
         subprocess.run(["osascript", "-e", f'display notification "{msg}" with title "Muru Organizer"'],
@@ -748,6 +842,11 @@ def main():
     u = sub.add_parser("undo")
     u.add_argument("--batch")
     u.add_argument("--all", action="store_true")
+    sub.add_parser("chat")
+    t = sub.add_parser("tell")
+    t.add_argument("rule", nargs="+")
+    ru = sub.add_parser("rules")
+    ru.add_argument("--forget", type=int, metavar="N")
     sub.add_parser("history")
     sub.add_parser("status")
     sub.add_parser("update")
@@ -757,6 +856,15 @@ def main():
         run(getattr(a, "dry_run", False), getattr(a, "limit", None), getattr(a, "auto", False))
     elif a.cmd == "undo":
         undo(a.batch, a.all)
+    elif a.cmd == "chat":
+        chat()
+    elif a.cmd == "tell":
+        tell(" ".join(a.rule))
+    elif a.cmd == "rules":
+        if a.forget is not None:
+            forget(a.forget)
+        else:
+            show_rules()
     elif a.cmd == "history":
         history()
     elif a.cmd == "status":

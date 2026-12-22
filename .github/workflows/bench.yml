@@ -22,9 +22,14 @@ jobs:
             cp w.txt.png "$D/Downloads/Screenshot 2026-12-01 at 9.41.03 AM.png"
             echo z > "$D/Downloads/Blender-4.3.dmg"; echo z > "$D/Downloads/assets.zip"; echo z > "$D/Downloads/song.mp3"
             touch -t 202612010900 $D/Downloads/*; }
-          make /tmp/h1; make /tmp/h2; sleep 25
+          make /tmp/h1; make /tmp/h2; make /tmp/h3; sleep 25
           mkdir -p "/tmp/h2/Library/Application Support/Muru Organizer"
           cp "$HOME/Library/Application Support/Muru Organizer/muru-ocr" "/tmp/h2/Library/Application Support/Muru Organizer/"
           ollama run qwen2.5:3b hi >/dev/null
           echo OLD; time HOME=/tmp/h1 "$PY" /tmp/old.py run
           echo NEW; time HOME=/tmp/h2 "$PY" organizer.py run
+          echo RULES
+          mkdir -p "/tmp/h3/Library/Application Support/Muru Organizer"
+          cp "$HOME/Library/Application Support/Muru Organizer/muru-ocr" "/tmp/h3/Library/Application Support/Muru Organizer/"
+          export HOME=/tmp/h3
+          printf 'put bank statements in a folder called Taxes\nleave zip files alone\npreview\nquit\n' | "$PY" organizer.py chat

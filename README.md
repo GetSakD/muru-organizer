@@ -1,12 +1,22 @@
 # Muru Organizer
 
-A small Mac app that keeps your files tidy on its own. It reads each loose file with a free AI model running on your own Mac ([Ollama](https://ollama.com)), gives it a clear, detailed name, and files it into `~/Organized/<Category>/<Subfolder>/`.
+A small Mac app that keeps your files tidy on its own. It sorts loose files into simple folders by type, adds one branch inside, and gives each file a clear name using a free AI model running on your own Mac ([Ollama](https://ollama.com)).
 
 ```
-~/Downloads/IMG_4821.png          ->  ~/Organized/Screenshots/Canvas Calc III Quiz 4 Results 2026-12-14.png
-~/Desktop/download (3).pdf        ->  ~/Organized/School/CSS 142 Java Programming/Midterm 2 Study Guide 2026-12-14.pdf
-~/Downloads/statement_8812.pdf    ->  ~/Organized/Finance/Bank Statements/Chase Checking Statement November 2026-12-01.pdf
+Organized/
+  Photos/        2026, School, Personal...
+  Screenshots/
+  PDFs/          School, Money, Work...
+  Documents/
+  Videos/  Music/  Design/  Code/  Apps/  Zips/  Files/
 ```
+
+```
+~/Desktop/download (3).pdf      ->  ~/Organized/PDFs/School/CSS 142 Midterm 2 Study Guide 2026-12-14.pdf
+~/Downloads/statement_8812.pdf  ->  ~/Organized/PDFs/Money/Chase Bank Statement 2026-12-01.pdf
+```
+
+A folder is only made when you have a file for it.
 
 Nothing leaves your Mac. No API keys, no cloud.
 
@@ -44,6 +54,7 @@ Then open **System Settings → Privacy & Security → Full Disk Access** and ad
 
 ```bash
 muru-organize run --dry-run   # preview: shows new names, moves nothing
+muru-organize chat            # type your own rules
 muru-organize run             # organize now
 muru-organize undo            # put the last batch back
 muru-organize history         # list past batches
@@ -55,6 +66,18 @@ muru-organize-auto off
 
 (`muru-organize` lives in `~/.local/bin`; add it to your PATH or call `~/.local/bin/muru-organize`.)
 
+## Your own rules
+
+`muru-organize chat` opens a prompt where you type what you want in plain words:
+
+```
+organizer> put receipts in a folder called Taxes
+organizer> leave zip files alone
+organizer> preview
+```
+
+Rules are saved and used on every run, automatic ones included. `rules` lists them and `forget 2` drops one. To add one without opening the prompt: `muru-organize tell "put receipts in a folder called Taxes"`. The AI reads the rules, so check `preview` after adding one.
+
 ## Updates
 
 In automatic mode the app checks this repo every 7 days. If `VERSION` in `organizer.py` on `main` is higher than the installed one, it downloads the new script, checks that it starts, and swaps it in. The old one is kept as `organizer.previous.py`. Set `"auto_update": false` in the settings to turn this off.
@@ -65,7 +88,7 @@ Releasing: change the code, raise `VERSION`, push to `main`.
 
 ## Settings
 
-`~/Library/Application Support/Muru Organizer/config.json`: folders to watch, destination, categories, models, and `my_courses` so school files go into one folder per class.
+`~/Library/Application Support/Muru Organizer/config.json`: folders to watch, destination, branches, models, and `my_courses` to give each class its own branch.
 
 ## License
 

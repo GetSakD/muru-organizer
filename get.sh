@@ -45,6 +45,7 @@ echo "    (click +, press Cmd+Shift+G, paste ~/Applications/Muru Organizer.app).
 open "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles" || true
 echo
 echo "Then preview what it would do:   ~/.local/bin/muru-organize run --dry-run"
+echo "Type your own rules:            ~/.local/bin/muru-organize chat"
 echo "Turn on automatic mode:         ~/.local/bin/muru-organize-auto on"
 }
 
