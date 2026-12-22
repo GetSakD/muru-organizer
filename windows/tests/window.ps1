@@ -88,27 +88,27 @@ try {
         Press $apply
         $null = Find 'Browse the New Folders'
         Picture '6-done'
-        Press 'Browse the New Folders'
+        Press 'See Exactly What Changed'; $null = Find 'Undo All'
+        Picture '7-history-details'
+        Press 'Browse'
         $documents = Find 'PDFs' 30 $Branch
         $documents.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand(); Start-Sleep 1
         $money = Find 'Money' 30 $Branch
         $money.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand(); Start-Sleep 1
         Press 'Chase Bank Statement 2026-12-01.pdf'; Start-Sleep 2
-        Picture '7-browse'
-        Press 'History'; Picture '8-history'
+        Picture '8-browse'
+        Press 'History'
+        Press 'Undo All'; Start-Sleep 3
+        Picture '9-undone'
+        if (Compare-Object $before (Files)) { throw 'undo did not put everything back' }
+        Press 'All Cleanups'; Picture '10-history'
         # Enter opens a cleanup. Real key presses only arrive when nothing covers the window, and the ARM machine sometimes has something there.
         $runs = Find 'Cleanups'
         $row = $runs.FindFirst('Children', [Windows.Automation.Condition]::TrueCondition)
         $row.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
         try { $Window.SetFocus(); $row.SetFocus() } catch { Write-Host "no focus: $_" }
-        if ([Shot]::InFront([IntPtr]$Window.Current.NativeWindowHandle)) { (New-Object -ComObject WScript.Shell).SendKeys('{ENTER}'); $null = Find 'Undo All'; Write-Host 'ok: Enter opens a cleanup'; Press 'All Cleanups' }
+        if ([Shot]::InFront([IntPtr]$Window.Current.NativeWindowHandle)) { (New-Object -ComObject WScript.Shell).SendKeys('{ENTER}'); $null = Find 'All Cleanups'; Write-Host 'ok: Enter opens a cleanup' }
         else { Write-Host '::warning::Another window was in front, so the Enter key was not tested' }
-        Press 'Clean Up'; Press 'See Exactly What Changed'
-        $null = Find 'Undo All'
-        Picture '9-history-details'
-        Press 'Undo All'; Start-Sleep 3
-        Picture '10-undone'
-        if (Compare-Object $before (Files)) { throw 'undo did not put everything back' }
         Press 'Hide the sidebar'; Picture '11-no-sidebar'
         $Running.CloseMainWindow() | Out-Null
         if (-not $Running.WaitForExit(10000)) { throw 'the window did not close' }
