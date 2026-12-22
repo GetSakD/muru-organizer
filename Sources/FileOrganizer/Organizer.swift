@@ -359,7 +359,7 @@ final class Organizer: ObservableObject {
         progress = 1; current = ""
         if !plan.isEmpty { phase = .review; return }
         phase = .done(request == nil ? "Nothing to organize here. It's already tidy."
-                      : answers.isEmpty ? "I didn't find any files like that. I looked for: \(asked)." : "Those files are already in the right place.")
+                      : answers.isEmpty ? "I didn't find any files like that.\nI looked for: \(request?.files(in: folder.lastPathComponent) ?? "")." : "Those files are already in the right place.")
     }
 
     /// An answer for every item: remembered, from the name, or from looking inside. It remembers each one right away, so a

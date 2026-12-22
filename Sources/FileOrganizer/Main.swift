@@ -58,7 +58,7 @@ enum Main {
             guard args.count >= 2 else { print("What are you looking for?"); exit(2) }
             var r = Request(args[1])
             r.action = .find
-            if org.ai.ollamaOnly != nil { await org.ai.ready() }
+            if org.ai.ollamaOnly != nil || args.contains("--ai") { await org.ai.ready() }
             org.find(r)
             await org.lookupDone()
             for h in org.lookup?.hits ?? [] { print(h.url.path + (h.why.isEmpty ? "" : "  (\(h.why))")) }

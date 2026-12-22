@@ -243,7 +243,7 @@ struct CleanUpView: View {
         VStack(spacing: 16) {
             Spacer()
             Image(systemName: org.didMove ? "checkmark.circle.fill" : "info.circle").font(.system(size: 54)).foregroundStyle(org.didMove ? Color.green : .secondary)
-            Text(msg).font(.title2.weight(.semibold)).multilineTextAlignment(.center)
+            Text(msg).font(.title2.weight(.semibold)).multilineTextAlignment(.center).frame(maxWidth: 560)
             HStack {
                 if org.didMove, let last = org.lastRun, !last.undone, !last.moves.isEmpty {
                     Button("Undo") { org.phase = .done(org.undo(last)) }
@@ -291,7 +291,7 @@ struct AskBox: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 if talk.state == .off { TalkButton(size: 30) }
-                TextField("What to organize", text: $text, prompt: Text("organize the PDFs in Downloads from last week").foregroundStyle(.tertiary))
+                TextField("What to organize", text: $text, prompt: Text(talk.state == .off ? "organize the PDFs in Downloads from last week" : "or type it here").foregroundStyle(.tertiary))
                     .textFieldStyle(.plain).font(.title3).onSubmit(go)
                 Button("Go", action: go).buttonStyle(.borderedProminent)
                     .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
@@ -333,9 +333,7 @@ struct CheckCard: View {
         })
     }
     private var what: String {
-        var one = r
-        (one.into, one.keepNames, one.stay, one.byDate, one.about, one.to) = (nil, false, false, nil, "", nil)
-        return one.summary(in: org.place.name)
+        r.files(in: org.place.name, topic: false)
     }
     private var count: String {
         guard let found else { return "Counting the files…" }
@@ -355,11 +353,17 @@ struct CheckCard: View {
                 Text(count).font(.callout).foregroundStyle(found?.isEmpty == true ? .orange : .secondary).lineLimit(2)
                 if let waiting { Text(waiting).font(.callout).foregroundStyle(.orange) }
             }
-            if r.whole == nil { HStack { Text(r.to == nil ? "Which folder?" : "From"); PlacePicker(place: $org.place) } }
-            if let to = r.to {
-                HStack {
-                    Text("To")
-                    PlacePicker(place: Binding(get: { Place(URL(fileURLWithPath: to)) }, set: { org.toCheck?.to = $0.url.path }))
+            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 8) {
+                if r.whole == nil { GridRow { Text(r.to == nil ? "Which folder?" : "From"); PlacePicker(place: $org.place) } }
+                if let to = r.to {
+                    GridRow {
+                        Text("To")
+                        PlacePicker(place: Binding(get: { Place(URL(fileURLWithPath: to)) }, set: { org.toCheck?.to = $0.url.path }))
+                    }
+                    // two folders can share a name
+                    if !Place.standard.contains(where: { $0.url.path == to }) {
+                        GridRow { Color.clear.frame(width: 1, height: 1); Text(prettyPath(to)).font(.caption).foregroundStyle(.secondary) }
+                    }
                 }
             }
             if hasTopic {
@@ -429,7 +433,7 @@ struct FoundCard: View {
                 Button("Close") { org.closeLookup() }.keyboardShortcut(.cancelAction)
             }
             if lookup.hits.isEmpty && !lookup.guessing {
-                Text("Try another word, or something that's written in it.").font(.callout).foregroundStyle(.secondary)
+                Text("I looked for \(lookup.request.about.isEmpty ? "" : "“\(lookup.request.about)” in ")\(lookup.request.place ?? "all your folders"). Try another word, or something that's written in it.").font(.callout).foregroundStyle(.secondary)
             } else if lookup.guessing {
                 Text("Nothing has exactly that name, so I'm thinking about what else it could be called.").font(.callout).foregroundStyle(.secondary)
             } else if !lookup.guessed.isEmpty {
@@ -675,7 +679,7 @@ struct BrowseView: View {
     @State private var roots: [Node] = []
     @State private var selection: Node?
     @State private var search = ""
-    @State private var results: [URL] = []
+    @State private var results: [URL]?          // nil while it's still looking
 
     var body: some View {
         HSplitView {
@@ -688,9 +692,10 @@ struct BrowseView: View {
                 .padding(10)
                 TextField("Search everything in \(place.name)", text: $search)
                     .textFieldStyle(.roundedBorder).padding(.horizontal, 10).padding(.bottom, 8)
-                    .onSubmit { runSearch() }
-                if !search.isEmpty {
-                    List(results, id: \.path) { u in
+                if search.count >= 2, results?.isEmpty == true {
+                    ContentUnavailableView.search(text: search).frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if search.count >= 2 {
+                    List(results ?? [], id: \.path) { u in
                         Button { selection = Node.make(u, color: .secondaryLabelColor) } label: {
                             VStack(alignment: .leading) {
                                 Text(u.lastPathComponent)
@@ -701,6 +706,7 @@ struct BrowseView: View {
                 } else if roots.isEmpty {
                     ContentUnavailableView("Not organized yet", systemImage: "folder",
                                            description: Text("Use Clean Up on \(place.name) and its folders show up here."))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     List(roots, children: \.children, selection: $selection) { n in
                         HStack(spacing: 8) {
@@ -713,7 +719,7 @@ struct BrowseView: View {
                     }
                 }
             }
-            .frame(minWidth: 380, idealWidth: 440, maxHeight: .infinity)
+            .frame(minWidth: 380, idealWidth: 440, maxHeight: .infinity, alignment: .top)
 
             DetailPane(node: selection)
                 .frame(minWidth: 340, maxWidth: .infinity, maxHeight: .infinity)
@@ -722,7 +728,7 @@ struct BrowseView: View {
         .navigationTitle("Browse")
         .onAppear { if org.root.path != place.url.path, let p = Place.standard.first(where: { $0.url == org.root }) { place = p }; reload() }
         .onChange(of: place) { _, _ in reload() }
-        .onChange(of: search) { _, _ in runSearch() }
+        .task(id: search + "|" + place.id) { await runSearch() }
     }
 
     private func reload() {
@@ -738,16 +744,23 @@ struct BrowseView: View {
         roots = out
     }
 
-    private func runSearch() {
-        let q = search.lowercased()
-        guard q.count >= 2 else { results = []; return }
-        var found: [URL] = []
-        if let e = FileManager.default.enumerator(at: place.url, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles, .skipsPackageDescendants]) {
-            for case let u as URL in e {
-                if u.lastPathComponent.lowercased().contains(q) { found.append(u); if found.count >= 300 { break } }
+    /// Waits until the typing stops and looks in the background, because a home folder can hold a million files.
+    private func runSearch() async {
+        let words = search.lowercased().split(separator: " ").map(String.init), folder = place.url
+        guard search.count >= 2, !words.isEmpty else { results = nil; return }
+        try? await Task.sleep(for: .milliseconds(200))
+        guard !Task.isCancelled else { return }
+        let looking = Task.detached { () -> [URL] in
+            var found: [URL] = []
+            guard let e = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { return [] }
+            while !Task.isCancelled, found.count < 300, let u = e.nextObject() as? URL {
+                let name = u.lastPathComponent.lowercased()
+                if words.allSatisfy(name.contains) { found.append(u) }
             }
+            return found
         }
-        results = found
+        let found = await withTaskCancellationHandler { await looking.value } onCancel: { looking.cancel() }
+        if !Task.isCancelled { results = found }
     }
 }
 

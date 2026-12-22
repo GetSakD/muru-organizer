@@ -89,6 +89,15 @@ struct Request {
         return s
     }
 
+    /// Only which files it is about: "PDFs in Downloads, from last week".
+    func files(in folder: String, topic: Bool = true) -> String {
+        guard whole == nil else { return summary(in: folder) }
+        var one = self
+        (one.into, one.keepNames, one.stay, one.byDate, one.to) = (nil, false, false, nil, nil)
+        if !topic { one.about = "" }
+        return one.summary(in: folder)
+    }
+
     /// "~/Documents/School" is School.
     static func placeName(_ s: String) -> String { s.contains("/") ? (s as NSString).lastPathComponent : s }
 
