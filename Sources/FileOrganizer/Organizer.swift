@@ -296,6 +296,7 @@ final class Organizer: ObservableObject {
         }.value
         found = units.count
         memory.learnFromFinder(in: folder)
+        lessons = memory.corrected.suffix(12).map { "\"\($0.typed ?? $0.answer.title)\" goes in \($0.chosen!)" }
         // "the ones about my old job" needs to know what's inside
         let inside = request.map { !$0.about.isEmpty && $0.category == nil } ?? false
         // "put the STL files together" with the names they have: there is nothing to find out
@@ -560,9 +561,8 @@ final class Organizer: ObservableObject {
     }
 
     /// What the person corrected before, for the AI. A few are enough: Sorter compares with all of them.
-    private var lessons: [String] {
-        memory.all.filter { !($0.chosen ?? "").isEmpty }.suffix(12).map { "\"\($0.typed ?? $0.answer.title)\" goes in \($0.chosen!)" }
-    }
+    /// Looked up once per cleanup, so every question to the AI starts the same and it only has to read that part once.
+    private var lessons: [String] = []
 
     /// The person picked another category in the review. Other versions of the same file go along.
     func choose(_ branch: String, for id: PlanItem.ID) {

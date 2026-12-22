@@ -126,6 +126,9 @@ final class Memory {
     /// Everything it can compare a file with.
     var all: [Entry] { entries.values.sorted { $0.path < $1.path } }
 
+    /// The files the person put in another category than the app did.
+    var corrected: [Entry] { entries.values.filter { !($0.chosen ?? "").isEmpty }.sorted { $0.path < $1.path } }
+
     /// Call after a file moved, for a cleanup and for an undo.
     func moved(from: String, to: String) {
         guard let id = byPath[from] else { return }
@@ -145,13 +148,23 @@ final class Memory {
         save()
     }
 
-    /// `soon` skips the write if there was one in the last 10 seconds.
+    /// `soon` skips the write if there was one in the last 10 seconds, and doesn't wait for it: thousands of files take a moment.
     func save(soon: Bool = false) {
         guard dirty, !soon || Date().timeIntervalSince(lastSave) > 10 else { return }
-        try? FileManager.default.createDirectory(at: Self.url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        guard let d = try? JSONEncoder().encode(entries), (try? d.write(to: Self.url, options: .atomic)) != nil else { return }
         dirty = false
         lastSave = Date()
+        let now = entries
+        // one after the other, so an older list never replaces a newer one
+        if soon { Self.disk.async { _ = Self.write(now) } }
+        else if !Self.disk.sync(execute: { Self.write(now) }) { dirty = true }
+    }
+
+    private static let disk = DispatchQueue(label: "memory", qos: .utility)
+
+    private static func write(_ entries: [String: Entry]) -> Bool {
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        guard let d = try? JSONEncoder().encode(entries) else { return false }
+        return (try? d.write(to: url, options: .atomic)) != nil
     }
 
     private func place(_ id: String, at path: String) {
