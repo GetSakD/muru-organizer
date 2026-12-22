@@ -381,7 +381,7 @@ struct Request {
             .trimmingCharacters(in: CharacterSet(charactersIn: " ?!.,\n"))
         // "find my resumes and put them together" is something to organize, and "where do my photos go" is about the app
         guard !Rx.has("(?i)\\b(?:and|then|to|so (?:that )?(?:i|you) can)\\s+(?:then\\s+|please\\s+)?(?:\(verbs))\\b", t),
-              !Rx.has("(?i)^(?:where|which|what)\\b.*\\b(?:should|would|will|going|does|do they|go|goes|you (?:put|move|sort))\\b|\\b(?:plan|history|settings|category|categories|version)$", t) else { return nil }
+              !Rx.has("(?i)^(?:where|which|what)(?:\\s+\\w+)?\\s+(?:should|would|will|does)\\b|^(?:where|which|what)\\s+do\\s+(?!i\\b)|^(?:where|which|what)\\b.*(?:\\b(?:will|should|would|do|does|are|is)\\b.*\\b(?:go|goes|going|end up)$|\\byou (?:put|move|sort)\\b)|\\b(?:plan|history|settings|category|categories|version)$", t) else { return nil }
         let the = "(?:(?:all|any|every|some)\\s+)?(?:of\\s+)?"
         let patterns = [
             "^where(?:'s|s| is| are| was| were| have| has)\\s+(.+?)(?:\\s+(?:gone|at|saved|stored|located|now))?$",
