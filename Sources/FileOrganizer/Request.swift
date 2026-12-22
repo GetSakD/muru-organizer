@@ -325,7 +325,7 @@ struct Request {
         let goal = "\\b(?:(?:into|to)\\s+(?:my |the |a )?(?:(?:\(Self.places))\\b(?:\\s+folder)?|\(named2)|\\S+)|in\\s+(?:my |the |a )?(?:(?:documents|pictures|movies)\\b(?:\\s+folder)?|\(named2)|(?!(?:my|the|a|one|separate|\(Self.places))\\b)\\w+))"
         let between = "\\s*(?:,|\\band\\b|\\bthen\\b)[\\s,]*(?:(?:and|then|also)\\s+)*"
         if let g = Rx.groups("(?i)^(.*?\(goal))\(between)((?:the rest|everything else|the others?|(?!(?:them|it|those|these|folder)\\b)(?:\\w+\\s+){0,3}?\\w+)\\s+\(goal)(?=\\W|$).*)$", in: t),
-           !Rx.has("(?i)^\\s*(?:name|call|rename|sort|organi[sz]e|leave|keep|group|from|in|on)\\b|^(?:\\w+\\s+){0,2}(?:them|it|those|these)\\b", g[2]), Rx.has("(?i)\\b(?:put|move|send|file|transfer|bring|take)\\b", g[1]) {
+           !Rx.has("(?i)^\\s*(?:name|call|rename|sort|organi[sz]e|leave|keep|group|from|in|on)\\b|^(?:\\w+\\s+){0,2}(?:them|it|those|these)\\b", g[2]), Rx.has("(?i)\\b(?:put|move|send|file|transfer|bring|take)\\b|^\\W*(?:\\w+\\s+){1,4}(?:in)?to\\s+(?:my |the )?(?:\(Self.places))\\b", g[1]) {
             t = g[1] + " "
             next = Rx.has("(?i)^(?:put|move|send|transfer|bring|take)\\b", g[2]) ? g[2] : "put " + g[2]
         } else if let g = Rx.groups("(?i)^(\\W*(?:\(Self.verbs))\\s+(?:up\\s+)?(\\S.*?))(?:,\\s*(?:and\\s+)?(?:then\\s+)?|\\s+and\\s+(?:then\\s+)?|\\s+then\\s+)((?:move|put|group|sort|organi[sz]e|clean(?: up)?|tidy(?: up)?|rename)\\s+(?!(?:them|it|those|these|by|into|in|together|up)\\b)\\S.*)$", in: t),

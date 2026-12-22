@@ -182,7 +182,10 @@ struct CleanUpView: View {
             AskBox().frame(maxWidth: 640)
             if let r = org.toCheck { CheckCard(hasTopic: !r.about.isEmpty).id(r.text).frame(maxWidth: 640) }
             if let l = org.lookup { FoundCard(lookup: l).frame(maxWidth: 640) }
-            if org.toCheck == nil && org.lookup == nil { wholeFolder }
+            if org.toCheck == nil && org.lookup == nil {
+                NewsCard().frame(maxWidth: 640)
+                wholeFolder
+            }
             AIBadge()
           }
           .padding(40).frame(maxWidth: .infinity)
@@ -259,6 +262,36 @@ struct CleanUpView: View {
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// Three new things to try after an update. Gone for good once it's closed or one of them is used.
+struct NewsCard: View {
+    @EnvironmentObject var org: Organizer
+    @AppStorage("newsSeen") private var seen = ""
+    private static let version = "8"
+    private static let examples = ["photos to Pictures and PDFs to Documents", "everything in Downloads but the zip files", "where's my resume?"]
+
+    var body: some View {
+        if seen != Self.version {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("New: try one of these").font(.callout.weight(.medium))
+                    Spacer()
+                    Button { seen = Self.version } label: { Image(systemName: "xmark") }
+                        .buttonStyle(.plain).foregroundStyle(.secondary).help("Hide this").accessibilityLabel("Hide this")
+                }
+                ForEach(Self.examples, id: \.self) { e in
+                    Button {
+                        seen = Self.version
+                        let r = org.understood(e)
+                        if r.action == .find { org.find(r) } else { org.check(r) }
+                    } label: { Label(e, systemImage: "arrow.right").font(.callout) }
+                    .buttonStyle(.link)
+                }
+            }
+            .padding(12).background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 10))
+        }
     }
 }
 
