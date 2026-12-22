@@ -20,6 +20,16 @@ final class Memory {
         var answer: AIAnswer                // the newest answer
         var sorted: [String: AIAnswer]      // answers by the rules and classes they were given for
 
+        /// What it is without any rule. nil if that isn't known: the last category came from a rule or from a class that is
+        /// gone, or it is schoolwork that could belong to one of the classes.
+        func withoutRules(courses: [String]) -> AIAnswer? {
+            var a = answer
+            guard let branch = Taxonomy.branches.first(where: { $0.name == a.branch })?.name ?? Planner.matchCourse(a.branch, courses),
+                  courses.isEmpty || branch != "School" else { return nil }
+            a.folder = ""
+            a.leaveAlone = false
+            return a
+        }
         func answer(for rules: String) -> AIAnswer? { sorted[rules].map(named) }
         func named(_ a: AIAnswer) -> AIAnswer { var a = a; a.typed = typed; a.chosen = chosen; return a }
     }

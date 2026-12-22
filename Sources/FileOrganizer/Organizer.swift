@@ -292,7 +292,7 @@ final class Organizer: ObservableObject {
         let key = Memory.digest((ruleList + ["|"] + courseList).joined(separator: "\n"))
         let standIn = ai.kind == .apple || ai.kind == .ollama
         let dates = await Task.detached { units.parallel(Self.date) }.value
-        var todo: [OrgUnit] = [], resort: [(OrgUnit, Memory.Entry)] = []
+        var todo: [OrgUnit] = [], resort: [(OrgUnit, Memory.Entry)] = [], check: [(OrgUnit, Memory.Entry, AIAnswer)] = []
         for (u, date) in zip(units, dates) {
             var entry = memory.find(u.url, isFolder: u.isFolder)
             if entry?.backup == true && !standIn { entry = nil }       // Qwen can do better now
@@ -302,6 +302,11 @@ final class Organizer: ObservableObject {
             } else if let quick = Self.quickAnswer(u, rules: ruleList) {
                 memory.store(u.url, isFolder: false, quick, rules: key)
                 answers.append((u, entry?.named(quick) ?? quick, date))
+            } else if let e = entry, let a = e.withoutRules(courses: courseList) {
+                if ruleList.isEmpty {                   // a rule or class is gone, so there is nothing to ask
+                    memory.store(u.url, isFolder: u.isFolder, a, rules: key, backup: e.backup, unopened: e.unopened)
+                    answers.append((u, e.named(a), date))
+                } else { check.append((u, e, a)) }
             } else if let entry { resort.append((u, entry)) } else { todo.append(u) }
         }
         let knew = units.count - todo.count
@@ -328,45 +333,69 @@ final class Organizer: ObservableObject {
             unopened += 1
             show { byName = unopened }
         }
-        if ruleList.isEmpty {
-            for n in named { if let b = n.branch { keep(n, b, confidence: 1) } else { ask.append(n) } }
-        } else { ask = named }                  // a rule can be about any file, so the AI sees every name
-        let clear = named.count - ask.count
-        show { progress = Double(done) / Double(max(units.count, 1)) }
-
-        if !todo.isEmpty || !resort.isEmpty || !ask.isEmpty {
+        if !todo.isEmpty || !resort.isEmpty || !check.isEmpty || (!named.isEmpty && !ruleList.isEmpty) || named.contains(where: { $0.branch == nil }) {
             show { current = "Getting the AI ready…" }
             if !todo.isEmpty { Task.detached { Reader.warmUp() } }
             await ai.ready()
         }
-        let groups = Dictionary(grouping: ask, by: \.pattern).values.sorted { $0[0].unit.url.path < $1[0].unit.url.path }
-        let size = ruleList.isEmpty ? Names.batchSize : 12
-        for start in stride(from: 0, to: groups.count, by: size) {
-            if stopped { break }
-            let part = Array(groups[start..<min(start + size, groups.count)])
-            show { current = "Sorting by name: " + part.prefix(3).map(\.[0].title).joined(separator: ", ") + "…" }
-            let t0 = Date()
-            var got: [Int: AIAnswer]
-            if ruleList.isEmpty {
-                got = await askNames(part.map(\.[0].line), courses: courseList).mapValues { AIAnswer(branch: $0, confidence: 0.8) }
-            } else {
-                got = await askBatch(part.map { Self.unopened($0[0], root: folder) }, courses: courseList, rules: ruleList)
-                got = got.filter { $0.value.confidence >= 0.5 || $0.value.leaveAlone }
+        let backup = ai.kind != .qwen && ai.ollamaOnly == nil
+
+        // the rules changed: the AI only looks again at the files that a rule could be about
+        if !check.isEmpty {
+            show { current = "Applying your rules to files it already knows…" }
+            let hits = await ruled(check.map { line($0.0, $0.2.title, $0.2.branch) }, by: ruleList) { stopped }
+            for (i, (u, e, a)) in check.enumerated() {
+                if hits.contains(i) { resort.append((u, e)); continue }
+                memory.store(u.url, isFolder: u.isFolder, a, rules: key, backup: e.backup, unopened: e.unopened)
+                answers.append((u, e.named(a), Self.date(of: u)))
+                done += 1
             }
-            for (i, group) in part.enumerated() {
-                if let a = got[i], group[0].believes(a) { for n in group { keep(n, a.branch, confidence: a.confidence, folder: a.folder, leaveAlone: a.leaveAlone) } }
-                else { todo += group.map(\.unit) }
-            }
-            ScanLog.batch("names \(start / size + 1)", size: part.reduce(0) { $0 + $1.count }, seconds: Date().timeIntervalSince(t0), images: 0, waited: 0, speed: ai.lastSpeed)
             memory.save(soon: true)
             show { progress = Double(done) / Double(max(units.count, 1)) }
         }
-        let backup = ai.kind != .qwen && ai.ollamaOnly == nil
-        // the rules or classes changed: ask again about what it remembers, without opening the files
+        var toRule: [Named] = []
+        if !ruleList.isEmpty && !named.isEmpty {
+            show { current = "Checking your rules…" }
+            let hits = await ruled(named.map { $0.line + " | " + $0.unit.url.lastPathComponent }, by: ruleList) { stopped }
+            toRule = named.indices.filter(hits.contains).map { named[$0] }
+            named = named.indices.filter { !hits.contains($0) }.map { named[$0] }
+        }
+        for n in named { if let b = n.branch { keep(n, b, confidence: 1) } else { ask.append(n) } }
+        let clear = unopened
+        show { progress = Double(done) / Double(max(units.count, 1)) }
+
+        var different = 0
+        for (list, withRules) in [(ask, false), (toRule, true)] {
+            let groups = Dictionary(grouping: list, by: \.pattern).values.sorted { $0[0].unit.url.path < $1[0].unit.url.path }
+            let size = withRules ? 12 : Names.batchSize
+            different += groups.count
+            for start in stride(from: 0, to: groups.count, by: size) {
+                if stopped { break }
+                let part = Array(groups[start..<min(start + size, groups.count)])
+                show { current = "Sorting by name: " + part.prefix(3).map(\.[0].title).joined(separator: ", ") + "…" }
+                let t0 = Date()
+                var got: [Int: AIAnswer]
+                if withRules {
+                    got = await askBatch(part.map { Self.unopened($0[0], root: folder) }, courses: courseList, rules: ruleList)
+                    got = got.filter { $0.value.confidence >= 0.5 || $0.value.leaveAlone }
+                } else {
+                    got = await askNames(part.map(\.[0].line), courses: courseList).mapValues { AIAnswer(branch: $0, confidence: 0.8) }
+                }
+                for (i, group) in part.enumerated() {
+                    if let a = got[i], group[0].believes(a) { for n in group { keep(n, a.branch, confidence: a.confidence, folder: a.folder, leaveAlone: a.leaveAlone) } }
+                    else { todo += group.map(\.unit) }
+                }
+                ScanLog.batch("names \(start / size + 1)\(withRules ? " with rules" : "")", size: part.reduce(0) { $0 + $1.count }, seconds: Date().timeIntervalSince(t0), images: 0, waited: 0, speed: ai.lastSpeed)
+                memory.save(soon: true)
+                show { progress = Double(done) / Double(max(units.count, 1)) }
+            }
+        }
+        // what it remembers and a rule could be about, without opening the files
         for start in stride(from: 0, to: resort.count, by: 12) {
             if stopped { break }
             let part = Array(resort[start..<min(start + 12, resort.count)])
             show { current = "Applying your rules to files it already knows…" }
+            let t0 = Date()
             let got = await askBatch(part.map { Self.recall($0.0, $0.1, root: folder) }, courses: courseList, rules: ruleList)
             for (i, (u, e)) in part.enumerated() {
                 var a = e.answer
@@ -374,10 +403,11 @@ final class Organizer: ObservableObject {
                     if new.confidence >= 0.35 { a.branch = new.branch }
                     a.folder = new.folder
                     a.leaveAlone = new.leaveAlone
-                    memory.store(u.url, isFolder: u.isFolder, a, rules: key, backup: backup)
+                    memory.store(u.url, isFolder: u.isFolder, a, rules: key, backup: backup, unopened: e.unopened)
                 }
                 answers.append((u, e.named(a), Self.date(of: u)))
             }
+            ScanLog.batch("remembered \(start / 12 + 1)", size: part.count, seconds: Date().timeIntervalSince(t0), images: 0, waited: 0, speed: ai.lastSpeed)
             memory.save(soon: true)
             done += part.count
             show { progress = Double(done) / Double(max(units.count, 1)) }
@@ -389,7 +419,7 @@ final class Organizer: ObservableObject {
         // batches: up to 6 documents or 3 pictures per AI request; the next two batches are read while the AI works
         let batches = Self.makeBatches(work)
         ScanLog.note("\(knew) remembered or known by type (\(resort.count) asked again for new rules), \(clear) clear from the name, "
-            + "\(unopened - clear) sorted by the AI from the name (\(groups.count) different names), \(todo.count) opened, \(work.count) after grouping look-alikes, \(batches.count) batches")
+            + "\(unopened - clear) sorted by the AI from the name (\(different) different names), \(todo.count) opened, \(work.count) after grouping look-alikes, \(batches.count) batches")
         var ahead: [Task<[Prepared], Never>] = []
         let opening = Date(), before = done
         defer { ahead.forEach { $0.cancel() } }
@@ -671,6 +701,19 @@ final class Organizer: ObservableObject {
         if !imageText.isEmpty { desc += "\nSeen in its picture: \(imageText.prefix(500))" }
         if hint.isEmpty { hint = String(imageText.prefix(160)) }
         return Prepared(members: members, date: date, text: desc, image: image, imageText: imageText, hint: hint)
+    }
+
+    /// Which of these the person's rules could be about. A quick question for 40 at a time, so only those need a closer look.
+    private func ruled(_ lines: [String], by rules: [String], stopped: () -> Bool) async -> Set<Int> {
+        var hits = Set<Int>()
+        for start in stride(from: 0, to: lines.count, by: Request.pickSize) {
+            if stopped() { break }
+            let part = Array(lines[start..<min(start + Request.pickSize, lines.count)]), t0 = Date()
+            let s = try? await ai.ask(CustomRules.prompt(part, rules: rules), images: [], maxTokens: 250)
+            hits.formUnion((s.flatMap { Request.parsePick($0, count: part.count) } ?? Set(part.indices)).map { $0 + start })
+            ScanLog.batch("rules \(start / Request.pickSize + 1)", size: part.count, seconds: Date().timeIntervalSince(t0), images: 0, waited: 0, speed: ai.lastSpeed)
+        }
+        return hits
     }
 
     /// The category for each name the AI is sure about.

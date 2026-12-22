@@ -4,6 +4,21 @@ import Foundation
 enum CustomRules {
     static let maxLength = 300
 
+    /// Asks which files the rules could be about, from what is known without opening them.
+    static func prompt(_ lines: [String], rules: [String]) -> String {
+        """
+        A person has these rules for their files:
+        \(rules.map { "- \($0)" }.joined(separator: "\n"))
+
+        Which of these items could one of the rules be about? If you aren't sure about an item, include it.
+        Each line is: number. what it is | category, file name or words from inside
+
+        \(lines.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n"))
+
+        Reply with ONLY a JSON array of the numbers, for example [2, 5]. If no rule is about any of them, reply [].
+        """
+    }
+
     static func tidy(_ s: String) -> String {
         String(Rx.replace("\\s+", in: s, with: " ").trimmingCharacters(in: .whitespaces).prefix(maxLength))
     }

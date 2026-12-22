@@ -48,6 +48,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 r = {"say": "I only know about files.", "do": "talk"}
             self.send({"response": json.dumps(r)})
             return
+        if "could one of the rules be about" in prompt:
+            rules = prompt.lower().partition("which of these")[0]
+            words = [w for w in ("statement", "zip", "pdf") if w in rules]
+            hits = [int(n) for n, line in re.findall(r"^(\d+)\. (.+)$", prompt, re.M) if any(w in line.lower() for w in words)]
+            self.send({"response": str(hits)})
+            return
         if "Which of these items" in prompt:
             about = re.search(r"is about: (.+)", prompt).group(1).lower().split()
             hits = [int(n) for n, line in re.findall(r"^(\d+)\. (.+)$", prompt, re.M) if all(w.rstrip("s") in line.lower() for w in about)]

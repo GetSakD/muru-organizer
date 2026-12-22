@@ -76,6 +76,13 @@ clean --rule "put bank statements in a folder called Taxes"; has "Taxes/Chase Ba
 "$BIN" --undo; : > "$ASKED"; clean; has "Documents/Money/Chase Bank Statement 2026-12-01.txt"
 [ -z "$(asked)" ] || { echo "it asked the AI again"; exit 1; }
 
+echo "== when a rule comes or goes, the AI only looks again at the files it could be about"
+fresh; echo "Chase statement" > "$T/d/scan1.txt"; for i in 1 2 3; do echo "nothing special $i" > "$T/d/scan1$i.txt"; done; age; clean; "$BIN" --undo; : > "$ASKED"
+clean --rule "put bank statements in a folder called Money Stuff"; "$BIN" --undo
+[ "$(asked)" = "scan1.txt" ] || { echo "it asked about more"; exit 1; }
+sed -i.bak "s/\"[0-9a-f]\{12\}\":{/\"000000000000\":{/g" "$HOME/Applications/File Organizer/Data/memory.json"      # as if every answer came from other rules
+clean; [ -z "$(asked)" ] || { echo "it asked the AI again"; exit 1; }
+
 echo "== a typed request only touches what it asks for"
 fresh; mkdir "$T/d/Trip"; echo "Chase statement" > "$T/d/scan1.txt"; echo "Laplace transform" > "$T/d/ws.md"; echo x > "$T/d/holiday.zip"; echo x > "$T/d/IMG_1.jpg"
 echo "Chase statement" > "$T/d/Trip/a1.txt"; echo x > "$T/d/Trip/IMG_2.jpg"; age
