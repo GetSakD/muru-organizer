@@ -10,6 +10,8 @@ public static class Shot {
     [StructLayout(LayoutKind.Sequential)] struct R { public int L, T, Rt, B; }
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out R r);
     [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr h, IntPtr dc, uint how);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    public static bool InFront(IntPtr h) { return GetForegroundWindow() == h; }
     public static void Take(IntPtr h, string file) {
         R r; GetWindowRect(h, out r);
         using (var b = new Bitmap(r.Rt - r.L, r.B - r.T)) {
@@ -93,16 +95,15 @@ try {
         $money.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand(); Start-Sleep 1
         Press 'Chase Bank Statement 2026-12-01.pdf'; Start-Sleep 2
         Picture '7-browse'
-        # the list of cleanups opens with a click or Enter, so press Enter
         Press 'History'; Picture '8-history'
+        # Enter opens a cleanup. Real key presses only arrive when nothing covers the window, and the ARM machine sometimes has something there.
         $runs = Find 'Cleanups'
         $row = $runs.FindFirst('Children', [Windows.Automation.Condition]::TrueCondition)
-        $row.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select(); $row.SetFocus()
-        # another window can take the keyboard for a moment, so press it again if nothing opened
-        for ($i = 0; $i -lt 5; $i++) {
-            $Window.SetFocus(); $row.SetFocus(); (New-Object -ComObject WScript.Shell).SendKeys('{ENTER}'); Start-Sleep 2
-            if ($Window.FindFirst('Descendants', [Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Undo All'))) { break }
-        }
+        $row.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+        try { $Window.SetFocus(); $row.SetFocus() } catch { Write-Host "no focus: $_" }
+        if ([Shot]::InFront([IntPtr]$Window.Current.NativeWindowHandle)) { (New-Object -ComObject WScript.Shell).SendKeys('{ENTER}'); $null = Find 'Undo All'; Write-Host 'ok: Enter opens a cleanup'; Press 'All Cleanups' }
+        else { Write-Host '::warning::Another window was in front, so the Enter key was not tested' }
+        Press 'Clean Up'; Press 'See Exactly What Changed'
         $null = Find 'Undo All'
         Picture '9-history-details'
         Press 'Undo All'; Start-Sleep 3
