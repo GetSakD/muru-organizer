@@ -53,9 +53,12 @@ public static class Installer
             Register(home);
             if (open && !OpensFine(home))
             {
-                Directory.Delete(home, true);
-                if (!Directory.Exists(old)) throw new IOException("the new version didn't open");
-                Move(old, home);
+                // set the new version aside first: Windows can hold on to files of a program that just closed
+                Move(home, fresh);
+                if (Directory.Exists(old)) Move(old, home);
+                try { Directory.Delete(fresh, true); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }   // the next update tries again
+                if (!Directory.Exists(home)) throw new IOException("the new version didn't open");
                 Start(home, "--message", "The update didn't open, so the version you had is back.");
                 return 1;
             }

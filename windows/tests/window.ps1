@@ -98,7 +98,11 @@ try {
         $runs = Find 'Cleanups'
         $row = $runs.FindFirst('Children', [Windows.Automation.Condition]::TrueCondition)
         $row.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select(); $row.SetFocus()
-        (New-Object -ComObject WScript.Shell).SendKeys('{ENTER}')
+        # another window can take the keyboard for a moment, so press it again if nothing opened
+        for ($i = 0; $i -lt 5; $i++) {
+            $Window.SetFocus(); $row.SetFocus(); (New-Object -ComObject WScript.Shell).SendKeys('{ENTER}'); Start-Sleep 2
+            if ($Window.FindFirst('Descendants', [Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Undo All'))) { break }
+        }
         $null = Find 'Undo All'
         Picture '9-history-details'
         Press 'Undo All'; Start-Sleep 3
