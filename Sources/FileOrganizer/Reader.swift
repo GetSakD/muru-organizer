@@ -31,8 +31,8 @@ enum Reader {
             if c.text.trimmingCharacters(in: .whitespacesAndNewlines).count < 80, let img = pdfImage(url) {
                 c.visual = describe(img); c.image = img  // scanned PDF: read it like a picture
             }
-        } else if Rules.richTextExt.contains(ext) {
-            c.text = (try? NSAttributedString(url: url, options: [:], documentAttributes: nil).string) ?? ""
+        } else if Rules.richTextExt.contains(ext) && ext != "webarchive" {          // a saved web page needs a browser to read it
+            if size(url) < 50_000_000 { c.text = (try? NSAttributedString(url: url, options: [:], documentAttributes: nil).string) ?? "" }
         } else if Rules.officeZipExt.contains(ext) {
             c.text = readOfficeZip(url, ext: ext)
         } else if ext == "zip" {
@@ -60,15 +60,31 @@ enum Reader {
     static func readPlain(_ url: URL) -> String {
         guard let h = try? FileHandle(forReadingFrom: url) else { return "" }
         defer { try? h.close() }
-        let data = (try? h.read(upToCount: textLimit * 2)) ?? Data()
-        var s = String(decoding: data, as: UTF8.self)
-        if url.pathExtension.lowercased() == "ipynb",
+        let page = ["html", "htm", "xml"].contains(url.pathExtension.lowercased())
+        let data = (try? h.read(upToCount: page ? 100_000 : textLimit * 2)) ?? Data()
+        var s = decode(data)
+        // only the words of a web page
+        if page { s = Rx.replace("\\s+", in: Rx.replace("(?is)<(script|style|svg)\\b.*?(?:</\\1>|$)|<!--.*?(?:-->|$)|<[^>]*>|&[a-z#0-9]+;", in: s, with: " "), with: " ") }
+        if url.pathExtension.lowercased() == "ipynb", size(url) < 50_000_000,
            let full = try? Data(contentsOf: url),
            let json = try? JSONSerialization.jsonObject(with: full) as? [String: Any],
            let cells = json["cells"] as? [[String: Any]] {
             s = cells.compactMap { ($0["source"] as? [String])?.joined() }.joined(separator: "\n")
         }
         return s
+    }
+
+    private static func size(_ url: URL) -> Int { (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0 }
+
+    /// Most text is UTF-8. Files from Windows are often in UTF-16 or in an older alphabet.
+    static func decode(_ data: Data) -> String {
+        if data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]) {
+            return String(data: data.prefix(data.count & ~1), encoding: .utf16) ?? ""
+        }
+        let s = String(decoding: data, as: UTF8.self)
+        // one broken letter at the end is only where the reading stopped
+        guard s.unicodeScalars.filter({ $0 == "\u{FFFD}" }).count > 2 else { return s }
+        return String(data: data, encoding: .windowsCP1252) ?? s
     }
 
     static func readPDF(_ url: URL) -> String {
@@ -87,6 +103,7 @@ enum Reader {
         return img.cgImage(forProposedRect: nil, context: nil, hints: nil)
     }
 
+    /// What a command line tool prints, up to 2 MB. It gets 15 seconds, so one strange file can't hold up the rest.
     static func run(_ tool: String, _ args: [String]) -> String {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: tool)
@@ -94,10 +111,26 @@ enum Reader {
         let pipe = Pipe()
         p.standardOutput = pipe
         p.standardError = FileHandle.nullDevice
+        p.standardInput = FileHandle.nullDevice
         do { try p.run() } catch { return "" }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        let late = DispatchWorkItem { if p.isRunning { p.terminate() } }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 15, execute: late)
+        var data = Data()
+        while data.count < 2_000_000, let more = try? pipe.fileHandleForReading.read(upToCount: 65_536), !more.isEmpty { data += more }
+        if data.count >= 2_000_000 { p.terminate() }
         p.waitUntilExit()
+        late.cancel()
         return String(decoding: data, as: UTF8.self)
+    }
+
+    /// nil when it takes longer than 15 seconds. The slow work is left behind.
+    private static func soon<T: Sendable>(_ work: @escaping @Sendable () async -> T?) async -> T? {
+        let (stream, out) = AsyncStream.makeStream(of: T?.self)
+        let task = Task.detached { out.yield(await work()) }
+        let clock = Task.detached { try? await Task.sleep(for: .seconds(15)); out.yield(nil) }
+        defer { task.cancel(); clock.cancel() }
+        for await first in stream { return first }
+        return nil
     }
 
     static func readOfficeZip(_ url: URL, ext: String) -> String {
@@ -123,7 +156,9 @@ enum Reader {
         return CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary)
     }
 
-    static func videoFrame(_ url: URL) async -> CGImage? {
+    static func videoFrame(_ url: URL) async -> CGImage? { await soon { await frame(of: url) } }
+
+    private static func frame(of url: URL) async -> CGImage? {
         let asset = AVURLAsset(url: url)
         let gen = AVAssetImageGenerator(asset: asset)
         gen.appliesPreferredTrackTransform = true
@@ -134,8 +169,10 @@ enum Reader {
     }
 
     static func quickLook(_ url: URL) async -> CGImage? {
-        let req = QLThumbnailGenerator.Request(fileAt: url, size: CGSize(width: 1200, height: 1200), scale: 1, representationTypes: .thumbnail)
-        return try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: req).cgImage
+        await soon {
+            let req = QLThumbnailGenerator.Request(fileAt: url, size: CGSize(width: 1200, height: 1200), scale: 1, representationTypes: .thumbnail)
+            return try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: req).cgImage
+        }
     }
 
     /// The first picture takes Vision many seconds, so it gets a blank one while the AI is still busy with the names.
