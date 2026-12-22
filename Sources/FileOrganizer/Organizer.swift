@@ -71,6 +71,8 @@ final class Organizer: ObservableObject {
     @Published private(set) var asked = ""          // what a typed request was understood as
     @Published var askProblem = ""
     @Published var known = 0          // how many of them it remembers
+    @Published var byName = 0         // how many were sorted without opening them
+    @Published var minutesLeft: Int?
     @Published private(set) var remembered = 0
     @Published var history: [RunRecord] = []
     @Published var lastRun: RunRecord?
@@ -166,7 +168,7 @@ final class Organizer: ObservableObject {
     /// Fills `plan`. Nothing moves.
     func scan(folder: URL, extraRules: [String] = [], request: Request? = nil) async {
         root = folder
-        plan = []; progress = 0; found = 0; known = 0; current = ""
+        plan = []; progress = 0; found = 0; known = 0; byName = 0; minutesLeft = nil; current = ""
         phase = .scanning
         let open = openFolders
         asked = request?.summary(in: folder.lastPathComponent) ?? ""; askProblem = ""
@@ -219,6 +221,7 @@ final class Organizer: ObservableObject {
             memory.store(n.unit.url, isFolder: false, a, rules: key, hint: n.site, backup: ai.kind != .qwen && ai.ollamaOnly == nil && confidence < 1, unopened: true)
             answers.append((n.unit, a, Self.date(of: n.unit)))
             done += 1
+            byName += 1
         }
         if ruleList.isEmpty {
             for n in named { if let b = n.branch { keep(n, b, confidence: 1) } else { ask.append(n) } }
@@ -232,7 +235,6 @@ final class Organizer: ObservableObject {
         }
         let groups = Dictionary(grouping: ask, by: \.pattern).values.sorted { $0[0].unit.url.path < $1[0].unit.url.path }
         let size = ruleList.isEmpty ? Names.batchSize : 12
-        var byName = 0
         for start in stride(from: 0, to: groups.count, by: size) {
             if Task.isCancelled { break }
             let part = Array(groups[start..<min(start + size, groups.count)])
@@ -246,7 +248,7 @@ final class Organizer: ObservableObject {
                 got = got.filter { $0.value.confidence >= 0.5 || $0.value.leaveAlone }
             }
             for (i, group) in part.enumerated() {
-                if let a = got[i] { for n in group { keep(n, a.branch, confidence: a.confidence, folder: a.folder, leaveAlone: a.leaveAlone) }; byName += group.count }
+                if let a = got[i] { for n in group { keep(n, a.branch, confidence: a.confidence, folder: a.folder, leaveAlone: a.leaveAlone) } }
                 else { todo += group.map(\.unit) }
             }
             ScanLog.batch("names \(start / size + 1)", size: part.reduce(0) { $0 + $1.count }, seconds: Date().timeIntervalSince(t0), images: 0, waited: 0, speed: ai.lastSpeed)
@@ -281,8 +283,9 @@ final class Organizer: ObservableObject {
         // batches: up to 6 documents or 3 pictures per AI request; the next two batches are read while the AI works
         let batches = Self.makeBatches(work)
         ScanLog.note("\(known) remembered or known by type (\(resort.count) asked again for new rules), \(clear) clear from the name, "
-            + "\(byName) sorted by the AI from the name (\(groups.count) different names), \(todo.count) opened, \(work.count) after grouping look-alikes, \(batches.count) batches")
+            + "\(byName - clear) sorted by the AI from the name (\(groups.count) different names), \(todo.count) opened, \(work.count) after grouping look-alikes, \(batches.count) batches")
         var ahead: [Task<[Prepared], Never>] = []
+        let opening = Date(), before = done
         defer { ahead.forEach { $0.cancel() } }
         for (bi, batch) in batches.enumerated() {
             if Task.isCancelled { break }
@@ -310,6 +313,7 @@ final class Organizer: ObservableObject {
             }
             memory.save(soon: true)
             done += batch.reduce(0) { $0 + $1.count }
+            if bi >= 2 { minutesLeft = Int((Date().timeIntervalSince(opening) / Double(done - before) * Double(units.count - done) / 60).rounded(.up)) }
             progress = Double(done) / Double(max(units.count, 1))
         }
         ScanLog.finish()

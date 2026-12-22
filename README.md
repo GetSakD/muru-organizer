@@ -1,6 +1,6 @@
 # File Organizer
 
-A Mac app that sorts messy folders. It looks inside each file with an AI model that runs on your own Mac, gives the file a clear name, and puts it in a simple folder by type with one branch inside.
+A Mac app that sorts messy folders. An AI model that runs on your own Mac works out what each file is, gives it a clear name, and puts it in a simple folder by type with one branch inside.
 
 ```
 Desktop/
@@ -76,7 +76,9 @@ If one is wrong, pick another category in the review, or drag the file to anothe
 
 ### Its memory
 
-The app reads each file once. After that it remembers the file's name and category, so organizing again is quick, even after an undo. Every sorted file carries a small invisible tag with a random id, which is how the app knows a file you renamed or moved. The rest stays on your Mac in `~/Applications/File Organizer/Data/memory.json`: the name, the category and a few words from inside the file.
+A file with a good name, like `Chem Lab Report 3.pdf`, is sorted by that name and isn't opened. Only names that say too little, like `IMG_4821.jpg` or `scan (2).pdf`, make the app look inside. If you ask for files about something ("the ones about my old job"), it looks inside those too.
+
+The app does this once per file. After that it remembers the file's name and category, so organizing again is quick, even after an undo. Every sorted file carries a small invisible tag with a random id, which is how the app knows a file you renamed or moved. The rest stays on your Mac in `~/Applications/File Organizer/Data/memory.json`: the name, the category and a few words from inside the file.
 
 A new rule is applied from that memory too, so the files aren't opened again. Files you edit are read again. To start over, for example with a better model, press **Forget All** in Settings. Names and categories you corrected are kept.
 

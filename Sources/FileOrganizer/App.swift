@@ -187,7 +187,9 @@ struct CleanUpView: View {
             ProgressView(value: org.progress) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(org.found == 0 ? "Looking through \(org.place.name)…" : "Sorting… \(Int(org.progress * Double(org.found))) of \(org.found) items").font(.headline)
-                    if org.known > 0 { Text("\(org.known) it already knows, \(org.found - org.known) new to read").foregroundStyle(.secondary) }
+                    let parts = [org.known > 0 ? "\(org.known) it already knew" : nil, org.byName > 0 ? "\(org.byName) sorted by their names" : nil,
+                                 org.minutesLeft.map { $0 < 1 ? "almost done" : "about \($0) minute\($0 == 1 ? "" : "s") left" }].compactMap { $0 }
+                    if !parts.isEmpty { Text(parts.joined(separator: ", ")).foregroundStyle(.secondary) }
                 }
             } currentValueLabel: {
                 Text(org.current).lineLimit(1).truncationMode(.middle)
