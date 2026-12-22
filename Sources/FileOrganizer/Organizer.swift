@@ -113,6 +113,7 @@ final class Organizer: ObservableObject {
     }
 
     init(prepareAI: Bool = true) {
+        MoveLog.recover(in: Self.dataDir, save: { saveRecord($0) })
         loadHistory()
         if prepareAI { Task { await ai.prepare() } }
     }
@@ -319,10 +320,13 @@ final class Organizer: ObservableObject {
 
     func apply() {
         phase = .applying
-        let result = Applier.run(plan: plan.filter { $0.include }, root: root)
+        guard let (result, log) = try? Applier.run(plan: plan.filter { $0.include }, root: root, openLog: { try MoveLog(file: $0, in: Self.dataDir) }) else {
+            phase = .done("Nothing was moved, because the undo record couldn't be saved. Check that your disk isn't full.")
+            return
+        }
         for m in result.record.moves { index.moved(from: m.from, to: m.to) }
         index.save()
-        saveRecord(result.record)
+        if saveRecord(result.record) { log.finish() }
         lastRun = result.record
         loadHistory()
         plan = []
@@ -375,11 +379,12 @@ final class Organizer: ObservableObject {
     func record(_ file: String) -> RunRecord? { history.first { $0.file == file } }
     func showDetails(of rec: RunRecord) { openRun = rec.file; section = .history }
 
-    private func saveRecord(_ r: RunRecord) {
+    @discardableResult
+    private func saveRecord(_ r: RunRecord) -> Bool {
         let enc = JSONEncoder()
         enc.outputFormatting = .prettyPrinted
         enc.dateEncodingStrategy = .iso8601
-        try? enc.encode(r).write(to: Self.dataDir.appendingPathComponent(r.file))
+        do { try enc.encode(r).write(to: Self.dataDir.appendingPathComponent(r.file), options: .atomic); return true } catch { return false }
     }
 
     func loadHistory() {

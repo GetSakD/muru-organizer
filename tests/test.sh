@@ -64,4 +64,18 @@ has "Documents/Money/Chase Bank Statement 2026-12-01.txt"
 echo "== someone's own Photos folder is safe"
 fresh; mkdir -p "$T/d/Photos"; for i in $(seq 1 13); do echo x > "$T/d/Photos/IMG_$i.jpg"; done; age; before="$(list)"
 clean; [ "$(list)" = "$before" ] || { list; exit 1; }
+
+echo "== a cleanup that was cut off can still be undone"
+fresh; mkdir -p "$T/d/PDFs"; echo x > "$T/d/PDFs/New.pdf"; echo y > "$T/d/two.pdf"
+H="$HOME/Applications/File Organizer/History"; mkdir -p "$H"
+python3 - "$T/d" "$H/9999999999.json.moving" <<'PY'
+import json, sys
+d, log = sys.argv[1:]
+def step(a, b): return json.dumps({"file": "9999999999.json", "date": 900000000, "folder": d, "createdFolders": [d + "/PDFs"],
+                                   "moves": [{"from": f"{d}/{a}", "to": f"{d}/{b}"}], "undone": False})
+# the first move happened, the second was only written down, the third line was cut off
+open(log, "w").write(step("one.pdf", "PDFs/New.pdf") + "\n" + step("two.pdf", "PDFs/Two.pdf") + "\n" + step("three.pdf", "PDFs/Three.pdf")[:40])
+PY
+"$BIN" --undo; [ "$(list)" = "$(printf './one.pdf\n./two.pdf')" ] || { list; exit 1; }
+rm -f "$H/9999999999.json"
 echo "ALL PASSED"

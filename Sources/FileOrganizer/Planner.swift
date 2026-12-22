@@ -70,15 +70,59 @@ enum Planner {
     }
 }
 
+// MARK: - MoveLog: the undo record of a cleanup that is still running
+
+/// Every move is written down here before it happens, one line each, so a crash or a forced quit can still be undone.
+/// The finished record in History replaces it.
+final class MoveLog {
+    private let url: URL
+    private let handle: FileHandle
+    private static func url(_ file: String, in dir: URL) -> URL { dir.appendingPathComponent(file + ".moving") }
+
+    init(file: String, in dir: URL) throws {
+        url = Self.url(file, in: dir)
+        try Data().write(to: url)
+        handle = try FileHandle(forWritingTo: url)
+    }
+
+    func add(_ step: RunRecord) throws {
+        try handle.write(contentsOf: JSONEncoder().encode(step) + Data("\n".utf8))
+    }
+
+    func finish() {
+        try? handle.close()
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    /// Turns what an interrupted cleanup left behind into a normal record. Undo skips a move that was written down but never happened.
+    static func recover(in dir: URL, save: (RunRecord) -> Bool) {
+        let fm = FileManager.default
+        for url in (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [] where url.pathExtension == "moving" {
+            let finished = fm.fileExists(atPath: url.deletingPathExtension().path)
+            guard let data = try? Data(contentsOf: url) else { continue }
+            // a line cut off by the crash doesn't decode, and its move never started
+            let steps = data.split(separator: UInt8(ascii: "\n")).compactMap { try? JSONDecoder().decode(RunRecord.self, from: Data($0)) }
+            if !finished, var rec = steps.first {
+                rec.moves = steps.flatMap(\.moves)
+                rec.createdFolders = steps.flatMap(\.createdFolders)
+                guard save(rec) else { continue }
+            }
+            try? fm.removeItem(at: url)
+        }
+    }
+}
+
 // MARK: - Applier: does the moves, records everything for undo, decorates the tree
 
 enum Applier {
     struct Result { var record: RunRecord; var moved = 0; var failed = 0 }
 
-    static func run(plan: [PlanItem], root: URL) -> Result {
+    /// Moves nothing if the undo log can't be written. Call `log.finish()` once the record is saved.
+    static func run(plan: [PlanItem], root: URL, openLog: (String) throws -> MoveLog) throws -> (Result, MoveLog) {
         let fm = FileManager.default
         var rec = RunRecord(file: "\(Int(Date().timeIntervalSince1970)).json", date: Date(), folder: root.path,
                             moves: [], createdFolders: [], undone: false)
+        let log = try openLog(rec.file)
         var res = Result(record: rec)
         var touchedParents = Set<String>()
 
@@ -111,6 +155,10 @@ enum Applier {
                 pairs.append((c, item.destDir.appendingPathComponent(targetStem + "." + c.pathExtension.lowercased())))
             }
             if pairs.dropFirst().contains(where: { fm.fileExists(atPath: $0.1.path) }) { res.failed += 1; continue }
+            var step = rec
+            step.moves = pairs.map { Move(from: $0.0.path, to: $0.1.path) }
+            step.createdFolders = missing
+            do { try log.add(step) } catch { res.failed += 1; continue }
             var ok = true
             for (from, to) in pairs {
                 do {
@@ -142,7 +190,7 @@ enum Applier {
         let left = (try? fm.contentsOfDirectory(atPath: root.path)) ?? []
         if !left.contains(where: Taxonomy.isOldNumbered) { try? fm.removeItem(at: root.appendingPathComponent(Taxonomy.oldMap)) }
         res.record = rec
-        return res
+        return (res, log)
     }
 
     static func removeEmpty(_ folders: [String]) {
