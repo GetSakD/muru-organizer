@@ -54,7 +54,6 @@ function Fill($name, $text) { (Find $name 30 ([Windows.Automation.ControlType]::
 function Picture($page) { Start-Sleep -Milliseconds 600; [Shot]::Take([IntPtr]$Window.Current.NativeWindowHandle, "$Pictures\$Look-$page.png"); Write-Host "picture: $Look-$page" }
 function Files { @(Get-ChildItem $Desktop -Recurse -File | ForEach-Object FullName | Sort-Object) }
 
-$Model = 'Qwen 3.5 4B (faster), about 3 GB'
 $Branch = [Windows.Automation.ControlType]::TreeItem
 
 try {
@@ -75,7 +74,7 @@ try {
         Fill 'Tell it how you want things sorted' 'put receipts in a folder called Receipts'
         Press 'Add'
         Picture '1-clean-up'
-        Press 'Settings'; Fill 'Your classes, one per line' 'MATH 207 Differential Equations'; $null = Find $Model; Picture '2-settings'
+        Press 'Settings'; Fill 'Your classes, one per line' 'MATH 207 Differential Equations'; Picture '2-settings'
         Press 'History'; Picture '3-history-empty'
         Press 'Browse'; Picture '4-browse-empty'
         Press 'Clean Up'; Press 'Organize Desktop'

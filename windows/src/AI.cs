@@ -12,6 +12,7 @@ public sealed record QwenChoice(string Id, string Label, int Gigabytes)
     public static readonly QwenChoice[] Options = [new("qwen3.5:9b", "Qwen 3.5 9B (best)", 7), new("qwen3.5:4b", "Qwen 3.5 4B (faster)", 3)];
 
     public string Text => $"{Label}, about {Gigabytes} GB";
+    public override string ToString() => Text;      // what a screen reader says
     public static double MemoryGB { get; } = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / 1073741824.0;
     public static double GraphicsGB { get; } = LargestGraphicsCard() / 1073741824.0;
 
