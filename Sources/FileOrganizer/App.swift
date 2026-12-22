@@ -15,8 +15,10 @@ final class Quit: NSObject, NSApplicationDelegate {
         return .terminateLater
     }
 
-    func applicationWillTerminate(_ n: Notification) {
-        Self.org?.saveMemory()
+    func applicationWillTerminate(_ n: Notification) { Self.now() }
+
+    @MainActor static func now() -> Never {
+        org?.saveMemory()
         UserDefaults.standard.synchronize()
         // a normal exit takes the graphics chip away from an AI that is still answering, which crashes
         _exit(0)

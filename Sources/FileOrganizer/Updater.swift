@@ -86,7 +86,7 @@ final class Updater: ObservableObject {
             let work = FileManager.default.temporaryDirectory.appendingPathComponent("FileOrganizerUpdate-\(UUID().uuidString)")
             let app = try await Task.detached { try Self.unpack(zip, digest: asset.digest, version: r.version, into: work) }.value
             try Self.swapAndReopen(with: app)
-            exit(0)
+            Quit.now()
         } catch {
             state = .failed("The update didn't install, so you're still on \(Self.current): \(error.localizedDescription).")
         }
