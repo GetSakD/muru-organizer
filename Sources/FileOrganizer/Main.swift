@@ -3,6 +3,7 @@ import Foundation
 /// Opens the window, or runs one cleanup in Terminal:
 ///   FileOrganizer --preview ~/Downloads
 ///   FileOrganizer --clean ~/Downloads [--rule "leave zip files alone"] [--redo] [--ollama MODEL]
+///   FileOrganizer --clean ~/Desktop --ask "put bank statements in a folder called Taxes"
 ///   FileOrganizer --storage ~/Downloads
 ///   FileOrganizer --undo
 ///   FileOrganizer --update
@@ -43,19 +44,25 @@ enum Main {
             return
         }
         guard args.count >= 2, !args[1].hasPrefix("--") else { print("Which folder?"); exit(2) }
-        var extra: [String] = []
+        var extra: [String] = [], request: Request?
         var i = 2
         while i < args.count {
             switch args[i] {
             case "--rule" where i + 1 < args.count: extra.append(args[i + 1]); i += 1
             case "--ollama" where i + 1 < args.count: org.ai.ollamaOnly = args[i + 1]; i += 1
+            case "--ask" where i + 1 < args.count: request = Request(args[i + 1]); i += 1
             case "--redo": org.redo = true
             default: print("I don't know \(args[i])"); exit(2)
             }
             i += 1
         }
-        let folder = URL(fileURLWithPath: (args[1] as NSString).expandingTildeInPath).standardizedFileURL
-        await org.scan(folder: folder, extraRules: extra)
+        var folder = URL(fileURLWithPath: (args[1] as NSString).expandingTildeInPath).standardizedFileURL
+        if let request {
+            guard request.action == .organize, request.elsewhere == nil, let named = request.folder(current: folder) else { print("I can't do that here."); exit(2) }
+            folder = named
+        }
+        await org.scan(folder: folder, extraRules: extra, request: request)
+        if !org.asked.isEmpty { print("Looking for: \(org.asked)") }
         for p in org.plan {
             print("\(p.source.path.dropFirst(folder.path.count + 1))  ->  \(p.destDir.path.dropFirst(folder.path.count + 1))/\(p.newName)\(p.unsure ? "  (not sure)" : "")")
         }

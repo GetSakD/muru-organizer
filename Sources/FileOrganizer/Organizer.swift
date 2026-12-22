@@ -64,6 +64,8 @@ final class Organizer: ObservableObject {
     @Published var progress: Double = 0
     @Published var current = ""
     @Published var found = 0
+    @Published private(set) var asked = ""          // what a typed request was understood as
+    @Published var askProblem = ""
     @Published var known = 0          // how many of them it remembers
     @Published private(set) var remembered = 0
     @Published var history: [RunRecord] = []
@@ -135,16 +137,38 @@ final class Organizer: ObservableObject {
         }
     }
 
+    /// Does what someone typed. Always shows the review, because words can be misunderstood.
+    func ask(_ r: Request, current: URL, found: @escaping (URL) -> Void) {
+        askProblem = ""
+        if let to = r.elsewhere {
+            askProblem = "I can only sort files inside the folder they're in, so I can't move them to \(to) yet."
+            return
+        }
+        scanTask = Task {
+            guard let folder = await Task.detached(operation: { r.folder(current: current) }).value else {
+                askProblem = "I couldn't find a folder called \(r.place ?? ""). Pick it below, then ask again without the folder name."
+                return
+            }
+            found(folder)
+            await scan(folder: folder, request: r)
+        }
+    }
+
     /// Fills `plan`. Nothing moves.
-    func scan(folder: URL, extraRules: [String] = []) async {
+    func scan(folder: URL, extraRules: [String] = [], request: Request? = nil) async {
         root = folder
         plan = []; progress = 0; found = 0; known = 0; current = ""
         phase = .scanning
         let open = openFolders
-        let courseList = courses, ruleList = rules + extraRules, again = redo
+        asked = request?.summary(in: folder.lastPathComponent) ?? ""; askProblem = ""
+        let courseList = courses, ruleList = rules + extraRules
+        // someone asking for certain files means the sorted ones too
+        let again = redo || request.map { !$0.about.isEmpty || $0.into != nil } ?? false
         current = "Looking through \(folder.lastPathComponent)…"
-        let inv = await Task.detached { Inventory.scan(folder, openFolders: open, redo: again) }.value
-        let units = inv.units.sorted { ($0.isFolder ? 0 : 1) < ($1.isFolder ? 0 : 1) }
+        let units = await Task.detached {
+            Inventory.scan(folder, openFolders: open, redo: again).units.filter { request?.fits($0) ?? true }
+                .sorted { ($0.isFolder ? 0 : 1) < ($1.isFolder ? 0 : 1) }
+        }.value
         found = units.count
         var answers: [(OrgUnit, AIAnswer, Date)] = []
 
@@ -231,9 +255,47 @@ final class Organizer: ObservableObject {
         memory.save()
         remembered = memory.count
         if Task.isCancelled { phase = .idle; return }
-        plan = Planner.build(root: folder, answers: answers, courses: courseList, rules: ruleList)
+        if let request, !request.about.isEmpty {
+            guard let picked = await pick(request, from: answers, courses: courseList) else {
+                phase = Task.isCancelled ? .idle : .done("The AI couldn't tell which files you meant. Try again, or say it another way.")
+                return
+            }
+            answers = picked
+        }
+        plan = Planner.build(root: folder, answers: answers, courses: courseList, rules: ruleList, into: request?.into)
         progress = 1; current = ""
-        phase = plan.isEmpty ? .done("Nothing to organize here. It's already tidy.") : .review
+        if !plan.isEmpty { phase = .review; return }
+        phase = .done(request == nil ? "Nothing to organize here. It's already tidy."
+                      : answers.isEmpty ? "I didn't find any files like that. I looked for: \(asked)." : "Those files are already in the right place.")
+    }
+
+    /// The files a request is about. nil if the AI can't say.
+    private func pick(_ r: Request, from answers: [(OrgUnit, AIAnswer, Date)], courses: [String]) async -> [(OrgUnit, AIAnswer, Date)]? {
+        func branch(_ a: AIAnswer) -> String { Planner.branchName(a.branch, courses: courses, rules: []) }
+        // "my school stuff" is just a category, so there is nothing to ask
+        if let b = Taxonomy.branches.first(where: { Planner.normalize($0.name) == Planner.normalize(r.about) })?.name {
+            return answers.filter { let x = branch($0.1); return x == b || (b == "School" && Planner.matchCourse(x, courses) != nil) }
+        }
+        guard !answers.isEmpty else { return [] }
+        current = "Picking the ones you meant…"
+        await ai.ready()
+        var out: [(OrgUnit, AIAnswer, Date)] = []
+        for start in stride(from: 0, to: answers.count, by: Request.pickSize) {
+            let part = Array(answers[start..<min(start + Request.pickSize, answers.count)])
+            let lines = part.map { u, a, _ in
+                let e = memory.find(u.url, isFolder: u.isFolder)
+                return [a.typed ?? (a.title.isEmpty ? u.url.lastPathComponent : a.title), "\(Taxonomy.typeName(for: u)) \(branch(a))",
+                        e?.was ?? u.url.lastPathComponent, String((e?.hint ?? "").prefix(80))].joined(separator: " | ")
+            }
+            Prompt.lastBatchSize = 4           // room for the longest list of numbers
+            var hits: Set<Int>?
+            for _ in 0..<2 where hits == nil && !Task.isCancelled {
+                if let s = try? await ai.ask(r.pickPrompt(lines), images: []) { ScanLog.raw(s); hits = Request.parsePick(s, count: part.count) }
+            }
+            guard let hits, !Task.isCancelled else { return nil }
+            out += part.indices.filter(hits.contains).map { part[$0] }
+        }
+        return out
     }
 
     func cancelScan() { scanTask?.cancel() }

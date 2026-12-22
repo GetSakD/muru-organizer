@@ -28,7 +28,7 @@ enum Planner {
         return CustomRules.mention(asked, in: rules) ? Rules.titleCase(asked) : ""
     }
 
-    static func build(root: URL, answers: [(OrgUnit, AIAnswer, Date)], courses: [String], rules: [String]) -> [PlanItem] {
+    static func build(root: URL, answers: [(OrgUnit, AIAnswer, Date)], courses: [String], rules: [String], into: String? = nil) -> [PlanItem] {
         var items: [PlanItem] = []
         for (u, a, date) in answers {
             if !rules.isEmpty && a.leaveAlone { continue }
@@ -42,6 +42,7 @@ enum Planner {
             if branch == "School", let c = matchCourse(a.title, courses) { branch = Rules.cleanName(c, maxLength: 60) }
             // a folder the person asked for stays flat, unless their rules name what goes inside it
             if ownFolder && !CustomRules.mention(branch, in: rules) { branch = "" }
+            if let into { top = Taxonomy.type(into)?.name ?? Rules.titleCase(into); branch = "" }       // they said where it goes
             var dest = root.appendingPathComponent(top)
             if !branch.isEmpty && normalize(branch) != normalize(top) { dest = dest.appendingPathComponent(branch) }
             // a folder can't move into itself (someone's own "Photos" folder that is one big shoot)

@@ -35,6 +35,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         prompt = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["prompt"]
+        if "Which of these items" in prompt:
+            about = re.search(r"is about: (.+)", prompt).group(1).lower().split()
+            hits = [int(n) for n, line in re.findall(r"^(\d+)\. (.+)$", prompt, re.M) if all(w.rstrip("s") in line.lower() for w in about)]
+            self.send({"response": f"Sure! {hits}"})
+            return
         rules, _, rest = prompt.partition("Items to organize:")
         rules = rules.partition("own rules.")[2]
         with open(os.environ["ASKED"], "a") as f:

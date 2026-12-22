@@ -119,7 +119,8 @@ struct PlacePicker: View {
     var body: some View {
         HStack(spacing: 8) {
             Picker("Folder", selection: $place) {
-                ForEach(first + Place.standard + custom) { Text($0.name).tag($0) }
+                let all = first + Place.standard + custom
+                ForEach(all.contains(place) ? all : all + [place]) { Text($0.name).tag($0) }
             }
             .labelsHidden().frame(width: 190)
             Button("Choose…") {
@@ -155,35 +156,39 @@ struct CleanUpView: View {
     }
 
     private var start: some View {
-        VStack(spacing: 20) {
-            Spacer()
-            Image(systemName: "folder.fill.badge.gearshape")
-                .font(.system(size: 54, weight: .light)).foregroundStyle(.tint)
-            Text("Organize a folder").font(.largeTitle.weight(.semibold))
-            Text("Files go into simple folders by type, like Photos, PDFs and Documents, with one branch inside, like School or Money.\nYou review everything before it moves.")
-                .multilineTextAlignment(.center).foregroundStyle(.secondary).frame(maxWidth: 640)
-            PlacePicker(place: $place)
-            RulesBox().frame(maxWidth: 560)
+        ScrollView {
+          VStack(spacing: 20) {
+            Text("What should I organize?").font(.largeTitle.weight(.semibold))
+            AskBox(place: $place).frame(maxWidth: 640)
+            HStack {
+                VStack { Divider() }
+                Text("or a whole folder").foregroundStyle(.secondary)
+                VStack { Divider() }
+            }
+            .frame(maxWidth: 640)
+            HStack(spacing: 8) {
+                PlacePicker(place: $place)
+                Button { org.startScan(folder: place.url) } label: { Label("Organize \(place.name)", systemImage: "wand.and.stars") }
+                    .buttonStyle(.borderedProminent)
+            }
+            RulesBox().frame(maxWidth: 640)
             VStack(alignment: .leading) {
                 Toggle("Open my folders and re-sort what's inside (projects, shoots, models and apps always stay whole)", isOn: $org.openFolders)
                 Toggle("Also redo files that earlier cleanups already sorted", isOn: $org.redo)
             }
             .toggleStyle(.checkbox).foregroundStyle(.secondary)
-            Button { org.startScan(folder: place.url) } label: {
-                Label("Organize \(place.name)", systemImage: "wand.and.stars")
-                    .font(.title3.weight(.semibold)).padding(.horizontal, 22).padding(.vertical, 6)
-            }
-            .buttonStyle(.borderedProminent).controlSize(.large).keyboardShortcut(.defaultAction)
+            Text("You review everything before it moves.").foregroundStyle(.secondary)
             AIBadge()
-            Spacer()
+          }
+          .padding(40).frame(maxWidth: .infinity)
         }
-        .padding(40).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var scanning: some View {
         VStack(spacing: 16) {
             Spacer()
             AIBadge()
+            if !org.asked.isEmpty { Text(org.asked).font(.title3.weight(.medium)).multilineTextAlignment(.center) }
             ProgressView(value: org.progress) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(org.found == 0 ? "Looking through \(place.name)…" : "Sorting… \(Int(org.progress * Double(org.found))) of \(org.found) items").font(.headline)
@@ -219,6 +224,48 @@ struct CleanUpView: View {
     }
 }
 
+/// Ask for something once: "organize the PDFs in Downloads from last week".
+struct AskBox: View {
+    @EnvironmentObject var org: Organizer
+    @EnvironmentObject var storage: StorageCleaner
+    @Binding var place: Place
+    @State private var text = ""
+
+    private func go() {
+        guard !text.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        let r = Request(text)
+        switch r.action {
+        case .undo:
+            if let last = org.history.first(where: { !$0.undone }) { org.showDetails(of: last) } else { org.askProblem = "There is nothing to undo." }
+        case .storage:
+            storage.scan(r.place.flatMap { p in Place.standard.first { $0.name == p } }?.url ?? Place.everything.url)
+            org.section = .storage
+        case .organize:
+            org.ask(r, current: place.url) { url in
+                place = Place.standard.first { $0.url.path == url.path } ?? Place(name: url.lastPathComponent, url: url)
+            }
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                TextField("organize the PDFs in Downloads from last week", text: $text)
+                    .textFieldStyle(.plain).font(.title3).onSubmit(go)
+                Button("Go", action: go).buttonStyle(.borderedProminent)
+                    .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+            .padding(12).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
+            if org.askProblem.isEmpty {
+                Text("Say which files, where they are, and where they should go. It only sorts those. Without a folder name, it looks in \(place.name).")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else {
+                Text(org.askProblem).font(.callout).foregroundStyle(.orange)
+            }
+        }
+    }
+}
+
 /// The command line: type a rule in plain words and press Return.
 struct RulesBox: View {
     @EnvironmentObject var org: Organizer
@@ -227,7 +274,7 @@ struct RulesBox: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Tell it how you want things sorted").font(.callout).foregroundStyle(.secondary)
+            Text("Rules it always follows").font(.callout).foregroundStyle(.secondary)
             HStack(spacing: 8) {
                 Text(">").foregroundStyle(.tint).fontWeight(.bold)
                 TextField("put receipts in a folder called Taxes", text: $text)
@@ -296,6 +343,7 @@ struct ReviewView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Review: \(org.plan.count) items into \(groups.count) folders").font(.title2.weight(.semibold))
+                    if !org.asked.isEmpty { Text(org.asked).foregroundStyle(.tint) }
                     Text("Click any name to change it. Untick anything you want left where it is.").foregroundStyle(.secondary)
                 }
                 Spacer()

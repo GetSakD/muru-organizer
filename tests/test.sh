@@ -76,6 +76,16 @@ clean --rule "put bank statements in a folder called Taxes"; has "Taxes/Chase Ba
 "$BIN" --undo; : > "$ASKED"; clean; has "Documents/Money/Chase Bank Statement 2026-12-01.txt"
 [ -z "$(asked)" ] || { echo "it asked the AI again"; exit 1; }
 
+echo "== a typed request only touches what it asks for"
+fresh; mkdir "$T/d/Trip"; echo "Chase statement" > "$T/d/scan1.txt"; echo "Laplace transform" > "$T/d/ws.md"; echo x > "$T/d/holiday.zip"; echo x > "$T/d/IMG_1.jpg"
+echo "Chase statement" > "$T/d/Trip/a1.txt"; echo x > "$T/d/Trip/IMG_2.jpg"; age
+clean --ask "organize the photos in my Trip folder"; has "Trip/Photos/Personal/Clear Title 2026-12-01.jpg"; has "Trip/a1.txt"; has "IMG_1.jpg"; has "scan1.txt"
+clean --ask "put bank statements in a folder called Taxes"
+has "Taxes/Chase Bank Statement 2026-12-01.txt"; has "Taxes/Chase Bank Statement 2026-12-01 2.txt"; has "ws.md"; has "holiday.zip"; has "IMG_1.jpg"
+clean --ask "organize my school stuff" | grep "ws.md"; hasnt "ws.md"; has "holiday.zip"
+clean --ask "organize the zip files from today" | grep "I didn't find any"; clean --ask "organize unicorns" | grep "I didn't find any"
+clean --ask "organize everything except zips"; has "holiday.zip"; hasnt "IMG_1.jpg"
+
 echo "== downloads with the same empty name are read one by one"
 fresh; for i in 1 2 3 4; do echo "nothing special $i" > "$T/d/download ($i).txt"; done; echo "Chase statement" > "$T/d/download (3).txt"; age
 clean

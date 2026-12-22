@@ -23,13 +23,23 @@ Needs macOS 14 or newer and an Apple chip (M1 or newer). The first time it opens
 
 ## Use
 
-1. Pick a folder and press **Organize**.
+1. Type what you want organized, or pick a folder and press **Organize**.
 2. Look over the plan. Change any name, or untick anything you want left alone.
 3. Press **Apply**. Undo it anytime in **History**.
 
-### Your own rules
+### Ask for exactly what you want
 
-Type what you want in plain words on the Clean Up page and press Return:
+```
+organize the PDFs in Downloads from last week
+put bank statements in a folder called Taxes
+organize everything on my desktop except screenshots
+```
+
+It only sorts the files you asked for. Folder names, file types and dates are checked first, and the AI picks files by what they're about. A request works inside one folder, so it can't move files from Desktop to Documents.
+
+### Rules it always follows
+
+Rules apply to every cleanup. Type one on the Clean Up page and press Return:
 
 ```
 > put receipts in a folder called Taxes
