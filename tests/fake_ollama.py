@@ -74,11 +74,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             f.write("".join(n + "\n" for n in re.findall(r"Name: (.+?)\. Now at", rest)))
         items = re.split(r"### Item (\d+)\n", rest)[1:]
         out = [answer(int(n), t, rules) for n, t in zip(items[::2], items[1::2])]
-        if '"item"' not in prompt:                     # without rules it wants short lines
-            if "split" in rest.lower():                # the real AI sometimes answers like this
+        if '"item"' not in prompt:                     # without rules it wants short lists
+            if "in lines" in rest.lower():             # the real AI has several ways to answer
+                text = "\n".join(f'{a["item"]} | {a["title"]} | {a["branch"]} | {int(a["confidence"] * 10)}' for a in out)
+            elif "split" in rest.lower():
                 text = "\n".join(json.dumps([[a["title"], a["branch"], a["confidence"]]]) for a in out)
             else:
-                text = "\n".join(f'{a["item"]} | {a["title"]} | {a["branch"]} | {int(a["confidence"] * 10)}' for a in out)
+                text = json.dumps([[a["item"], a["title"], a["branch"], a["confidence"]] for a in out])
             self.send({"response": text})
             return
         self.send({"response": json.dumps(out)})

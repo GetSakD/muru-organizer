@@ -266,7 +266,7 @@ enum Prompt {
     Titles are 2 to 7 words, topic first, like "CSS 142 Midterm 2 Study Guide" or "Chase Bank Statement". \
     If the current name already has real words or numbers (a person's name, a project, a number like -3), keep them all in the title. \
     Never invent facts. If you truly can't tell what something is, use a low confidence. \
-    Answer in the format you are asked for, no other text.
+    Answer with JSON only, no other text.
     """
 
     nonisolated(unsafe) static var lastBatchSize = 1
@@ -296,9 +296,8 @@ enum Prompt {
             return p + """
 
 
-            Reply with ONLY one line per item, in order: number | clear title (2 to 7 words, no date, no extension) | one branch from the list | how sure you are, from 0 to 9. Like these:
-            1 | Chase Bank Statement | Money | 9
-            2 | Unknown Diagram | Projects | 2
+            Reply with ONLY a JSON array, one short list per item, in order: number, clear title (2 to 7 words, no date, no extension), one branch from the list, confidence from 0 to 1:
+            [[1, "clear title", "branch", 0.9]]
             """
         }
         return p + """
@@ -310,24 +309,23 @@ enum Prompt {
         """
     }
 
-    static func batch(_ items: [String], ruled: Bool = false) -> String {
+    static func batch(_ items: [String]) -> String {
         lastBatchSize = items.count
-        let n = items.count
-        return "Items to organize:\n\n" + items.joined(separator: "\n\n") + "\n\nReply with ONLY "
-            + (ruled ? "one JSON array with \(n) object\(n == 1 ? "" : "s")." : "\(n) line\(n == 1 ? "" : "s"): number | clear title | branch | 0 to 9")
+        return "Items to organize:\n\n" + items.joined(separator: "\n\n") + "\n\nReply with ONLY the JSON array for \(items.count == 1 ? "this item" : "these \(items.count) items")."
     }
 
     /// The answers by 0-based item. Reads lines like `1 | title | branch | 9` and JSON: `[{"item": 1, ...}, ...]` or `[[1, "title", "branch", 0.9]]`.
     /// The AI sometimes splits its lists, forgets a number or stops halfway, so everything that can be read counts.
     static func parseBatch(_ text: String, count: Int) -> [Int: AIAnswer] {
-        var res: [Int: AIAnswer] = [:], place = 0
-        func add(_ a: AIAnswer, _ item: Int?) {
-            // a second list may start at 1 again
-            var n = item.map { $0 - 1 } ?? place
-            if res[n] != nil { n = place }
-            while res[n] != nil { n += 1 }
-            place = n + 1
-            if (0..<count).contains(n) { res[n] = a }
+        var got: [(item: Int?, answer: AIAnswer)] = []
+        func add(_ a: AIAnswer, _ item: Int?) { got.append((item.map { $0 - 1 }, a)) }
+        /// An answer must never land on the file next to it. Without a number of its own it only counts if there is one for every item,
+        /// so they can be counted off. Anything else is left out, and that item is asked again.
+        func byItem() -> [Int: AIAnswer] {
+            let times = Dictionary(grouping: got.compactMap(\.item), by: { $0 }).mapValues(\.count)
+            let clear = got.allSatisfy { $0.item.map { times[$0] == 1 && (0..<count).contains($0) } ?? false }
+            if !clear && got.count == count { return Dictionary(uniqueKeysWithValues: got.enumerated().map { ($0.offset, $0.element.answer) }) }
+            return Dictionary(uniqueKeysWithValues: got.compactMap { g in g.item.flatMap { times[$0] == 1 && (0..<count).contains($0) ? ($0, g.answer) : nil } })
         }
         func sure(_ x: Any?) -> Double {
             guard let v = (x as? NSNumber)?.doubleValue ?? (x as? String).flatMap({ Double($0.trimmingCharacters(in: .whitespaces)) }) else { return 0.5 }
@@ -352,7 +350,7 @@ enum Prompt {
                 }
             }
         }
-        guard res.isEmpty else { return res }
+        guard got.isEmpty else { return byItem() }
         for line in text.split(whereSeparator: \.isNewline) {
             var p = line.split(separator: "|", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: CharacterSet(charactersIn: " \t*`\"")) }
             while p.first == "" { p.removeFirst() }          // "| 1 | title | branch | 9 |"
@@ -368,7 +366,7 @@ enum Prompt {
             a.title = p.filter { !$0.isEmpty }.joined(separator: " ")          // a title can have a | of its own
             if !a.title.isEmpty { add(a, item) }
         }
-        return res
+        return byItem()
     }
 
     /// The innermost [lists] and {objects} in a text.
