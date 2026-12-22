@@ -109,7 +109,7 @@ enum Sorter {
         if names.contains(item.pick) {
             // the AI calls any picture of a student School
             if item.pick == "School", ["Photos", "Videos"].contains(item.type), v.score["School"] == nil { v.add("Personal", aiVote, "it's a picture without any classwork in it") }
-            else { v.add(item.pick, aiVote, "the AI's pick") }
+            else { v.add(item.pick, aiVote, "it's the AI's pick") }
         }
         return v
     }
@@ -117,8 +117,9 @@ enum Sorter {
     // MARK: 4. similar files
 
     /// Words that say something about a file. Words that half of the files share are left out later.
-    private static func words(_ item: Item) -> Set<String> {
-        Set(Rx.all("\\p{L}{3,}", in: item.name.lowercased() + " " + item.text.lowercased()).filter { !Rules.junkWords.contains($0) })
+    private static func words(_ item: Item) -> [String] {
+        // in a fixed order, so adding up gives the same result every time
+        Set(Rx.all("\\p{L}{3,}", in: item.name.lowercased() + " " + item.text.lowercased()).filter { !Rules.junkWords.contains($0) }).sorted()
     }
 
     /// Copies and versions of the same file share this: "Rent Form (2)", "rent_form_final" -> "rent form"
@@ -166,7 +167,7 @@ enum Sorter {
             for (j, w) in weights {
                 let mine = all[j].chosen != nil
                 votes[i].add(start[j]!.branch, (mine ? 6 : 3) * min(1, closest / 0.6) * w / total,
-                             mine ? "like “\(short(all[j]))”, which you put there" : "like “\(short(all[j]))”")
+                             mine ? "it's like “\(short(all[j]))”, which you put there" : "it's like “\(short(all[j]))”")
             }
         }
 
@@ -187,7 +188,7 @@ enum Sorter {
         return items.indices.map { i in
             if let c = items[i].chosen { return Verdict(branch: c, why: "you chose it") }
             guard let own = votes[i].best, clear[i] || names.contains(items[i].pick) || own.lead >= sure else { return Verdict(branch: together[i]?.0 ?? "", why: together[i]?.1 ?? "") }
-            if let t = together[i], t.0 != own.branch, !clear[i] || t.1.hasPrefix("you") { return Verdict(branch: t.0, why: t.1.hasPrefix("you") ? t.1 : "kept with other versions of it") }
+            if let t = together[i], t.0 != own.branch, !clear[i] || t.1.hasPrefix("you") { return Verdict(branch: t.0, why: t.1.hasPrefix("you") ? t.1 : "it's kept with other versions of it") }
             return Verdict(branch: own.branch, why: votes[i].why[own.branch]!.1)
         }
     }

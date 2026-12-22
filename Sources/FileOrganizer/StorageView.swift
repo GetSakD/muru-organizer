@@ -27,6 +27,21 @@ final class StorageCleaner: ObservableObject {
 
     func cancel() { job?.cancel() }
 
+    /// Scans, waits, and says what it found.
+    func report(for root: URL) async -> String {
+        guard phase != .trashing else { return "I'm still moving files to the Trash. Ask me again in a moment." }
+        job?.cancel()
+        scan(root)
+        while phase == .scanning && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(200)) }
+        guard phase == .results else { return "Okay, I stopped looking." }
+        func part(_ n: Int, _ one: String, _ many: String, _ size: Int64) -> String? { n == 0 ? nil : "\(n) \(n == 1 ? one : many) of \(bytes(size)) in total" }
+        let copies = report.duplicates.flatMap { $0.dropFirst() }
+        func sum(_ f: [StoredFile]) -> Int64 { f.reduce(0) { $0 + $1.size } }
+        let parts = [part(copies.count, "extra copy", "extra copies", sum(copies)), part(report.large.count, "huge file", "huge files", sum(report.large)),
+                     part(report.installers.count, "old installer", "old installers", sum(report.installers))].compactMap { $0 }
+        return parts.isEmpty ? "I didn't find anything to clear out." : "I found \(Dialog.list(parts)). They're on the screen. Tick what should go to the Trash. I don't do that part by voice."
+    }
+
     func set(_ f: StoredFile, _ on: Bool) { if on { ticked.insert(f.id) } else { ticked.remove(f.id) } }
 
     /// The last copy that isn't ticked can't be ticked.

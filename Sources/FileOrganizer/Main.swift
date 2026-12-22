@@ -5,13 +5,14 @@ import Foundation
 ///   FileOrganizer --clean ~/Downloads [--rule "leave zip files alone"] [--redo] [--ollama MODEL]
 ///   FileOrganizer --clean ~/Desktop --ask "put bank statements in a folder called Taxes"
 ///   FileOrganizer --storage ~/Downloads
+///   FileOrganizer --talk [--ollama MODEL]      a conversation, typed instead of spoken
 ///   FileOrganizer --undo
 ///   FileOrganizer --update
 @main
 enum Main {
     static func main() {
         let args = Array(CommandLine.arguments.dropFirst())
-        guard let first = args.first, ["--preview", "--clean", "--undo", "--update", "--storage"].contains(first) else { FileOrganizerApp.main(); return }
+        guard let first = args.first, ["--preview", "--clean", "--undo", "--update", "--storage", "--talk"].contains(first) else { FileOrganizerApp.main(); return }
         Task { @MainActor in
             await terminal(args)
             exit(0)
@@ -41,6 +42,19 @@ enum Main {
         let org = Organizer(prepareAI: false)
         if args[0] == "--undo" {
             print(org.history.first { !$0.undone }.map(org.undo) ?? "Nothing to undo.")
+            return
+        }
+        if args[0] == "--talk" {
+            if args.count == 3, args[1] == "--ollama" { org.ai.ollamaOnly = args[2] }
+            await org.ai.ready()
+            let dialog = Dialog(org: org, findSpace: { _ in "Storage only works in the app's window." }, tell: { print($0) })
+            print(dialog.greeting())
+            while let words = readLine() {
+                print("> \(words)")
+                let a = await dialog.answer(words)
+                print(a.say)
+                if a.over { return }
+            }
             return
         }
         guard args.count >= 2, !args[1].hasPrefix("--") else { print("Which folder?"); exit(2) }

@@ -76,6 +76,7 @@ final class Organizer: ObservableObject {
     @Published var lastRun: RunRecord?
     @Published var section: SidebarItem? = .cleanUp
     @Published var openRun: String?
+    @Published var place = Place.standard[0]        // the folder picked on the Clean Up page
     @Published var root: URL = Rules.home.appendingPathComponent("Desktop")
 
     @Published var coursesText = UserDefaults.standard.string(forKey: "courses") ?? "" {
@@ -142,7 +143,8 @@ final class Organizer: ObservableObject {
     }
 
     /// Does what someone typed. Always shows the review, because words can be misunderstood.
-    func ask(_ r: Request, current: URL, found: @escaping (URL) -> Void) {
+    func ask(_ r: Request) {
+        let current = place.url
         askProblem = ""
         if let to = r.elsewhere {
             askProblem = "I can only sort files inside the folder they're in, so I can't move them to \(to) yet."
@@ -153,10 +155,13 @@ final class Organizer: ObservableObject {
                 askProblem = "I couldn't find a folder called \(r.place ?? ""). Pick it below, then ask again without the folder name."
                 return
             }
-            found(folder)
+            place = Place(folder)
             await scan(folder: folder, request: r)
         }
     }
+
+    /// Waits for the scan that is running.
+    func scanDone() async { await scanTask?.value }
 
     /// Fills `plan`. Nothing moves.
     func scan(folder: URL, extraRules: [String] = [], request: Request? = nil) async {
@@ -331,7 +336,7 @@ final class Organizer: ObservableObject {
         for i in plan.indices where i == at || (same != nil && plan[i].chosen == nil && plan[i].canChoose && family(plan[i]) == same) {
             plan[i].destDir = Planner.folder(root, plan[i].type, branch)
             plan[i].branch = branch
-            plan[i].why = i == at ? "you chose it" : "goes with the one you changed"
+            plan[i].why = i == at ? "you chose it" : "it goes with the one you changed"
             if i == at { plan[i].chosen = branch }
         }
     }
@@ -345,22 +350,33 @@ final class Organizer: ObservableObject {
         }
         guard !answers.isEmpty else { return [] }
         current = "Picking the ones you meant…"
+        return await pick(r, from: answers.map { u, a, _ in line(u, a.typed ?? (a.title.isEmpty ? u.url.lastPathComponent : a.title), branch(a)) })
+            .map { $0.map { answers[$0] } }
+    }
+
+    /// The files in the plan that someone means, for example "the ones from my old job".
+    func pickFromPlan(_ r: Request) async -> [Int] {
+        await pick(r, from: plan.map { line($0.unit, $0.newStem, $0.branch) }) ?? []
+    }
+
+    /// How a file is described when the AI has to pick some.
+    private func line(_ u: OrgUnit, _ title: String, _ branch: String) -> String {
+        let e = memory.find(u.url, isFolder: u.isFolder)
+        return [title, "\(Taxonomy.typeName(for: u)) \(branch)", e?.was ?? u.url.lastPathComponent, String((e?.hint ?? "").prefix(80))].joined(separator: " | ")
+    }
+
+    private func pick(_ r: Request, from all: [String]) async -> [Int]? {
         await ai.ready()
-        var out: [(OrgUnit, AIAnswer, Date)] = []
-        for start in stride(from: 0, to: answers.count, by: Request.pickSize) {
-            let part = Array(answers[start..<min(start + Request.pickSize, answers.count)])
-            let lines = part.map { u, a, _ in
-                let e = memory.find(u.url, isFolder: u.isFolder)
-                return [a.typed ?? (a.title.isEmpty ? u.url.lastPathComponent : a.title), "\(Taxonomy.typeName(for: u)) \(branch(a))",
-                        e?.was ?? u.url.lastPathComponent, String((e?.hint ?? "").prefix(80))].joined(separator: " | ")
-            }
+        var out: [Int] = []
+        for start in stride(from: 0, to: all.count, by: Request.pickSize) {
+            let lines = Array(all[start..<min(start + Request.pickSize, all.count)])
             Prompt.lastBatchSize = 4           // room for the longest list of numbers
             var hits: Set<Int>?
             for _ in 0..<2 where hits == nil && !Task.isCancelled {
-                if let s = try? await ai.ask(r.pickPrompt(lines), images: []) { ScanLog.raw(s); hits = Request.parsePick(s, count: part.count) }
+                if let s = try? await ai.ask(r.pickPrompt(lines), images: []) { ScanLog.raw(s); hits = Request.parsePick(s, count: lines.count) }
             }
             guard let hits, !Task.isCancelled else { return nil }
-            out += part.indices.filter(hits.contains).map { part[$0] }
+            out += lines.indices.filter(hits.contains).map { $0 + start }
         }
         return out
     }

@@ -1,5 +1,19 @@
 import Foundation
 
+/// A folder to work in.
+struct Place: Identifiable, Hashable {
+    let name: String
+    let url: URL
+    var id: String { url.path }
+    static let standard: [Place] = ["Desktop", "Downloads", "Documents", "Pictures", "Movies"].map {
+        Place(name: $0, url: Rules.home.appendingPathComponent($0))
+    }
+    static let everything = Place(name: "Everything", url: Rules.home)
+
+    init(name: String, url: URL) { self.name = name; self.url = url }
+    init(_ url: URL) { self = Self.standard.first { $0.url.path == url.path } ?? Place(name: url.lastPathComponent, url: url) }
+}
+
 /// What someone asked for in plain words: "put last week's bank statements from Downloads in a folder called Taxes".
 /// Folder, file types and dates are read here, so files that don't fit are never opened. Whatever is left ("bank
 /// statements") is what the files should be about, and the AI picks those by what the app knows about each file.
@@ -93,6 +107,7 @@ struct Request {
             let p = g[1].lowercased()
             place = p.hasPrefix("download") ? "Downloads" : p.prefix(1).uppercased() + p.dropFirst()
         } else if let g = take("\\b(?:in|on|from|inside)\\s+(?:my |the )?([^,.]+?)\\s+folder\\b") { place = clean(g[1]) }
+        else if let g = take("(?<=organize |organise |sort |clean |up |tidy )(?:my |the )(?!\\w+ (?:in|on|from) )([^,.]+?)\\s+folder\\b") { place = clean(g[1]) }
 
         readDates(take, now: now)
 

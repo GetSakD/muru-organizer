@@ -35,7 +35,19 @@ put bank statements in a folder called Taxes
 organize everything on my desktop except screenshots
 ```
 
-Or press the microphone (⌘L) and say it. It starts when you stop talking. Speech is turned into text on your Mac, which needs Dictation turned on in System Settings > Keyboard.
+### Talk with it
+
+Press the microphone (⌘L) and have a conversation:
+
+> **You:** Organize the PDFs in my downloads.\
+> **App:** 52 files go to School, 17 to Personal and 5 to Work. Should I go ahead?\
+> **You:** Skip the resumes.
+
+It answers out loud, asks when something isn't clear, and keeps listening until you say "stop". Files only move after you clearly say yes, and you can say "undo". Moving files to the Trash can't be done by voice. The microphone is off while it talks or works.
+
+Speech is turned into text on your Mac, which needs Dictation turned on in System Settings > Keyboard. You can pick its voice in **Settings**, or have it answer in text only.
+
+### What a request can do
 
 It only sorts the files you asked for. Folder names, file types and dates are checked first, and the AI picks files by what they're about. A request works inside one folder, so it can't move files from Desktop to Documents.
 
@@ -84,6 +96,7 @@ app="$HOME/Applications/File Organizer.app/Contents/MacOS/FileOrganizer"
 "$app" --clean ~/Downloads --rule "leave zip files alone"
 "$app" --storage ~/Downloads    # only lists
 "$app" --undo
+"$app" --talk                   # the conversation, typed
 ```
 
 ## Build it yourself

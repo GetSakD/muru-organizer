@@ -103,14 +103,14 @@ final class AIEngine: ObservableObject {
     }
 
     /// Ask the AI. Pictures go to Qwen directly; other engines only get the text.
-    func ask(_ prompt: String, images: [CGImage]) async throws -> String {
+    func ask(_ prompt: String, images: [CGImage], instructions: String = Prompt.instructions, maxTokens: Int? = nil) async throws -> String {
         switch kind {
         case .qwen:
             guard let container else { throw err("Model not loaded") }
             let session = ChatSession(
                 container,
-                instructions: Prompt.instructions,
-                generateParameters: GenerateParameters(maxTokens: 60 + 70 * max(1, Prompt.lastBatchSize), temperature: 0.1),
+                instructions: instructions,
+                generateParameters: GenerateParameters(maxTokens: maxTokens ?? 60 + 70 * max(1, Prompt.lastBatchSize), temperature: 0.1),
                 processing: .init(resize: CGSize(width: 448, height: 448)),
                 additionalContext: ["enable_thinking": false]
             )
@@ -120,13 +120,13 @@ final class AIEngine: ObservableObject {
         case .apple:
             #if canImport(FoundationModels)
             if #available(macOS 26.0, *) {
-                let s = LanguageModelSession(instructions: Prompt.instructions)
+                let s = LanguageModelSession(instructions: instructions)
                 return try await s.respond(to: prompt).content
             }
             #endif
             throw err("Apple Intelligence unavailable")
         case .ollama:
-            return try await ollama(prompt)
+            return try await ollama(instructions + "\n\n" + prompt)
         case .none:
             throw err("No AI")
         }
@@ -175,7 +175,7 @@ final class AIEngine: ObservableObject {
         req.timeoutInterval = 600
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSONSerialization.data(withJSONObject: [
-            "model": ollamaModel, "prompt": Prompt.instructions + "\n\n" + prompt, "stream": false, "think": false,
+            "model": ollamaModel, "prompt": prompt, "stream": false, "think": false,
             "options": ["temperature": 0.1, "num_ctx": 8192]])
         let (data, _) = try await URLSession.shared.data(for: req)
         return ((try JSONSerialization.jsonObject(with: data) as? [String: Any])?["response"] as? String) ?? ""

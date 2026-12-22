@@ -134,6 +134,22 @@ PY
 "$BIN" --undo; [ "$(list)" = "$(printf './one.pdf\n./two.pdf')" ] || { list; exit 1; }
 rm -f "$H/9999999999.json"
 
+echo "== a conversation asks where to look, takes changes, and moves nothing without a clear yes"
+says() { echo "$got" | grep -qF -- "$1" || { echo "NOT SAID: $1"; echo "$got"; exit 1; }; echo "ok, said: $1"; }
+D="$HOME/Desktop/Talking Files"; [ ! -e "$D" ] || { echo "$D is in the way"; exit 1; }
+trap 'kill $FAKE; rm -rf "$T" "$D"' EXIT; mkdir -p "$D"
+echo "Chase statement" > "$D/scan1.txt"; echo "hello" > "$D/Resume Old.txt"; echo "hello" > "$D/Garden Notes.txt"; touch -t 202612010900 "$D"/*; before="$(cd "$D" && ls)"
+talk() { printf '%s\n' "$@" | "$BIN" --talk --ollama fake; }
+got="$(talk "Can you organize the documents?" "the Talking Files folder" "how's the weather" "what's going to Money?" "why is the bank statement there" "yes, but not the resume" "who are you" "no wait" "stop")"
+says "Which folder should I look in?"; says "to Work. Should I go ahead?"; says "I only know about files."; says "1 file goes to Money: Chase Bank Statement."; says "because"
+says "Resume Old stays where it is. That leaves 2. Should I go ahead?"; says "I haven't changed anything."; says "nothing was moved"
+[ "$(cd "$D" && ls)" = "$before" ] || { echo "it moved files without a yes"; ls "$D"; exit 1; }
+got="$(talk "organize the documents in my Talking Files folder" "put the garden notes in Projects" "skip everything from my bank" "yes" "undo" "no" "bye")"
+says "goes to Projects, and I'll remember that."; says "Chase Bank Statement stays where it is"; says "Organized 2 items"; says "Should I put them back?"; says "I left everything where it is"
+[ -f "$D/Documents/Projects/Garden Notes 2026-12-01.txt" ] && [ -f "$D/scan1.txt" ] && [ ! -e "$D/Resume Old.txt" ] || { find "$D"; exit 1; }
+got="$(talk "undo that" "yes please")"; says "Put back 2 items"; [ "$(cd "$D" && ls)" = "$before" ] || { ls "$D"; exit 1; }
+rm -rf "$D"
+
 echo "== storage finds copies, old installers and huge files, and leaves projects alone"
 fresh; cd "$T/d"; mkdir -p site Films
 head -c 300000 /dev/urandom > report.pdf; cp report.pdf "report copy.pdf"; cp report.pdf "report (1).pdf"

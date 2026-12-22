@@ -6,6 +6,7 @@ struct FileOrganizerApp: App {
     @StateObject private var organizer = Organizer()
     @StateObject private var updater = Updater()
     @StateObject private var storage = StorageCleaner()
+    @StateObject private var talk = Talk()
 
     var body: some Scene {
         WindowGroup("File Organizer") {
@@ -14,6 +15,7 @@ struct FileOrganizerApp: App {
                 .environmentObject(organizer.ai)
                 .environmentObject(updater)
                 .environmentObject(storage)
+                .environmentObject(talk)
                 .frame(minWidth: 1000, minHeight: 640)
         }
         .windowToolbarStyle(.unified)
@@ -38,6 +40,7 @@ enum SidebarItem: String, CaseIterable, Identifiable {
 struct ContentView: View {
     @EnvironmentObject var org: Organizer
     @EnvironmentObject var updater: Updater
+    @EnvironmentObject var talk: Talk
 
     var body: some View {
         NavigationSplitView {
@@ -55,6 +58,7 @@ struct ContentView: View {
                 case .history: HistoryView()
                 case .settings: SettingsView()
                 }
+                if talk.state != .off { TalkBar(voice: talk.voice) }
             }
         }
         .task {
@@ -95,16 +99,6 @@ struct UpdateBanner: View {
 
 // MARK: - Places
 
-struct Place: Identifiable, Hashable {
-    let name: String
-    let url: URL
-    var id: String { url.path }
-    static let standard: [Place] = ["Desktop", "Downloads", "Documents", "Pictures", "Movies"].map {
-        Place(name: $0, url: Rules.home.appendingPathComponent($0))
-    }
-    static let everything = Place(name: "Everything", url: Rules.home)
-}
-
 struct PlacePicker: View {
     @Binding var place: Place
     let first: [Place]
@@ -140,14 +134,13 @@ struct PlacePicker: View {
 
 struct CleanUpView: View {
     @EnvironmentObject var org: Organizer
-    @State private var place = Place.standard[0]
 
     var body: some View {
         VStack(spacing: 0) {
             switch org.phase {
             case .idle: start
             case .scanning: scanning
-            case .review: ReviewView(rootName: place.name)
+            case .review: ReviewView(rootName: org.place.name)
             case .applying: ProgressView("Moving files and coloring folders…").frame(maxWidth: .infinity, maxHeight: .infinity)
             case .done(let msg): done(msg)
             }
@@ -159,7 +152,7 @@ struct CleanUpView: View {
         ScrollView {
           VStack(spacing: 20) {
             Text("What should I organize?").font(.largeTitle.weight(.semibold))
-            AskBox(place: $place).frame(maxWidth: 640)
+            AskBox().frame(maxWidth: 640)
             HStack {
                 VStack { Divider() }
                 Text("or a whole folder").foregroundStyle(.secondary)
@@ -167,8 +160,8 @@ struct CleanUpView: View {
             }
             .frame(maxWidth: 640)
             HStack(spacing: 8) {
-                PlacePicker(place: $place)
-                Button { org.startScan(folder: place.url) } label: { Label("Organize \(place.name)", systemImage: "wand.and.stars") }
+                PlacePicker(place: $org.place)
+                Button { org.startScan(folder: org.place.url) } label: { Label("Organize \(org.place.name)", systemImage: "wand.and.stars") }
                     .buttonStyle(.borderedProminent)
             }
             RulesBox().frame(maxWidth: 640)
@@ -191,7 +184,7 @@ struct CleanUpView: View {
             if !org.asked.isEmpty { Text(org.asked).font(.title3.weight(.medium)).multilineTextAlignment(.center) }
             ProgressView(value: org.progress) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(org.found == 0 ? "Looking through \(place.name)…" : "Sorting… \(Int(org.progress * Double(org.found))) of \(org.found) items").font(.headline)
+                    Text(org.found == 0 ? "Looking through \(org.place.name)…" : "Sorting… \(Int(org.progress * Double(org.found))) of \(org.found) items").font(.headline)
                     if org.known > 0 { Text("\(org.known) it already knows, \(org.found - org.known) new to read").foregroundStyle(.secondary) }
                 }
             } currentValueLabel: {
@@ -228,17 +221,8 @@ struct CleanUpView: View {
 struct AskBox: View {
     @EnvironmentObject var org: Organizer
     @EnvironmentObject var storage: StorageCleaner
-    @Binding var place: Place
-    @StateObject private var voice = Voice()
+    @EnvironmentObject var talk: Talk
     @State private var text = ""
-
-    /// Listens, then does what it heard. Pressed again, it stops listening right away.
-    private func talk() {
-        if voice.listening { voice.finish(); return }
-        org.askProblem = ""
-        let names = ["PDFs", "Screenshots", "Downloads", "Desktop"] + Taxonomy.branches.map(\.name) + org.courses
-        voice.start(hints: names) { words in text = words; go() }
-    }
 
     private func go() {
         guard !text.trimmingCharacters(in: .whitespaces).isEmpty else { return }
@@ -249,42 +233,27 @@ struct AskBox: View {
         case .storage:
             storage.scan(r.place.flatMap { p in Place.standard.first { $0.name == p } }?.url ?? Place.everything.url)
             org.section = .storage
-        case .organize:
-            org.ask(r, current: place.url) { url in
-                place = Place.standard.first { $0.url.path == url.path } ?? Place(name: url.lastPathComponent, url: url)
-            }
+        case .organize: org.ask(r)
         }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                Button(action: talk) {
-                    Image(systemName: voice.listening ? "waveform.circle.fill" : "mic.circle.fill").font(.system(size: 30))
-                        .foregroundStyle(voice.listening ? Color.red : Color.accentColor)
-                        .symbolEffect(.pulse, isActive: voice.listening)
-                }
-                .buttonStyle(.plain).keyboardShortcut("l", modifiers: .command)
-                .help(voice.listening ? "Stop listening" : "Say it instead (⌘L)")
-                .accessibilityLabel(voice.listening ? "Stop listening" : "Say what to organize")
-                TextField(voice.listening ? "Listening… say what to organize" : "organize the PDFs in Downloads from last week", text: $text)
+                if talk.state == .off { TalkButton(size: 30) }
+                TextField("organize the PDFs in Downloads from last week", text: $text)
                     .textFieldStyle(.plain).font(.title3).onSubmit(go)
                 Button("Go", action: go).buttonStyle(.borderedProminent)
                     .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
             }
             .padding(12).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
-            let problem = org.askProblem.isEmpty ? voice.problem : org.askProblem
-            if voice.listening {
-                Text("Listening. It starts when you stop talking.").font(.callout).foregroundStyle(.red)
-            } else if problem.isEmpty {
-                Text("Type it or press the microphone: which files, where they are, and where they should go. It only sorts those. Without a folder name, it looks in \(place.name).")
+            if org.askProblem.isEmpty {
+                Text("Type which files, where they are, and where they should go. Or press the microphone and talk with it. Without a folder name, it looks in \(org.place.name).")
                     .font(.caption).foregroundStyle(.secondary)
             } else {
-                Text(problem).font(.callout).foregroundStyle(.orange)
+                Text(org.askProblem).font(.callout).foregroundStyle(.orange)
             }
         }
-        .onChange(of: voice.heard) { _, words in if voice.listening { text = words } }
-        .onDisappear { voice.cancel() }
     }
 }
 
@@ -762,6 +731,7 @@ struct SettingsView: View {
                 Text(String(format: "This Mac has %.0f GB of memory. Picked automatically: %@.", QwenChoice.memoryGB, QwenChoice.automatic.label))
                     .font(.caption).foregroundStyle(.secondary)
             } header: { Text("AI (runs on this Mac)") }
+            TalkSettings()
             Section("Memory") {
                 HStack {
                     VStack(alignment: .leading) {

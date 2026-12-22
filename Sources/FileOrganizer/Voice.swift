@@ -12,12 +12,13 @@ final class Voice: ObservableObject {
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
     private var quiet: Task<Void, Never>?
-    private var done: ((String) -> Void)?
+    private var done: ((String?) -> Void)?
     private var earlier = ""            // what was said before a pause that made the recognizer start over
     private var round = 0               // so late results from an older recording are ignored
 
-    /// `hints` are names it should recognize, like class names. `done` gets the words.
-    func start(hints: [String], done: @escaping (String) -> Void) {
+    /// `hints` are names it should recognize, like class names. `wait` is how long it stays quiet before it gives up.
+    /// `done` gets the words, or nil if there were none; `problem` then says why.
+    func start(hints: [String], wait: Double, done: @escaping (String?) -> Void) {
         guard !listening else { return }
         round += 1
         listening = true
@@ -31,21 +32,21 @@ final class Voice: ObservableObject {
                 stop("File Organizer needs your permission to listen. Turn on Microphone and Speech Recognition for it in System Settings > Privacy & Security.")
                 return
             }
-            record(hints: hints)
+            record(hints: hints, wait: wait)
         }
     }
 
     /// Stops now and uses what it heard.
     func finish() {
         guard listening else { return }
-        let words = heard.trimmingCharacters(in: .whitespacesAndNewlines), done = done
-        stop(words.isEmpty ? "I didn't hear anything. Check that the right microphone is picked in System Settings > Sound." : "")
-        if !words.isEmpty { done?(words) }
+        let words = heard.trimmingCharacters(in: .whitespacesAndNewlines)
+        stop(words.isEmpty ? "I didn't hear anything, so I stopped listening. Press the microphone to go on. If this keeps happening, check the microphone in System Settings > Sound." : "", words: words.isEmpty ? nil : words)
     }
 
-    func cancel() { if listening { stop("") } }
+    func cancel() { done = nil; if listening { stop("") } }
 
-    private func stop(_ why: String) {
+    private func stop(_ why: String, words: String? = nil) {
+        let done = done
         quiet?.cancel()
         engine?.stop()
         engine?.inputNode.removeTap(onBus: 0)
@@ -54,9 +55,10 @@ final class Voice: ObservableObject {
         engine = nil; request = nil; task = nil; done = nil
         listening = false
         problem = why
+        done?(words)
     }
 
-    private func record(hints: [String]) {
+    private func record(hints: [String], wait: Double) {
         let recognizers = [SFSpeechRecognizer(), SFSpeechRecognizer(locale: Locale(identifier: "en-US"))].compactMap { $0 }
         // only on this Mac: without this, macOS would send the recording to Apple
         guard let recognizer = recognizers.first(where: { $0.supportsOnDeviceRecognition }) else { stop(Self.needsDictation); return }
@@ -76,7 +78,7 @@ final class Voice: ObservableObject {
         task = Self.recognize(recognizer, request) { text, last, failure in
             DispatchQueue.main.async { MainActor.assumeIsolated { self.got(text, last: last, failure: failure, round: mine) } }
         }
-        stopAfter(8)
+        stopAfter(wait)
     }
 
     private func got(_ text: String?, last: Bool, failure: Int?, round mine: Int) {

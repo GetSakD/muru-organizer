@@ -37,6 +37,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         prompt = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["prompt"]
+        if "The person just said" in prompt:
+            said = re.search(r'The person just said: "(.+)"', prompt).group(1).lower()
+            r = {"say": "I moved everything!", "do": "talk"}            # it can't, so the app must not repeat it
+            if "mess" in said:
+                r = {"say": "", "do": "organize", "what": "organize everything in Downloads"}
+            elif "from my bank" in said:
+                r = {"say": "", "do": "skip", "what": "bank"}
+            elif "weather" in said:
+                r = {"say": "I only know about files.", "do": "talk"}
+            self.send({"response": json.dumps(r)})
+            return
         if "Which of these items" in prompt:
             about = re.search(r"is about: (.+)", prompt).group(1).lower().split()
             hits = [int(n) for n, line in re.findall(r"^(\d+)\. (.+)$", prompt, re.M) if all(w.rstrip("s") in line.lower() for w in about)]

@@ -1,0 +1,404 @@
+import Foundation
+
+/// The conversation: takes what the person said, does it, and gives back what to say.
+/// Everything that moves files is decided here from the person's own words. The AI only helps to understand longer sentences
+/// and to answer questions, so it can never apply or undo anything by itself.
+@MainActor
+final class Dialog {
+    struct Line: Identifiable {
+        let id = UUID()
+        let mine: Bool          // the person said it
+        let text: String
+    }
+
+    struct Answer { var say: String; var over = false }
+
+    /// What a plain "yes" would answer.
+    private enum Question { case none, apply, undo(String), place(String) }
+
+    private(set) var lines: [Line] = []
+    private var question = Question.none
+    private var lastPlace: URL?
+    private let org: Organizer
+    private let findSpace: (URL) async -> String
+    private let tell: (String) async -> Void
+
+    /// `findSpace` looks for duplicates and big files and says what it found. `tell` says something while the work goes on.
+    init(org: Organizer, findSpace: @escaping (URL) async -> String, tell: @escaping (String) async -> Void) {
+        self.org = org
+        self.findSpace = findSpace
+        self.tell = tell
+    }
+
+    static let goAhead = "Should I go ahead?"
+
+    func greeting() -> String {
+        if case .review = org.phase { return note(ask("There's a plan with \(files(org.plan.filter(\.include).count)) on the screen.")) }
+        return note(lines.isEmpty ? "Hi! What should I organize?" : "I'm listening.")
+    }
+
+    func answer(_ said: String) async -> Answer {
+        lines.append(Line(mine: true, text: said))
+        var a = await reply(said)
+        a.say = note(a.say)
+        return a
+    }
+
+    private func note(_ s: String) -> String { lines.append(Line(mine: false, text: s)); return s }
+
+    private func ask(_ s: String) -> String { question = .apply; return s + " " + Self.goAhead }
+
+    // MARK: understanding
+
+    /// "Um, okay, could you please…" -> the part that matters
+    static func plain(_ s: String) -> String {
+        let t = s.replacingOccurrences(of: "’", with: "'").trimmingCharacters(in: CharacterSet(charactersIn: " .,!?\n"))
+        return Rx.replace("(?i)^(?:(?:um+|uh+|hey|hi|hello|so|well|and|then|also|actually|now|please|can you|could you|would you|will you|i want you to|i'd like you to|i need you to)\\b[ ,]*)+(?=\\S)", in: t, with: "")
+    }
+
+    private static func onlyWords(_ s: String, from list: String) -> Bool {
+        let allowed = Set(list.split(separator: " ").map(String.init))
+        let w = Rx.all("[\\p{L}']+", in: s.lowercased().replacingOccurrences(of: "’", with: "'"))
+        return !w.isEmpty && w.allSatisfy(allowed.contains)
+    }
+
+    /// Only a clear yes and nothing else. "Yes, but not the resumes" is not a yes.
+    static func isYes(_ s: String) -> Bool {
+        onlyWords(s, from: "yes yeah yep yup sure ok okay alright right please do it that go ahead and apply move them the files all of now just sounds looks good great perfect that's correct absolutely definitely changes for me thanks thank you i'm fine with cool nice awesome")
+            && Rx.has("(?i)\\b(yes|yeah|yep|yup|sure|ok|okay|alright|go ahead|do (?:it|that)|apply|move (?:them|it|the|all)|(?:sounds|looks|that's) (?:good|great|right|fine|perfect|correct)|perfect|absolutely|definitely|correct)\\b", s)
+    }
+
+    /// Says to do it, even if nothing was asked.
+    static func isApply(_ s: String) -> Bool { isYes(s) && Rx.has("(?i)\\b(apply|move|go ahead|do it)\\b", s) }
+
+    static func isNo(_ s: String) -> Bool {
+        onlyWords(s, from: "no nope nah not now yet don't do it that wait hold on please thanks thank you i you never mind nevermind cancel forget drop leave them the it's plan list whole thing everything")
+            && Rx.has("(?i)\\b(no|nope|nah|not|don't|wait|never ?mind|cancel|forget|drop)\\b", s)
+    }
+
+    static func isBye(_ s: String) -> Bool {
+        onlyWords(s, from: "stop listening talking that's all it for now i'm i am we're done good bye goodbye thanks thank you no nope okay ok great perfect that will be be quiet")
+            && Rx.has("(?i)\\b(stop|that's (?:all|it)|(?:i'm|i am|we're) (?:done|good)|bye|goodbye|thanks|thank you|that will be all|be quiet)\\b", s)
+    }
+
+    private func reply(_ said: String) async -> Answer {
+        let t = Self.plain(said), asked = question
+        question = .none
+        if t.isEmpty { return Answer(say: "What should I do?") }
+        switch org.phase {
+        case .scanning, .applying: return Answer(say: "I'm still working on that. Press Cancel to stop it.")
+        default: break
+        }
+        var reviewing = false
+        if case .review = org.phase { reviewing = true }
+
+        switch asked {
+        case .apply where reviewing && Self.isYes(t): return Answer(say: apply())
+        case .undo(let file) where Self.isYes(t):
+            guard let run = org.record(file), !run.undone else { return Answer(say: "That's already back where it was.") }
+            let r = org.undo(run)
+            org.phase = .done(r)
+            return Answer(say: r)
+        case .undo where Self.isNo(t): return Answer(say: "Okay, I left everything where it is.")
+        case .place(let what):
+            if Self.isNo(t) { return Answer(say: "Okay. What else can I do?") }
+            if let r = Self.request(what, in: t) { return await organize(r) }
+        default: break
+        }
+
+        if reviewing {
+            if Self.isApply(t) { return Answer(say: apply()) }
+            if Rx.has("(?i)\\b(cancel|never ?mind|forget it|drop (?:it|that|the plan))\\b", t), Self.isNo(t) {
+                org.reset()
+                return Answer(say: "Okay, I dropped the plan. Nothing was moved.")
+            }
+            if Self.isNo(t) { return Answer(say: "Okay, nothing was moved. Tell me what to change, or say cancel to drop the plan.") }
+        }
+        if Self.isBye(t) {
+            return Answer(say: reviewing ? "Okay. The plan stays on the screen, and nothing was moved." : "Okay, bye!", over: true)
+        }
+        if Self.isNo(t) { return Answer(say: "Okay, bye!", over: true) }
+        if Self.isYes(t) { return Answer(say: reviewing ? ask("The plan is still open.") : "Okay. What should I do next?") }
+
+        if Rx.has("(?i)^(?:undo|put (?:it|them|everything|all of it|that) back)\\b", t) { return Answer(say: askUndo()) }
+        if Rx.has("(?i)^what (?:did|have) you (?:just )?(?:do|done|move|moved|change|changed|organi[sz]ed?)\\b", t) { return Answer(say: lastCleanup()) }
+        if Rx.has("(?i)^(?:always|never|from now on|remember (?:to|that))\\b", t) {
+            let rule = Rx.replace("(?i)^(?:from now on|remember (?:to|that))[ ,]*", in: t, with: "")
+            org.addRule(rule)
+            return Answer(say: "Okay, that's a rule from now on: \(rule). You can remove it on the Clean Up page.")
+        }
+        if reviewing, let s = await change(t) { return Answer(say: s) }
+
+        let r = Request(t)
+        let isQuestion = Rx.has("(?i)^(?:what|why|how|when|which|who|where|did|is|are|was|were|does|do you)\\b", t)
+        if r.action == .storage && !isQuestion || Rx.has("(?i)^(?:what|which|do i have|are there|is there).*\\b(?:duplicates?|taking up|(?:largest|biggest) files?)\\b", t) {
+            return Answer(say: await space(r))
+        }
+        if !isQuestion, Rx.has("(?i)\\b(?:organi[sz]e|orangize|sort|tidy|clean|put|move)\\b", t) { return await start(r) }
+        return await think(said)
+    }
+
+    // MARK: doing it
+
+    private func apply() -> String {
+        let n = org.plan.filter(\.include).count
+        guard n > 0 else { return "Everything in the plan is unticked, so there is nothing to move." }
+        org.apply()
+        if case .done(let msg) = org.phase { return msg + (org.lastRun != nil ? " Say undo if you want it all back." : "") }
+        return "Done."
+    }
+
+    private func askUndo() -> String {
+        guard let last = org.history.first(where: { !$0.undone }) else { return "There is nothing to undo." }
+        question = .undo(last.file)
+        let n = last.moves.filter { !last.isRestored($0) }.count
+        return "The last cleanup moved \(files(n)) in \((last.folder as NSString).lastPathComponent). Should I put \(n == 1 ? "it" : "them") back?"
+    }
+
+    private func lastCleanup() -> String {
+        guard let last = org.history.first(where: { !$0.undone }) else { return "I haven't moved anything." }
+        let to = last.byFolder.sorted { $0.moves.count > $1.moves.count }.prefix(3).map { "\($0.moves.count) to \(($0.folder as NSString).lastPathComponent)" }
+        return "I moved \(files(last.moves.count)) in \((last.folder as NSString).lastPathComponent): \(Self.list(to))\(last.byFolder.count > 3 ? ", and some to other folders" : ""). It's all in History."
+    }
+
+    private func space(_ r: Request) async -> String {
+        let folder = r.place.flatMap { p in Place.standard.first { $0.name == p } } ?? Place.everything
+        org.section = .storage
+        await tell("Okay, looking for duplicates, huge files and old installers. This can take a minute.")
+        return Task.isCancelled ? "Okay, I stopped." : await findSpace(folder.url)
+    }
+
+    /// "organize the photos" + "the one on my desktop" -> one request
+    private static func request(_ what: String, in place: String) -> Request? {
+        if Request(place).place != nil, !Rx.has("(?i)\\b(?:organi[sz]e|sort|clean|tidy|put|move)\\b", place) { return Request(what + " " + (Rx.has("(?i)^(?:in|on|from|inside)\\b", place) ? place : "in my " + Rx.replace("(?i)^(?:my|the) ", in: place, with: ""))) }
+        let name = Rx.replace("(?i)^(?:it's |they're )?(?:(?:in|on|from|inside|the|my|one|called|named|folder)\\s+)*|\\s+folder$", in: place, with: "")
+        guard !name.isEmpty, name.split(separator: " ").count <= 4, !Rx.has("(?i)\\b(?:organi[sz]e|sort|clean|tidy|put|move)\\b", place) else { return nil }
+        return Request(what + " in my \(name) folder")
+    }
+
+    /// Asks where to look if that isn't clear.
+    private func start(_ r: Request) async -> Answer {
+        if r.place == nil && lastPlace == nil && r.elsewhere == nil {
+            question = .place(r.text)
+            return Answer(say: "Which folder should I look in? Desktop, Downloads, or another one?")
+        }
+        return await organize(r)
+    }
+
+    private func organize(_ r: Request) async -> Answer {
+        org.section = .cleanUp
+        if r.place == nil, let lastPlace { org.place = Place(lastPlace) }
+        if r.elsewhere == nil {
+            let what = r.summary(in: r.place ?? org.place.name)
+            await tell("Okay. " + (what.hasPrefix("Everything") ? "Looking at e" + what.dropFirst() : "Looking at the " + what) + ".")
+        }
+        if Task.isCancelled { return Answer(say: "Okay, I stopped.") }       // End was pressed while it was talking
+        org.ask(r)
+        await org.scanDone()
+        if !org.askProblem.isEmpty {
+            if org.askProblem.hasPrefix("I couldn't find a folder") {
+                question = .place(Rx.replace("(?i)\\s+(?:in|on|from|inside) (?:my |the )?\(NSRegularExpression.escapedPattern(for: r.place ?? ""))(?: folder)?", in: r.text, with: ""))
+                return Answer(say: "I couldn't find a folder called \(r.place ?? "that"). Which folder is it in?")
+            }
+            return Answer(say: org.askProblem)
+        }
+        lastPlace = org.root
+        switch org.phase {
+        case .review: return Answer(say: ask(summary()))
+        case .done(let msg): return Answer(say: msg)
+        default: return Answer(say: "Okay, I stopped. Nothing was moved.")
+        }
+    }
+
+    // MARK: talking about the plan
+
+    private func files(_ n: Int) -> String { "\(n) file\(n == 1 ? "" : "s")" }
+
+    static func list(_ s: [String]) -> String {
+        s.count < 2 ? s.first ?? "" : s.dropLast().joined(separator: ", ") + " and " + s.last!
+    }
+
+    /// A file's new name without the date, which sounds odd out loud.
+    private func name(_ p: PlanItem) -> String { Rx.replace("\\s*\\b20\\d{2}-\\d{2}-\\d{2}\\b", in: p.newStem, with: "") }
+
+    private func target(_ p: PlanItem) -> String { p.branch.isEmpty ? p.type : p.branch }
+
+    /// "57 go to School, 9 to Personal and 7 to Work. 11 only get a clearer name."
+    private func summary() -> String {
+        let on = org.plan.filter(\.include)
+        let staying = on.filter { $0.source.deletingLastPathComponent().path == $0.destDir.path }.count
+        let moving = on.filter { $0.source.deletingLastPathComponent().path != $0.destDir.path }
+        let oneType = Set(moving.map(\.type)).count == 1
+        let groups = Dictionary(grouping: moving) { oneType ? target($0) : $0.type }.map { ($0.key, $0.value.count) }.sorted { ($0.1, $1.0) > ($1.1, $0.0) }
+        var s = ""
+        if !groups.isEmpty {
+            var parts = groups.prefix(4).enumerated().map { i, g in i == 0 ? "\(files(g.1)) \(g.1 == 1 ? "goes" : "go") to \(g.0)" : "\(g.1) to \(g.0)" }
+            if groups.count > 4 { parts.append("\(groups.dropFirst(4).reduce(0) { $0 + $1.1 }) to other folders") }
+            s = Self.list(parts) + "."
+        }
+        if staying > 0 { s += (s.isEmpty ? "" : " ") + "\(moving.isEmpty ? files(staying) : "\(staying)") only \(staying == 1 ? "gets" : "get") a clearer name." }
+        let unsure = on.filter(\.unsure).count
+        if unsure > 0 { s += " I wasn't sure about \(unsure == 1 ? "one of them" : "\(unsure) of them")." }
+        return s.isEmpty ? "Everything in the plan is unticked." : s
+    }
+
+    /// Changes and questions about the plan that need no AI. nil if this isn't one.
+    private func change(_ t: String) async -> String? {
+        let places = Taxonomy.branches.map(\.name) + org.courses.map { Rules.cleanName($0, maxLength: 60) }
+        let place = "(" + places.map { NSRegularExpression.escapedPattern(for: $0) }.joined(separator: "|") + "|no category)"
+        let t = Rx.replace("(?i)^(?:(?:yes|yeah|yep|sure|okay|ok|no|but|looks good|go ahead|everything|all of them)\\b[ ,]*(?:but\\b)?[ ,]*)+(?=\\S+ \\S)", in: t, with: "")
+
+        if let g = Rx.groups("(?i)^(?:put|move|sort|change|send)\\s+(.+?)\\s+(?:in|into|to|under|as)\\s+(?:the |my )?\(place)(?: folder| category| instead)*$", in: t) {
+            let hits = await find(g[1]).filter { org.plan[$0].canChoose }
+            guard !hits.isEmpty else { return lost(g[1]) }
+            return move(hits, to: g[2].lowercased() == "no category" ? "" : places.first { $0.lowercased() == g[2].lowercased() } ?? g[2])
+        }
+        if let g = Rx.groups("(?i)^(?:rename|call|name)\\s+(.+?)\\s+(?:to|as)\\s+(.+)$", in: t) {
+            let hits = await find(g[1])
+            guard hits.count == 1 else { return hits.isEmpty ? lost(g[1]) : ask("\(hits.count) files fit that, so I didn't rename any. Say more of the name.") }
+            let p = org.plan[hits[0]], ext = p.unit.isFolder ? "" : Rules.fullExt(p.source), name = Rules.titleCase(Rules.cleanName(g[2]))
+            org.plan[hits[0]].newName = ext.isEmpty ? name : "\(name).\(ext)"
+            return ask("Okay, it will be called \(name).")
+        }
+        if let g = Rx.groups("(?i)^(?:only|just)\\s+(?:move |do |take |organi[sz]e )?(.+)$", in: t) { return keep(only: await find(g[1]), g[1]) }
+        if let g = Rx.groups("(?i)^(?:skip|leave out|leave|ignore|(?:don't|do not) (?:move|touch|include|change|do|organi[sz]e)|untick|exclude|not|except(?: for)?|without)\\s+(.+?)(?:\\s+(?:alone|out|there|where (?:it is|they are)|as (?:it is|they are)))?$", in: t) {
+            return skip(await find(g[1]), g[1])
+        }
+        if let g = Rx.groups("(?i)^why\\b(?:'s| is| are| did you put| does| do| did)?\\s*(.+)$", in: t) {
+            let what = Rx.replace("(?i)\\s*\\b(?:in|into|under|(?:going|goes|go|went) (?:in|to|into))\\s+(?:the |my )?\(place).*$|\\s+(?:in )?there$", in: g[1], with: "")
+            guard let i = match(what).first else { return nil }
+            let p = org.plan[i]
+            return "\(name(p)) goes to \(target(p)) because \(p.why.isEmpty ? "of the kind of file it is" : p.why)."
+        }
+        if let g = Rx.groups("(?i)^(?:what|which|how many)\\b.*\\b\(place)\\b", in: t), let b = places.first(where: { $0.lowercased() == g[1].lowercased() }) {
+            let names = org.plan.filter { $0.include && $0.branch == b }.map(name)
+            return names.isEmpty ? "Nothing goes to \(b)." : "\(files(names.count)) \(names.count == 1 ? "goes" : "go") to \(b)\(names.count > 3 ? ", for example" : ":") \(Self.list(Array(names.prefix(3))))."
+        }
+        if Rx.has("(?i)^(?:what|which|how many|read|tell me|show me|say)\\b.*\\b(?:plan|list|changes?|moving|move|going|again)\\b", t) { return ask(summary()) }
+        return nil
+    }
+
+    private func move(_ hits: [Int], to branch: String) -> String {
+        let ids = hits.map { org.plan[$0].id }
+        for id in ids { org.choose(branch, for: id) }
+        let one = org.plan.first { $0.id == ids[0] }
+        return ask("Okay, \(ids.count == 1 ? one.map(name) ?? "that file" : files(ids.count)) \(ids.count == 1 ? "goes" : "go") to \(branch.isEmpty ? one?.type ?? "the main folder" : branch), and I'll remember that.")
+    }
+
+    private func skip(_ hits: [Int], _ what: String) -> String {
+        let on = hits.filter { org.plan[$0].include }
+        guard !hits.isEmpty else { return lost(what) }
+        for i in on { org.plan[i].include = false }
+        let left = org.plan.filter(\.include).count
+        if left == 0 { return "Okay, then nothing is left to move. Tell me what you'd like instead, or say cancel." }
+        return ask("Okay, \(on.count == 1 ? name(org.plan[on[0]]) + " stays where it is" : files(on.count) + " stay where they are"). That leaves \(left).")
+    }
+
+    private func keep(only hits: [Int], _ what: String) -> String {
+        guard !hits.isEmpty else { return lost(what) }
+        // what they skipped before stays skipped, unless that is all they mean now
+        let on = hits.filter { org.plan[$0].include }, keep = Set(on.isEmpty ? hits : on)
+        for i in org.plan.indices { org.plan[i].include = keep.contains(i) }
+        return ask("Okay, only \(keep.count == 1 ? name(org.plan[keep.first!]) : "those \(keep.count) files").")
+    }
+
+    private func lost(_ what: String) -> String { "I couldn't find \(what) in the plan. Try saying part of the file's name." }
+
+    /// Which files in the plan are meant: by type, category and words first, then the AI.
+    private func find(_ what: String) async -> [Int] {
+        let exact = match(what)
+        if !exact.isEmpty { return exact }
+        let r = Request(what)
+        guard !r.about.isEmpty else { return [] }
+        // the plan can change on the screen while the AI thinks
+        let ids = org.plan.map(\.id), picked = await org.pickFromPlan(r)
+        return picked.compactMap { i in org.plan.firstIndex { $0.id == ids[i] } }
+    }
+
+    private func match(_ what: String) -> [Int] {
+        if Rx.fullMatch("(?i)(?:them|these|those|it|all|everything|all of (?:them|it|these))(?: all)?", what) { return Array(org.plan.indices) }
+        let r = Request(Rx.replace("(?i)\\b(?:ones?|stuff|things?)\\b", in: what, with: ""))
+        if r.types.isEmpty && r.about.isEmpty { return [] }
+        let inType = org.plan.indices.filter { r.types.isEmpty || r.types.contains(org.plan[$0].type) }
+        if r.about.isEmpty { return inType }
+        func words(_ s: String) -> [String] { Rx.all("[\\p{L}\\p{N}]+", in: s.lowercased()) }
+        let wanted = words(r.about).filter { $0 != "the" && $0 != "and" }.map { $0.count > 3 && $0.hasSuffix("s") ? String($0.dropLast()) : $0 }
+        let category = inType.filter { words(org.plan[$0].branch) == words(r.about) }
+        if !category.isEmpty { return category }
+        guard !wanted.isEmpty else { return [] }
+        return inType.filter { i in
+            let have = words(org.plan[i].newName + " " + org.plan[i].source.lastPathComponent)
+            return wanted.allSatisfy { w in have.contains { w.count < 4 ? $0 == w : $0.hasPrefix(w) } }
+        }
+    }
+
+    // MARK: the AI, for everything else
+
+    static let instructions = """
+    You are the friendly voice of File Organizer, a Mac app that sorts messy folders. You talk with the person out loud, so answer in one or two short, \
+    natural sentences without lists or symbols. Use only the facts you are given. If you don't know something, say so. You can't move, delete or undo anything \
+    yourself: the app does that after the person says yes, so never claim that you did it. Answer with JSON only.
+    """
+
+    private func think(_ said: String) async -> Answer {
+        guard org.ai.isReady else { return Answer(say: "My AI is still getting ready, so I only understand simple requests. Try: organize the PDFs in Downloads.") }
+        var facts = "Folders by file type: \(Taxonomy.types.map(\.name).joined(separator: ", ")). Categories inside them: \(Taxonomy.branches.map(\.name).joined(separator: ", ")).\n"
+        facts += "The app can sort files in a folder, find duplicates and huge files, undo a cleanup, and follow rules such as \"always put receipts in Money\".\n"
+        facts += "It remembers \(org.remembered) files it has read. Last cleanup: \(lastCleanup())\n"
+        var reviewing = false
+        if case .review = org.phase {
+            reviewing = true
+            let near = org.plan.filter { p in Rx.all("\\p{L}{4,}", in: said.lowercased()).contains { p.newName.lowercased().contains($0) } }
+            facts += "A plan is on the screen and waits for a yes. \(summary())\nSome files in it:\n"
+            facts += (near + org.plan).prefix(15).map { "- \($0.newStem), goes to \($0.type) \($0.branch)\($0.include ? "" : ", unticked")" }.joined(separator: "\n") + "\n"
+        } else { facts += "No plan is open.\n" }
+        let talk = lines.suffix(9).dropLast().map { ($0.mine ? "Person: " : "You: ") + $0.text }.joined(separator: "\n")
+        let prompt = """
+        Facts:
+        \(facts)
+        The conversation so far:
+        \(talk.isEmpty ? "(it just started)" : talk)
+
+        The person just said: "\(said)"
+
+        Reply with ONLY one JSON object: {"say": "what you answer out loud", "do": "talk", "what": "", "to": ""}
+        "do" is one of:
+        - "talk": only answer, or ask a short question if it isn't clear what they want
+        - "organize": they want files sorted. "what" is the full request with the folder if they named one, like "organize the photos in Downloads"
+        \(reviewing ? """
+        - "skip": some files in the plan should stay where they are. "what" says which, like "resumes"
+        - "only": only some files in the plan should move. "what" says which
+        - "move": some files in the plan belong in another category. "what" says which, "to" is the category
+        """ : "")
+        """
+        guard let out = try? await org.ai.ask(prompt, images: [], instructions: Self.instructions, maxTokens: 220) else {
+            return Answer(say: "Sorry, I couldn't think of an answer. Can you say it another way?")
+        }
+        ScanLog.raw("talk: " + out)
+        let a = Self.parse(out)
+        switch a.do {
+        case "organize" where !a.what.isEmpty: return await start(Request(a.what))
+        case "skip" where reviewing && !a.what.isEmpty: return Answer(say: skip(await find(a.what), a.what))
+        case "only" where reviewing && !a.what.isEmpty: return Answer(say: keep(only: await find(a.what), a.what))
+        case "move" where reviewing && !a.what.isEmpty:
+            let to = Planner.branchName(a.to, courses: org.courses, rules: []), hits = await find(a.what).filter { org.plan[$0].canChoose }
+            if !to.isEmpty { return Answer(say: hits.isEmpty ? lost(a.what) : move(hits, to: to)) }
+        default: break
+        }
+        return Answer(say: a.say.isEmpty ? "Sorry, I didn't get that. You can say something like: organize the PDFs in Downloads." : a.say)
+    }
+
+    /// Reads the AI's answer. If it says it did something, that is replaced, because it can't.
+    static func parse(_ s: String) -> (say: String, do: String, what: String, to: String) {
+        var o: [String: Any] = [:]
+        if let a = s.firstIndex(of: "{"), let b = s.lastIndex(of: "}"), a < b {
+            o = (try? JSONSerialization.jsonObject(with: Data(s[a...b].utf8)) as? [String: Any]) ?? [:]
+        }
+        func text(_ k: String) -> String { ((o[k] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+        var say = text("say")
+        if o.isEmpty && !s.contains("{") { say = s.trimmingCharacters(in: .whitespacesAndNewlines) }
+        say = Rx.replace("[*_#`]", in: String(say.prefix(400)), with: "")
+        if Rx.has("(?i)\\bI(?:'ve|’ve| have)?(?: just| already)? (?:moved|deleted|organi[sz]ed|sorted|renamed|removed|cleaned|put)\\b", say) { say = "I haven't changed anything. Tell me which files and which folder, and I'll make a plan first." }
+        return (say, text("do").lowercased(), text("what"), text("to"))
+    }
+}
