@@ -122,6 +122,9 @@ enum Sorter {
         return Verdict(branch: b.branch, why: v.why[b.branch]!.1)
     }
 
+    /// The categories that something in the name or the site speaks for.
+    static func hints(_ item: Item) -> Set<String> { Set(ownVotes(item).score.keys) }
+
     // MARK: 4. similar files
 
     /// Words that say something about a file. Words that half of the files share are left out later.

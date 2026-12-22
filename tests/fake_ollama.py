@@ -57,7 +57,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             names = re.findall(r"^(\d+)\. (.+?) \(from the folder", prompt.partition("\nFiles:\n")[2], re.M)
             with open(os.environ["ASKED"], "a") as f:
                 f.write("".join(f"name of {n}\n" for _, n in names))
-            self.send({"response": "\n".join(f"{i} " + ("?" if "Secret" in n else "Personal") for i, n in names)})
+            self.send({"response": "\n".join(f"{i} " + ("?" if "Secret" in n else "Work" if "Garden Party" in n or "Garden Walk" in n else "Personal") for i, n in names)})
             return
         rules, _, rest = prompt.partition("Items to organize:")
         rules = rules.partition("own rules.")[2]

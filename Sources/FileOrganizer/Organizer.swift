@@ -354,7 +354,7 @@ final class Organizer: ObservableObject {
                 got = got.filter { $0.value.confidence >= 0.5 || $0.value.leaveAlone }
             }
             for (i, group) in part.enumerated() {
-                if let a = got[i] { for n in group { keep(n, a.branch, confidence: a.confidence, folder: a.folder, leaveAlone: a.leaveAlone) } }
+                if let a = got[i], group[0].believes(a) { for n in group { keep(n, a.branch, confidence: a.confidence, folder: a.folder, leaveAlone: a.leaveAlone) } }
                 else { todo += group.map(\.unit) }
             }
             ScanLog.batch("names \(start / size + 1)", size: part.reduce(0) { $0 + $1.count }, seconds: Date().timeIntervalSince(t0), images: 0, waited: 0, speed: ai.lastSpeed)
@@ -561,6 +561,8 @@ final class Organizer: ObservableObject {
         let branch: String?         // nil if the name alone doesn't settle it
         let line: String            // what the AI gets
         let pattern: String
+        private let type: String
+        private let hints: Set<String>
 
         /// nil if its name says too little, so it has to be opened.
         init?(_ u: OrgUnit) {
@@ -569,10 +571,18 @@ final class Organizer: ObservableObject {
             unit = u
             title = Names.title(stem)
             site = URL(string: Rules.downloadedFrom(u.url).components(separatedBy: ", ")[0])?.host ?? ""
-            let type = Taxonomy.typeName(for: u)
-            branch = Sorter.clear(.init(name: Names.plain(stem), stem: stem, text: site, type: type, pick: ""))?.branch
+            type = Taxonomy.typeName(for: u)
+            let item = Sorter.Item(name: Names.plain(stem), stem: stem, text: site, type: type, pick: "")
+            branch = Sorter.clear(item)?.branch
+            hints = Sorter.hints(item)
             line = "\(type): \(title) (from the folder \(u.url.deletingLastPathComponent().lastPathComponent)\(site.isEmpty ? "" : ", downloaded from \(site)"))"
             pattern = Names.pattern(line)
+        }
+
+        /// Personal and Projects are what the AI says when it has to guess about a document, for example an essay named after
+        /// its topic. Without anything in the name that speaks for it, the document is opened after all.
+        func believes(_ a: AIAnswer) -> Bool {
+            a.leaveAlone || !a.folder.isEmpty || !["PDFs", "Documents"].contains(type) || !["Personal", "Projects"].contains(a.branch) || hints.contains(a.branch)
         }
     }
 
