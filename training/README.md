@@ -11,7 +11,7 @@ What it is measured on, and never trained on:
 - `test.jsonl`: web files labelled by hand. Their websites are left out of the training too.
 - Optionally the person's own files that the app remembers, read only on their Mac, against labels made by hand. Only totals are printed.
 
-`app_wording.json` is copied from the Swift code (version 8.0, branch `speed-3.7`). If the app's prompts change, copy it again and train again.
+`app_wording.json` is copied from the Swift code (commit 0b54f17). If the app's prompts change, copy it again and train again.
 
 ## Steps
 

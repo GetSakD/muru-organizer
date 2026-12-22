@@ -35,14 +35,9 @@ def items_ask(items, courses=(), rules=(), lessons=()):
     p, n = W["instructions"] + "\n\n" + categories(courses, lessons), len(items)
     if rules:
         p += "\n\nThe person's own rules. They win over everything above, but only for items they are about:\n" + "\n".join(f"- {r}" for r in rules)
-    want = f"one JSON array with {n} object{'' if n == 1 else 's'}." if rules else f"{n} line{'' if n == 1 else 's'}: number | clear title | branch | 0 to 9"
+    want = 'this item' if n == 1 else f'these {n} items'
     return (p + "\n\n" + W["reply_rules" if rules else "reply_short"],
-            "Items to organize:\n\n" + "\n\n".join(f"### Item {i + 1}\n{t}" for i, t in enumerate(items)) + "\n\nReply with ONLY " + want)
-
-
-def item_line(i, title, branch, sure):
-    """The answer for one item, in the app's short form. `sure` is 0 to 1."""
-    return f"{i} | {title} | {branch} | {round(sure * 9)}"
+            "Items to organize:\n\n" + "\n\n".join(f"### Item {i + 1}\n{t}" for i, t in enumerate(items)) + f"\n\nReply with ONLY the JSON array for {want}.")
 
 
 # ---------------------------------------------------------------- names, as in Rules.swift and Names.swift

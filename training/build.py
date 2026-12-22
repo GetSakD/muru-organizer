@@ -5,7 +5,7 @@ import random
 import re
 from collections import Counter, defaultdict
 
-from common import BRANCHES, HERE, clean_name, is_clear, item_line, item_text, items_ask, name_title, names_ask, real_words, title_case
+from common import BRANCHES, HERE, clean_name, is_clear, item_text, items_ask, name_title, names_ask, real_words, title_case
 from personal import personal_names
 
 R = random.Random(5)
@@ -118,7 +118,7 @@ def items_example(docs, rules=False):
     texts, rows = opened(docs)
     rows = [(t, mine.get(d["id"], b), c) for d, (t, b, c) in zip(docs, rows)]
     if not rules:
-        return ex(*items_ask(texts, courses), "\n".join(item_line(i + 1, *r) for i, r in enumerate(rows)))
+        return ex(*items_ask(texts, courses), json.dumps([[i + 1, *r] for i, r in enumerate(rows)], ensure_ascii=False))
     kinds = [("syllabuses", "Syllabi", r"syllab"), ("resumes", "Job Hunt", r"resume|curriculum vitae"), ("invoices", "Invoices", r"\binvoice"),
              ("recipes", "Cookbook", r"\brecipe"), ("warranties", "Warranties", r"warrant"), ("job descriptions", "Openings", r"job description"),
              ("worksheets", "Practice", r"worksheet"), ("business plans", "Startup", r"business plan"), ("medical forms", "Health", r"patient|medical history")]
