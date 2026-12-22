@@ -6,13 +6,14 @@ import Foundation
 ///   FileOrganizer --clean ~/Desktop --ask "put bank statements in a folder called Taxes"
 ///   FileOrganizer --storage ~/Downloads
 ///   FileOrganizer --talk [--ollama MODEL]      a conversation, typed instead of spoken
+///   FileOrganizer --voice-check                it listens to its own voice and prints what it heard
 ///   FileOrganizer --undo
 ///   FileOrganizer --update
 @main
 enum Main {
     static func main() {
         let args = Array(CommandLine.arguments.dropFirst())
-        guard let first = args.first, ["--preview", "--clean", "--undo", "--update", "--storage", "--talk"].contains(first) else { FileOrganizerApp.main(); return }
+        guard let first = args.first, ["--preview", "--clean", "--undo", "--update", "--storage", "--talk", "--voice-check"].contains(first) else { FileOrganizerApp.main(); return }
         Task { @MainActor in
             await terminal(args)
             exit(0)
@@ -29,6 +30,7 @@ enum Main {
             if case .available = updater.state { await updater.install(); print(updater.message) }
             return
         }
+        if args[0] == "--voice-check" { await Speech().check(); return }
         if args[0] == "--storage" {         // only lists, never removes
             guard args.count == 2 else { print("Which folder?"); exit(2) }
             let folder = URL(fileURLWithPath: (args[1] as NSString).expandingTildeInPath).standardizedFileURL

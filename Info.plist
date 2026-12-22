@@ -7,8 +7,8 @@
   <key>CFBundleIdentifier</key><string>com.murusak.fileorganizer</string>
   <key>CFBundleExecutable</key><string>FileOrganizer</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>3.5.0</string>
-  <key>CFBundleVersion</key><string>3</string>
+  <key>CFBundleShortVersionString</key><string>3.6.0</string>
+  <key>CFBundleVersion</key><string>4</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
@@ -17,8 +17,7 @@
   <key>NSDesktopFolderUsageDescription</key><string>File Organizer renames and sorts the files on your Desktop when you press Clean Up.</string>
   <key>NSDocumentsFolderUsageDescription</key><string>File Organizer files your documents into clean folders when you press Clean Up.</string>
   <key>NSDownloadsFolderUsageDescription</key><string>File Organizer renames and sorts your downloads when you press Clean Up.</string>
-  <key>NSMicrophoneUsageDescription</key><string>File Organizer listens only after you press the microphone, so you can talk with it about what to organize.</string>
-  <key>NSSpeechRecognitionUsageDescription</key><string>File Organizer turns what you say into text on this Mac. The recording isn't sent anywhere.</string>
+  <key>NSMicrophoneUsageDescription</key><string>File Organizer listens only after you press the microphone, so you can talk with it about what to organize. The recording never leaves this Mac.</string>
   <key>NSRemovableVolumesUsageDescription</key><string>File Organizer can clean up folders on drives you choose.</string>
 </dict>
 </plist>

@@ -20,7 +20,7 @@ struct Place: Identifiable, Hashable {
 struct Request {
     enum Action { case organize, storage, undo }
 
-    let text: String
+    var text: String
     var action = Action.organize
     var place: String?                      // the folder to look in
     var types: Set<String> = []             // top folders, like PDFs

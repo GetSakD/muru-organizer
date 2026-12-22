@@ -58,11 +58,12 @@ struct ContentView: View {
                 case .history: HistoryView()
                 case .settings: SettingsView()
                 }
-                if talk.state != .off { TalkBar(voice: talk.voice) }
+                if talk.state != .off { TalkBar(voice: talk.voice, speech: talk.speech) }
             }
         }
         .task {
             await Snapshot.run(talk)
+            Task { await talk.warmUp() }
             while !Task.isCancelled {
                 await updater.tick(busy: org.isBusy)
                 try? await Task.sleep(nanoseconds: 60_000_000_000)

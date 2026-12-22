@@ -40,12 +40,14 @@ organize everything on my desktop except screenshots
 Press the microphone (⌘L) and have a conversation:
 
 > **You:** Organize the PDFs in my downloads.\
+> **App:** You want me to organize the PDFs in Downloads. Is that right?\
+> **You:** Yes.\
 > **App:** 52 files go to School, 17 to Personal and 5 to Work. Should I go ahead?\
 > **You:** Skip the resumes.
 
-It answers out loud, asks when something isn't clear, and keeps listening until you say "stop". Files only move after you clearly say yes, and you can say "undo". Moving files to the Trash can't be done by voice. The microphone is off while it talks or works.
+It waits until you've been quiet for a moment, so you can stop to think. Then it says back what it understood, and nothing starts before you say yes (or press **Yes**). Files only move after a second yes to the plan, and you can say "undo". Moving files to the Trash can't be done by voice. The microphone is off while it talks or works.
 
-Speech is turned into text on your Mac, which needs Dictation turned on in System Settings > Keyboard. You can pick its voice in **Settings**, or have it answer in text only.
+Hearing and talking run on your Mac, with [Parakeet](https://huggingface.co/moondream/parakeet-ultra) and [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) through [FluidAudio](https://github.com/FluidInference/FluidAudio). They are downloaded the first time you use the microphone (about 1 GB). In **Settings** you can pick another voice, change how long it waits, or have it answer in text only.
 
 ### What a request can do
 

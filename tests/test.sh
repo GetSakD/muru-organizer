@@ -140,13 +140,16 @@ D="$HOME/Desktop/Talking Files"; [ ! -e "$D" ] || { echo "$D is in the way"; exi
 trap 'kill $FAKE; rm -rf "$T" "$D"' EXIT; mkdir -p "$D"
 echo "Chase statement" > "$D/scan1.txt"; echo "hello" > "$D/Resume Old.txt"; echo "hello" > "$D/Garden Notes.txt"; touch -t 202612010900 "$D"/*; before="$(cd "$D" && ls)"
 talk() { printf '%s\n' "$@" | "$BIN" --talk --ollama fake; }
-got="$(talk "Can you organize the documents?" "the Talking Files folder" "how's the weather" "what's going to Money?" "why is the bank statement there" "yes, but not the resume" "who are you" "no wait" "stop")"
-says "Which folder should I look in?"; says "to Work. Should I go ahead?"; says "I only know about files."; says "1 file goes to Money: Chase Bank Statement."; says "because"
+got="$(talk "Can you organize the documents?" "the Talking Files folder" "yes" "how's the weather" "what's going to Money?" "why is the bank statement there" "yes, but not the resume" "who are you" "no wait" "stop")"
+says "Which folder should I look in?"; says "You want me to organize the Documents in Talking Files. Is that right?"; says "to Work. Should I go ahead?"; says "I only know about files."; says "1 file goes to Money: Chase Bank Statement."; says "because"
 says "Resume Old stays where it is. That leaves 2. Should I go ahead?"; says "I haven't changed anything."; says "nothing was moved"
 [ "$(cd "$D" && ls)" = "$before" ] || { echo "it moved files without a yes"; ls "$D"; exit 1; }
-got="$(talk "organize the documents in my Talking Files folder" "put the garden notes in Projects" "skip everything from my bank" "yes" "undo" "no" "bye")"
-says "goes to Projects, and I'll remember that."; says "Chase Bank Statement stays where it is"; says "Organized 2 items"; says "Should I put them back?"; says "I left everything where it is"
+got="$(talk "organize the documents in my Talking Files folder" "no" "stop")"; says "I won't."
+if echo "$got" | grep -q "I'm looking"; then echo "it started without a yes"; exit 1; fi
+got="$(talk "Um, organize the PDFs. In my Talking Files folder." "no, the documents" "that's right" "put the garden notes in Projects" "skip everything from my bank" "yes" "undo" "no" "bye")"
+says "organize the PDFs in Talking Files. Is that right?"; says "organize the Documents in Talking Files. Is that right?"; says "goes to Projects, and I'll remember that."; says "Chase Bank Statement stays where it is"; says "Organized 2 items"; says "Should I put them back?"; says "I left everything where it is"
 [ -f "$D/Documents/Projects/Garden Notes 2026-12-01.txt" ] && [ -f "$D/scan1.txt" ] && [ ! -e "$D/Resume Old.txt" ] || { find "$D"; exit 1; }
+got="$(talk "always put receipts in Money" "no")"; says "I didn't add that rule."
 got="$(talk "undo that" "yes please")"; says "Put back 2 items"; [ "$(cd "$D" && ls)" = "$before" ] || { ls "$D"; exit 1; }
 rm -rf "$D"
 

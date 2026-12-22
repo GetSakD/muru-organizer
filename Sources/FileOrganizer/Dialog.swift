@@ -14,7 +14,7 @@ final class Dialog {
     struct Answer { var say: String; var over = false }
 
     /// What a plain "yes" would answer.
-    private enum Question { case none, apply, undo(String), place(String) }
+    private enum Question { case none, apply, undo(String), place(String), start(Request), rule(String) }
 
     private(set) var lines: [Line] = []
     private var question = Question.none
@@ -22,6 +22,13 @@ final class Dialog {
     private let org: Organizer
     private let findSpace: (URL) async -> String
     private let tell: (String) async -> Void
+
+    var waitsForYes: Bool {
+        switch question {
+        case .none, .place: return false
+        case .apply, .undo, .start, .rule: return true
+        }
+    }
 
     /// `findSpace` looks for duplicates and big files and says what it found. `tell` says something while the work goes on.
     init(org: Organizer, findSpace: @escaping (URL) async -> String, tell: @escaping (String) async -> Void) {
@@ -37,7 +44,8 @@ final class Dialog {
         return note(lines.isEmpty ? "Hi! What should I organize?" : "I'm listening.")
     }
 
-    func answer(_ said: String) async -> Answer {
+    func answer(_ words: String) async -> Answer {
+        let said = Self.tidy(words)
         lines.append(Line(mine: true, text: said))
         var a = await reply(said)
         a.say = note(a.say)
@@ -49,6 +57,20 @@ final class Dialog {
     private func ask(_ s: String) -> String { question = .apply; return s + " " + Self.goAhead }
 
     // MARK: understanding
+
+    /// What was heard without the "um", and without the full stops that a pause to think leaves in the middle of a sentence.
+    static func tidy(_ s: String) -> String {
+        let t = Rx.replace("(?i)(?:^|(?<=\\s))(?:u+m+|u+h+|er+m*|hm+)\\b[,.…]*\\s*", in: s, with: "")
+        return Rx.replace("(?i)[.…]+(?=\\s+(?:in|on|from|into|to|with|except|that|which|of|for)\\b)", in: t, with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// How long someone has to be quiet before they're done: less after a plain yes or no, more in the middle of a sentence.
+    static func patience(_ said: String, pause: Double) -> Double {
+        let t = tidy(said)
+        if isYes(t) || isNo(t) || isBye(t) { return min(1.3, pause) }
+        let open = "and|or|but|the|a|an|my|to|in|into|on|from|for|of|with|called|named|like|because|so|then|except|put|move|organi[sz]e|sort|please|which|also|is|are|only|just|about|um+|uh+"
+        return Rx.has("(?i)\\b(?:\\(open))[ ,.…]*$|[,…]$", said) ? pause + 2 : pause
+    }
 
     /// "Um, okay, could you please…" -> the part that matters
     static func plain(_ s: String) -> String {
@@ -64,8 +86,8 @@ final class Dialog {
 
     /// Only a clear yes and nothing else. "Yes, but not the resumes" is not a yes.
     static func isYes(_ s: String) -> Bool {
-        onlyWords(s, from: "yes yeah yep yup sure ok okay alright right please do it that go ahead and apply move them the files all of now just sounds looks good great perfect that's correct absolutely definitely changes for me thanks thank you i'm fine with cool nice awesome")
-            && Rx.has("(?i)\\b(yes|yeah|yep|yup|sure|ok|okay|alright|go ahead|do (?:it|that)|apply|move (?:them|it|the|all)|(?:sounds|looks|that's) (?:good|great|right|fine|perfect|correct)|perfect|absolutely|definitely|correct)\\b", s)
+        onlyWords(s, from: "yes yeah yep yup sure ok okay alright right please do it that go ahead and apply move them the files all of now just sounds looks good great perfect that's correct absolutely definitely changes for me thanks thank you i'm fine with cool nice awesome exactly you got start begin did what i said want")
+            && Rx.has("(?i)\\b(yes|yeah|yep|yup|sure|ok|okay|alright|go ahead|do (?:it|that)|apply|move (?:them|it|the|all)|(?:sounds|looks|that's) (?:good|great|right|fine|perfect|correct)|perfect|absolutely|definitely|correct|exactly|start|you got it)\\b|^right\\b", s)
     }
 
     /// Says to do it, even if nothing was asked.
@@ -102,7 +124,17 @@ final class Dialog {
         case .undo where Self.isNo(t): return Answer(say: "Okay, I left everything where it is.")
         case .place(let what):
             if Self.isNo(t) { return Answer(say: "Okay. What else can I do?") }
-            if let r = Self.request(what, in: t) { return await organize(r) }
+            if let r = Self.request(what, in: t) { return await start(r) }
+        case .start(let r):
+            if Self.isYes(t) { return r.action == .storage ? Answer(say: await space(r)) : await organize(r) }
+            if Self.isNo(t) { return Answer(say: "Okay, I won't. What should I do instead?") }
+            if let better = Self.corrected(r, by: t) { return await start(better) }
+        case .rule(let rule):
+            if Self.isYes(t) {
+                org.addRule(rule)
+                return Answer(say: "Okay, that's a rule from now on. You can remove it on the Clean Up page.")
+            }
+            if Self.isNo(t) { return Answer(say: "Okay, I didn't add that rule.") }
         default: break
         }
 
@@ -124,15 +156,15 @@ final class Dialog {
         if Rx.has("(?i)^what (?:did|have) you (?:just )?(?:do|done|move|moved|change|changed|organi[sz]ed?)\\b", t) { return Answer(say: lastCleanup()) }
         if Rx.has("(?i)^(?:always|never|from now on|remember (?:to|that))\\b", t) {
             let rule = Rx.replace("(?i)^(?:from now on|remember (?:to|that))[ ,]*", in: t, with: "")
-            org.addRule(rule)
-            return Answer(say: "Okay, that's a rule from now on: \(rule). You can remove it on the Clean Up page.")
+            question = .rule(rule)
+            return Answer(say: "You want this as a rule from now on: \(rule). Is that right?")
         }
         if reviewing, let s = await change(t) { return Answer(say: s) }
 
         let r = Request(t)
         let isQuestion = Rx.has("(?i)^(?:what|why|how|when|which|who|where|did|is|are|was|were|does|do you)\\b", t)
         if r.action == .storage && !isQuestion || Rx.has("(?i)^(?:what|which|do i have|are there|is there).*\\b(?:duplicates?|taking up|(?:largest|biggest) files?)\\b", t) {
-            return Answer(say: await space(r))
+            return await start(r, .storage)
         }
         if !isQuestion, Rx.has("(?i)\\b(?:organi[sz]e|orangize|sort|tidy|clean|put|move)\\b", t) { return await start(r) }
         return await think(said)
@@ -161,11 +193,12 @@ final class Dialog {
         return "I moved \(files(last.moves.count)) in \((last.folder as NSString).lastPathComponent): \(Self.list(to))\(last.byFolder.count > 3 ? ", and some to other folders" : ""). It's all in History."
     }
 
+    private func spaceFolder(_ r: Request) -> Place { r.place.flatMap { p in Place.standard.first { $0.name == p } } ?? Place.everything }
+
     private func space(_ r: Request) async -> String {
-        let folder = r.place.flatMap { p in Place.standard.first { $0.name == p } } ?? Place.everything
         org.section = .storage
         await tell("Okay, looking for duplicates, huge files and old installers. This can take a minute.")
-        return Task.isCancelled ? "Okay, I stopped." : await findSpace(folder.url)
+        return Task.isCancelled ? "Okay, I stopped." : await findSpace(spaceFolder(r).url)
     }
 
     /// "organize the photos" + "the one on my desktop" -> one request
@@ -176,21 +209,46 @@ final class Dialog {
         return Request(what + " in my \(name) folder")
     }
 
-    /// Asks where to look if that isn't clear.
-    private func start(_ r: Request) async -> Answer {
-        if r.place == nil && lastPlace == nil && r.elsewhere == nil {
+    /// "no, the photos" or "on my desktop" -> the request it asked about, with that changed. nil if it's about something else.
+    private static func corrected(_ r: Request, by said: String) -> Request? {
+        let t = Rx.replace("(?i)^(?:(?:no|nope|nah|not that|yes|yeah|wait|sorry|actually|but|i (?:said|meant|want)|it's|make it|just|only)\\b[ ,.]*)+", in: said, with: "")
+        if Rx.has("(?i)\\b(?:organi[sz]e|sort|clean|tidy|put|move)\\b", t) { return Request(t) }
+        let new = Request(t)
+        guard new.action == r.action, !new.isEmpty, t.split(separator: " ").count <= 12 else { return nil }
+        var all = r
+        if new.place != nil { all.place = new.place }
+        if new.dates != nil { all.dates = new.dates; all.datesText = new.datesText }
+        if !new.notTypes.isEmpty { all.notTypes = new.notTypes }
+        if new.into != nil { all.into = new.into }
+        if !new.types.isEmpty || !new.about.isEmpty {
+            let more = Rx.has("(?i)^(?:and|also|plus)\\b|\\b(?:too|also|as well)\\W*$", said)
+            all.types = more ? r.types.union(new.types) : new.types
+            all.about = new.about.isEmpty && more ? r.about : new.about
+        }
+        all.text = "organize " + (all.place.map { all.summary(in: $0) } ?? Rx.replace(" in $", in: all.summary(in: ""), with: ""))
+        return all
+    }
+
+    /// Asks where to look if that isn't clear, then says back what it understood. Nothing starts before a clear yes.
+    private func start(_ r: Request, _ action: Request.Action = .organize) async -> Answer {
+        var r = r
+        r.action = action
+        if r.elsewhere != nil { return await organize(r) }          // it can't do that, and says so
+        if action == .organize, r.place == nil, lastPlace == nil {
             question = .place(r.text)
             return Answer(say: "Which folder should I look in? Desktop, Downloads, or another one?")
         }
-        return await organize(r)
+        question = .start(r)
+        if action == .storage { return Answer(say: "You want me to look for duplicates and huge files in \(spaceFolder(r).name == "Everything" ? "your whole home folder" : spaceFolder(r).name). Is that right?") }
+        let what = r.summary(in: r.place ?? lastPlace.map { Place($0).name } ?? org.place.name)
+        return Answer(say: "You want me to organize \(what.hasPrefix("Everything") ? "e" + what.dropFirst() : "the " + what). Is that right?")
     }
 
     private func organize(_ r: Request) async -> Answer {
         org.section = .cleanUp
         if r.place == nil, let lastPlace { org.place = Place(lastPlace) }
         if r.elsewhere == nil {
-            let what = r.summary(in: r.place ?? org.place.name)
-            await tell("Okay. " + (what.hasPrefix("Everything") ? "Looking at e" + what.dropFirst() : "Looking at the " + what) + ".")
+            await tell("Okay, I'm looking. Nothing moves yet.")
         }
         if Task.isCancelled { return Answer(say: "Okay, I stopped.") }       // End was pressed while it was talking
         org.ask(r)

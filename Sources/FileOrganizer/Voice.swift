@@ -1,121 +1,92 @@
 import AVFoundation
-import Speech
 
-/// Turns speech into text on this Mac. It stops by itself when the person stops talking.
+/// The microphone. It records until the person is done, and gives back what they said.
 @MainActor
 final class Voice: ObservableObject {
     @Published private(set) var listening = false
-    @Published private(set) var heard = ""
+    @Published private(set) var heard = ""              // so far
     @Published private(set) var problem = ""
 
     private var engine: AVAudioEngine?
-    private var request: SFSpeechAudioBufferRecognitionRequest?
-    private var task: SFSpeechRecognitionTask?
-    private var quiet: Task<Void, Never>?
-    private var done: ((String?) -> Void)?
-    private var earlier = ""            // what was said before a pause that made the recognizer start over
-    private var round = 0               // so late results from an older recording are ignored
+    private var changed: NSObjectProtocol?
+    private var job: Task<Void, Never>?
+    private var finishNow = false
 
-    /// `hints` are names it should recognize, like class names. `wait` is how long it stays quiet before it gives up.
+    /// `pause` is how long someone has to be quiet to be done, and `wait` how long it waits for them to start.
     /// `done` gets the words, or nil if there were none; `problem` then says why.
-    func start(hints: [String], wait: Double, done: @escaping (String?) -> Void) {
+    func start(_ speech: Speech, pause: Double, wait: Double, done: @escaping (String?) -> Void) {
         guard !listening else { return }
-        round += 1
         listening = true
-        heard = ""; earlier = ""; problem = ""
-        self.done = done
-        let mine = round
-        Task {
-            let speech = await Self.allowSpeech(), microphone = await AVCaptureDevice.requestAccess(for: .audio)
-            guard listening, mine == round else { return }
-            guard speech, microphone else {
-                stop("File Organizer needs your permission to listen. Turn on Microphone and Speech Recognition for it in System Settings > Privacy & Security.")
-                return
+        finishNow = false
+        heard = ""; problem = ""
+        job = Task {
+            guard await AVCaptureDevice.requestAccess(for: .audio) else {
+                return end("File Organizer needs your permission to listen. Turn it on in System Settings > Privacy & Security > Microphone.", nil, done)
             }
-            record(hints: hints, wait: wait)
+            guard !Task.isCancelled else { return }
+            let rec = Recording()
+            do {
+                try record(into: rec)
+                let dead = Task { try? await Task.sleep(for: .seconds(4)); if !Task.isCancelled, rec.count == 0 { self.finishNow = true } }
+                defer { dead.cancel() }
+                let words = try await speech.listen(to: rec, pause: pause, wait: wait, finishNow: { [weak self] in self?.finishNow ?? true },
+                                                    live: { [weak self] in self?.heard = $0 })
+                guard !Task.isCancelled else { return }
+                end(words != nil ? "" : rec.count == 0 ? "The microphone isn't sending any sound. Check it in System Settings > Sound > Input." :
+                        "I didn't hear anything, so I stopped listening. Press the microphone to go on.", words, done)
+            } catch {
+                if !Task.isCancelled { end("The microphone couldn't start: \(error.localizedDescription)", nil, done) }
+            }
         }
     }
 
-    /// Stops now and uses what it heard.
-    func finish() {
-        guard listening else { return }
-        let words = heard.trimmingCharacters(in: .whitespacesAndNewlines)
-        stop(words.isEmpty ? "I didn't hear anything, so I stopped listening. Press the microphone to go on. If this keeps happening, check the microphone in System Settings > Sound." : "", words: words.isEmpty ? nil : words)
+    /// The person says they're done, so it doesn't wait for a pause.
+    func finish() { finishNow = true }
+
+    func cancel() {
+        job?.cancel()
+        stop()
     }
 
-    func cancel() { done = nil; if listening { stop("") } }
-
-    private func stop(_ why: String, words: String? = nil) {
-        let done = done
-        quiet?.cancel()
-        engine?.stop()
-        engine?.inputNode.removeTap(onBus: 0)
-        request?.endAudio()
-        task?.cancel()
-        engine = nil; request = nil; task = nil; self.done = nil
-        listening = false
+    private func end(_ why: String, _ words: String?, _ done: (String?) -> Void) {
+        guard !Task.isCancelled else { return }
+        stop()
         problem = why
-        done?(words)
+        done(words)
     }
 
-    private func record(hints: [String], wait: Double) {
-        let recognizers = [SFSpeechRecognizer(), SFSpeechRecognizer(locale: Locale(identifier: "en-US"))].compactMap { $0 }
-        // only on this Mac: without this, macOS would send the recording to Apple
-        guard let recognizer = recognizers.first(where: { $0.supportsOnDeviceRecognition }) else { stop(Self.needsDictation); return }
-        let request = SFSpeechAudioBufferRecognitionRequest()
-        request.requiresOnDeviceRecognition = true
-        request.shouldReportPartialResults = true
-        request.contextualStrings = hints
-        let engine = AVAudioEngine()
-        let format = engine.inputNode.outputFormat(forBus: 0)
-        guard format.sampleRate > 0, format.channelCount > 0 else { stop("I can't find a microphone on this Mac."); return }
-        self.engine = engine
-        self.request = request
-        Self.tap(engine.inputNode, into: request)
-        engine.prepare()
-        do { try engine.start() } catch { stop("The microphone couldn't start: \(error.localizedDescription)"); return }
-        let mine = round
-        task = Self.recognize(recognizer, request) { text, last, failure in
-            DispatchQueue.main.async { MainActor.assumeIsolated { self.got(text, last: last, failure: failure, round: mine) } }
-        }
-        stopAfter(wait)
+    private func stop() {
+        if let changed { NotificationCenter.default.removeObserver(changed) }
+        changed = nil
+        engine?.inputNode.removeTap(onBus: 0)
+        engine?.stop()
+        engine = nil
+        listening = false
     }
 
-    private func got(_ text: String?, last: Bool, failure: Int?, round mine: Int) {
-        guard listening, mine == round else { return }
-        if let text, !text.isEmpty {
-            let current = String(heard.dropFirst(earlier.count))
-            if text.count < current.count / 2, text.prefix(4) != current.trimmingCharacters(in: .whitespaces).prefix(4) { earlier = heard + " " }
-            heard = earlier + text
-            stopAfter(1.8)
-        }
-        if let failure, heard.isEmpty { stop(failure == 201 ? Self.needsDictation : "I couldn't understand that. Please try again.") } else if last || failure != nil { finish() }
-    }
+    private struct NoMicrophone: LocalizedError { var errorDescription: String? { "I can't find a microphone on this Mac." } }
 
-    private func stopAfter(_ seconds: Double) {
-        quiet?.cancel()
-        quiet = Task {
-            try? await Task.sleep(for: .seconds(seconds))
-            if !Task.isCancelled { finish() }
+    private func record(into rec: Recording) throws {
+        let e = AVAudioEngine(), format = e.inputNode.outputFormat(forBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0 else { throw NoMicrophone() }
+        Self.tap(e.inputNode, into: rec)
+        e.prepare()
+        try e.start()
+        engine = e
+        // headphones were plugged in or taken off: go on with the new microphone, and keep what was said
+        changed = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: e, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.listening, self.engine === e else { return }
+                if let changed = self.changed { NotificationCenter.default.removeObserver(changed) }
+                e.inputNode.removeTap(onBus: 0)
+                e.stop()
+                do { try self.record(into: rec) } catch { self.finishNow = true }
+            }
         }
     }
 
-    private static let needsDictation = "Turn on Dictation in System Settings > Keyboard, wait for it to download, then try again. It lets this Mac understand speech without sending it anywhere."
-
-    // These callbacks arrive on audio and speech threads, so they are made outside the main actor.
-
-    nonisolated private static func allowSpeech() async -> Bool {
-        await withCheckedContinuation { c in SFSpeechRecognizer.requestAuthorization { c.resume(returning: $0 == .authorized) } }
-    }
-
-    nonisolated private static func tap(_ input: AVAudioInputNode, into request: SFSpeechAudioBufferRecognitionRequest) {
-        input.installTap(onBus: 0, bufferSize: 1024, format: nil) { buffer, _ in request.append(buffer) }
-    }
-
-    nonisolated private static func recognize(_ r: SFSpeechRecognizer, _ request: SFSpeechAudioBufferRecognitionRequest,
-                                              _ update: @escaping @Sendable (String?, Bool, Int?) -> Void) -> SFSpeechRecognitionTask {
-        r.recognitionTask(with: request) { result, error in
-            update(result?.bestTranscription.formattedString, result?.isFinal ?? false, error.map { ($0 as NSError).code })
-        }
+    // the sound arrives on an audio thread, so this is made outside the main actor
+    nonisolated private static func tap(_ input: AVAudioInputNode, into rec: Recording) {
+        input.installTap(onBus: 0, bufferSize: 2048, format: nil) { buffer, _ in rec.add(buffer) }
     }
 }
