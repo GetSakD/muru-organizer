@@ -888,13 +888,13 @@ final class Organizer: ObservableObject {
         let fixed = Prompt.fixed(courses: courses, rules: rules, lessons: lessons)
         var res: [Int: AIAnswer] = [:]
         do {
-            let out = try await ai.ask(Prompt.batch(descs, ruled: !rules.isEmpty), images: images, instructions: fixed)
+            let out = try await ai.ask(Prompt.batch(descs), images: images, instructions: fixed)
             ScanLog.raw(out)
             res = Prompt.parseBatch(out, count: items.count)
         } catch { ScanLog.raw("error: \(error.localizedDescription)") }
         // whatever is missing is asked on its own
         for (i, p) in items.enumerated() where res[i] == nil && !Task.isCancelled {
-            let one = Prompt.batch(["### Item 1\n\(p.text)" + (p.image != nil ? "\n(Picture 1 shows this item.)" : "")], ruled: !rules.isEmpty)
+            let one = Prompt.batch(["### Item 1\n\(p.text)" + (p.image != nil ? "\n(Picture 1 shows this item.)" : "")])
             guard let out = try? await ai.ask(one, images: p.image.map { [$0] } ?? [], instructions: fixed) else { continue }
             ScanLog.raw("again: " + out)
             res[i] = Prompt.parseBatch(out, count: 1)[0]

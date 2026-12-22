@@ -79,6 +79,9 @@ fresh; for n in scan1 scan2 scan3; do echo "Chase statement split $n" > "$T/d/$n
 [ "$(wc -l < "$ASKED")" -eq 4 ] || { echo "it asked again:"; cat "$ASKED"; exit 1; }
 [ "$(find "$T/d/Documents/Money" -name 'Chase*' | wc -l)" -eq 3 ] || { find "$T/d"; exit 1; }
 
+fresh; for n in scan1 scan2 scan3; do echo "Chase statement in lines $n" > "$T/d/$n.txt"; done; age; : > "$ASKED"; clean
+[ "$(wc -l < "$ASKED")" -eq 3 ] && [ "$(find "$T/d/Documents/Money" -name 'Chase*' | wc -l)" -eq 3 ] || { cat "$ASKED"; find "$T/d"; exit 1; }
+
 echo "== a new rule is applied from memory, and an old set of rules is remembered"
 fresh; echo "Chase statement" > "$T/d/scan1.txt"; echo x > "$T/d/holiday.zip"; age; clean; has "Documents/Money/Chase Bank Statement 2026-12-01.txt"
 "$BIN" --undo; : > "$ASKED"
