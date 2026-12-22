@@ -120,7 +120,7 @@ private final class Microphone: @unchecked Sendable {
                 if !answer.give(Result { try m.start(rec); return m }) { m.close() }
             }
             queue.asyncAfter(deadline: .now() + 6) {
-                answer.give(.failure(Problem(errorDescription: "it isn't answering. Restarting the Mac usually fixes that.")))
+                answer.give(.failure(Problem(errorDescription: "it isn't answering. Check that the lid is open and the right one is picked in System Settings > Sound.")))
             }
         }
     }

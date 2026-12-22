@@ -230,7 +230,7 @@ struct TalkBar: View {
         switch talk.state {
         case .preparing: return speech.message
         case .listening where !voice.isOpen: return "One moment…"
-        case .listening where voice.heard.isEmpty && talk.silent: return "Listening. Your Mac's speakers aren't answering, so I'm writing instead. Restarting the Mac usually fixes that."
+        case .listening where voice.heard.isEmpty && talk.silent: return "Listening. Your Mac's speakers aren't answering, so I'm writing instead. Check that the lid is open and the right speakers are picked in System Settings > Sound."
         case .listening: return voice.heard.isEmpty ? "Listening. Take your time." : "Listening. I answer when you've been quiet for a moment, or press the microphone."
         case .thinking: return org.phase == .scanning ? "Working on it…" : "Thinking…"
         case .speaking: return "Talking. Press the microphone to interrupt."
