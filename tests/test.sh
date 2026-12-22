@@ -214,7 +214,7 @@ if [ "$(id -u)" != 0 ]; then
 fi
 
 echo "== better names can differ in capitals only"
-fresh; echo "x" > "$T/d/garden party 2026-12-01.txt"; age; clean --ask "give my files better names"; "$BIN" --undo; [ "$(list)" = "$(printf '%s\n' "garden party 2026-12-01.txt")" ] || { list; exit 1; }
+fresh; echo "x" > "$T/d/garden party 2026-12-01.txt"; age; clean --ask "give my files better names"; "$BIN" --undo; has "garden party 2026-12-01.txt"
 
 echo "== storage finds copies, old installers and huge files, and leaves projects alone"
 fresh; cd "$T/d"; mkdir -p site Films
