@@ -46,6 +46,13 @@ enum Snapshot {
         org.check(Request("move the stl files to \(goal.path)"))
         await take("6 move", folder)
         org.toCheck = nil
+        org.check(Request("put the stl files in a folder called Prints and the photos in a folder called Trip"))
+        await take("6 two things", folder)
+        org.toCheck = nil
+        await org.scan(folder: sample, request: Request("put the mp3 files in a folder called Songs"))
+        org.nextAsk = "put the photos in a folder called Trip"
+        await take("6 the next thing", folder)
+        org.reset()
         org.askProblem = "Tell me which files and which folder, for example: group the STL files in Downloads together."
         await take("7 problem", folder)
         org.askProblem = ""
