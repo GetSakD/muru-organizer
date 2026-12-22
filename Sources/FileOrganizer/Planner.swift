@@ -36,9 +36,12 @@ enum Planner {
             var top = Taxonomy.typeName(for: u)
             let asked = Rules.cleanName(a.folder, maxLength: 60)
             if CustomRules.mention(asked, in: rules) { top = Taxonomy.type(asked)?.name ?? Rules.titleCase(asked) }
+            let ownFolder = Taxonomy.type(top) == nil
             var branch = unsure ? "" : branchName(a.branch, courses: courses, rules: rules)
             // the AI said School, but the title names the class
             if branch == "School", let c = matchCourse(a.title, courses) { branch = Rules.cleanName(c, maxLength: 60) }
+            // a folder the person asked for stays flat, unless their rules name what goes inside it
+            if ownFolder && !CustomRules.mention(branch, in: rules) { branch = "" }
             var dest = root.appendingPathComponent(top)
             if !branch.isEmpty && normalize(branch) != normalize(top) { dest = dest.appendingPathComponent(branch) }
             // a folder can't move into itself (someone's own "Photos" folder that is one big shoot)

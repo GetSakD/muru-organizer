@@ -144,7 +144,7 @@ struct CleanUpView: View {
     private var start: some View {
         VStack(spacing: 20) {
             Spacer()
-            Image(systemName: "square.grid.3x3.folder.fill.badge.plus")
+            Image(systemName: "folder.fill.badge.gearshape")
                 .font(.system(size: 54, weight: .light)).foregroundStyle(.tint)
             Text("Organize a folder").font(.largeTitle.weight(.semibold))
             Text("Files go into simple folders by type, like Photos, PDFs and Documents, with one branch inside, like School or Money.\nYou review everything before it moves.")
@@ -212,9 +212,10 @@ struct RulesBox: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
+            Text("Tell it how you want things sorted").font(.callout).foregroundStyle(.secondary)
             HStack(spacing: 8) {
                 Text(">").foregroundStyle(.tint).fontWeight(.bold)
-                TextField("Tell it what you want, like: put receipts in a folder called Taxes", text: $text)
+                TextField("put receipts in a folder called Taxes", text: $text)
                     .textFieldStyle(.plain).onSubmit(add)
                 Button("Add", action: add).disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
             }

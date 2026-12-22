@@ -204,7 +204,7 @@ enum Prompt {
         lastBatchSize = items.count
         var p = "Branches (name: what goes there):\n" + Taxonomy.branches.map { "- \($0.name): \($0.hint)" }.joined(separator: "\n")
         if !courses.isEmpty {
-            p += "\n" + courses.map { "- \($0): anything from this class (use this instead of School)" }.joined(separator: "\n")
+            p += "\n" + courses.map { "- \($0): only things from this exact class. Work from any other class goes in School" }.joined(separator: "\n")
         }
         if !rules.isEmpty {
             p += "\n\nThe person's own rules. They win over everything above, but only for items they are about:\n"

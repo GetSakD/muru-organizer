@@ -44,5 +44,8 @@ jobs:
           defaults write com.murusak.fileorganizer courses $'CSS 142 Computer Programming I\nSTMATH 207 Differential Equations'
           B="dist/File Organizer.app/Contents/MacOS/FileOrganizer"
           time "$B" --preview $D --ollama qwen3.5:4b
+          echo BUILTIN; ollama stop qwen3.5:4b || true
+          ( "$B" --preview $D; echo "exit $?" ) & P=$!; for i in $(seq 1 420); do kill -0 $P 2>/dev/null || break; sleep 1; done; pkill -x FileOrganizer || true
+          tail -5 "$HOME/Applications/File Organizer/Data/scan-log.txt" | cut -c1-600
           time "$B" --preview $D --ollama qwen3.5:4b --rule "put receipts in a folder called Taxes" --rule "leave zip files alone"
           cat "$HOME/Applications/File Organizer/Data/scan-log.txt" | cut -c1-900

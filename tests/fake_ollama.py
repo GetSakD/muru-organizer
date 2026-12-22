@@ -17,7 +17,7 @@ def answer(item, text, rules):
     elif "invented" in low:
         a.update(branch="../Banana", folder="Banana")
     if "Taxes" in rules and "statement" in low:
-        a.update(folder="Taxes", branch="")
+        a.update(folder="Taxes")
     if "leave zip" in rules and name.endswith(".zip"):
         a.update(leave_alone=True)
     return a
