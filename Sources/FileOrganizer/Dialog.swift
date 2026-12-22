@@ -189,13 +189,13 @@ final class Dialog {
         if let rule = CustomRules.fromWords(t) { return askRule(rule) }
         if reviewing, let s = await change(t) { return Answer(say: s) }
 
-        let r = Request(t)
+        let r = org.understood(t)
         if r.action == .find { return Answer(say: reviewing ? "Let's finish this plan first. Say yes to apply it, or cancel to drop it." : await look(for: r)) }
         let isQuestion = Rx.has("(?i)^(?:what|why|how|when|which|who|where|did|is|are|was|were|does|do you)\\b", t)
         if r.action == .storage && !isQuestion || Rx.has("(?i)^(?:what|which|do i have|are there|is there).*\\b(?:duplicates?|taking up|(?:largest|biggest) files?)\\b", t) {
             return await start(r, .storage)
         }
-        if !isQuestion, Rx.has("(?i)\\b(?:\(Request.verbs))\\b", t) { return await start(r) }
+        if !isQuestion, Rx.has("(?i)\\b(?:\(Request.verbs))\\b", r.text) || r.to != nil || r.newName != nil || !r.notTypes.isEmpty || !r.notAbout.isEmpty { return await start(r) }
         return await think(said)
     }
 
@@ -273,7 +273,7 @@ final class Dialog {
     }
 
     /// "no, the photos" or "on my desktop" -> the request it asked about, with that changed. nil if it's about something else.
-    private static func corrected(_ r: Request, by said: String) -> Request? {
+    static func corrected(_ r: Request, by said: String) -> Request? {
         let t = Rx.replace("(?i)^(?:(?:no|nope|nah|not that|yes|yeah|wait|sorry|actually|but|i (?:said|meant|want)|it's|make it|just|only)\\b[ ,.]*)+", in: said, with: "")
         if Rx.has("(?i)\\b(?:\(Request.verbs))\\b", t) { return Request(t) }
         let new = Request(t)

@@ -227,11 +227,20 @@ final class Organizer: ObservableObject {
         lookup = now
     }
 
+    /// The last thing they asked for, so "do the same for Downloads" works.
+    private var lastAsk: Request?
+
+    func understood(_ text: String) -> Request {
+        if let lastAsk, let what = Request.same(text), let r = Dialog.corrected(lastAsk, by: what) { return r }
+        return Request(text)
+    }
+
     /// Does what someone typed. Always shows the review, because words can be misunderstood.
     func ask(_ r: Request) {
         let current = place.url
         askProblem = ""
         if let cant = r.cant, r.isEmpty { askProblem = cant; return }
+        lastAsk = r
         scanTask = Task {
             guard let folder = await Task.detached(operation: { r.folder(current: current) }).value else {
                 askProblem = "I couldn't find a folder called \(r.place ?? ""). Pick it below, then ask again without the folder name."

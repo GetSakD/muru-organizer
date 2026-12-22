@@ -207,6 +207,7 @@ got="$(talk "Um, organize the PDFs. In my Talking Files folder." "no, the docume
 says "organize the PDFs in Talking Files."; says "organize the Documents in Talking Files."; says "goes to Projects, and I'll remember that."; says "Chase Bank Statement stays where it is"; says "Organized 2 items"; says "Should I put them back?"; says "I left everything where it is"
 [ -f "$D/Documents/Projects/Garden Notes 2026-12-01.txt" ] && [ -f "$D/scan1.txt" ] && [ ! -e "$D/Resume Old.txt" ] || { find "$D"; exit 1; }
 got="$(talk "organize the documents in my Talking Files folder" "together" "yes" "no" "stop")"; says "into a folder called Documents. Is that right?"; says "3 files go to Documents"
+got="$(talk "organize the documents in my Talking Files folder" "yes" "cancel" "do the same for downloads" "no" "stop")"; says "organize the Documents in Downloads"
 got="$(talk "always put receipts in Money" "no")"; says "I didn't add that rule."
 got="$(talk "undo that" "yes please")"; says "Put back 2 items"; [ "$(cd "$D" && ls)" = "$before" ] || { ls "$D"; exit 1; }
 rm -rf "$D"

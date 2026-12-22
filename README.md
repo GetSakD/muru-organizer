@@ -33,9 +33,13 @@ Needs macOS 14 or newer and an Apple chip (M1 or newer). The first time it opens
 organize the PDFs in Downloads from last week
 put bank statements in a folder called Taxes
 organize everything on my desktop except screenshots
+everything but the ones about work
 group all my STL files together, leave everything else
+organize the 10 newest PDFs in Downloads
+move videos bigger than 500 MB from Desktop to Movies
 sort the photos in Downloads by month
 give my screenshots better names
+rename IMG_2041.jpg to Beach Day
 ```
 
 Before it starts, it shows what it understood and how many files that is, and asks what you didn't say: which folder, together or sorted by topic, and whether to give them clearer names. If it can't tell what a file is, it asks you in the review.
@@ -66,7 +70,7 @@ Hearing and talking run on your Mac, with [Parakeet](https://huggingface.co/moon
 
 ### What a request can do
 
-It only sorts the files you asked for. Folder names, file types and dates are checked first, and the AI picks files by what they're about. It works in one folder at a time.
+It only sorts the files you asked for. Folder names, file types, sizes and dates are checked first, and the AI picks files by what they're about. It works in one folder at a time. If you ask for something it can't do, like converting or emailing files, it says so and moves nothing.
 
 ### Move files somewhere else
 

@@ -275,7 +275,7 @@ struct AskBox: View {
             (added, text) = (rule, "")
             return
         }
-        let r = Request(text)
+        let r = org.understood(text)
         switch r.action {
         case .undo:
             if let last = org.history.first(where: { !$0.undone }) { org.showDetails(of: last) } else { org.askProblem = "There is nothing to undo." }

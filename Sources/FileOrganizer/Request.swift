@@ -224,7 +224,7 @@ struct Request {
         go ahead want wanna need like lets let's get got make sure organize organise orangize organized organizing sort sorted sorting tidy clean cleanup
         cleaning up out put move file files folder folders stuff things thing items item new old recent some which what where when then now also them
         hello contents content separately other others more many lot lots thanks thank find gather collect combine show nevermind mind never leave rest
-        about alone but separate different own category categories group groups type types kind kinds help look find take called named name right away quickly neatly nicely properly computer mac laptop downloaded saved made created added today
+        about alone but separate different own category categories group groups type types kind kinds help look find take called named name right away quickly neatly nicely properly computer mac laptop downloaded saved made created added today again yes yeah yep no nope sure whats what's
         """.split(whereSeparator: \.isWhitespace).map(String.init))
     private static let numbers = ["a": 1, "an": 1, "one": 1, "couple": 2, "couple of": 2, "two": 2, "few": 3, "three": 3, "four": 4, "five": 5, "six": 6,
                                   "seven": 7, "eight": 8, "nine": 9, "ten": 10, "twelve": 12]
@@ -287,6 +287,7 @@ struct Request {
         // the other way around: "leave everything alone except PDFs", "touch only the PDFs", "everything but the PDFs", "don't organize the photos"
         let alone = "(?:alone|untouched|as (?:it|they) (?:is|are)|as is|unchanged|where (?:it is|they are)|in place)"
         turn("^\\W*(?:(?:leave|keep)\\s+(?:everything|all(?: (?:of it|(?:the |my )?files))?|anything)(?:\\s+\(alone))?|(?:don't|dont|do not|never)\\s+(?:touch|move|organi[sz]e|sort|change)\\s+(?:anything|everything|any (?:of it|files?))|nothing)\\s+(?:except|but|besides|other than|apart from)\\s+(?:for\\s+)?(?=\\S)", into: " organize ")
+        turn("^\\W*(?:make sure\\s+(?:that\\s+)?)?nothing\\s+((?:in|on|from)\\s+(?:my |the )?\\w+(?: folder)?\\s+)?(?:(?:gets?|is|are|should be|must be|will be)\\s+)?(?:touched|moved|changed|organi[sz]ed|sorted)\\s+(?:except|but|besides|other than|apart from)\\s+(?:for\\s+)?(\\S.*)$", into: " organize $2 $1 ")
         turn("^\\W*(?:(?:only|just)\\s+touch|touch\\s+(?:only|just|nothing but))\\s+(?=\\S)", into: " organize ")
         turn("\\b((?:everything|anything|all(?: (?:of|the|my|files|it))*)(?:\\s+(?:in|on|from)\\s+(?:my |the )?\\w+(?: folder)?)?),?\\s+but\\s+(?:not\\s+)?(?!(?:leave|keep|skip|ignore|don't|dont|do|not|without|put|move|only|just|with|for each|group|sort|rename|make|also|first|in|on|by|give|i|it|they|we|you|please)\\b)(?=\\S)", into: "$1 except ")
         turn("^\\W*(?:don't|dont|do not|never)\\s+(?:organi[sz]e|sort|touch|move|include|clean(?: up)?|tidy(?: up)?)\\s+(?!(?:it|them|this|that|any(?:thing)?|everything)\\b)(?=\\S)", into: " organize everything except ")
@@ -296,6 +297,10 @@ struct Request {
         // "my desktop is a mess, fix it"
         turn("\\b(?:is|are|looks?|has become|got)\\s+(?:(?:such|a|an|really|so|very|too|total|totally|complete|completely|huge|big|all|always|just)\\s+)*(?:mess|messy|disaster|chaos|chaotic|nightmare|cluttered|disorgani[sz]ed|unorgani[sz]ed|untidy|full)\\b", into: " ")
         turn("[ ,]+(?:(?:can you|could you|please|and|so)\\s+)*(?:fix|sort|clean|organi[sz]e|tidy)\\s+(?:it|this|that)(?:\\s+(?:up|out|for me))*[ .!?]*$", into: " ")
+        turn("\\b(?:all |the |this |that )+mess\\b", into: " ")
+        turn("[ ,]*\\b(?:and|but)?\\s*make sure\\s+(?:that\\s+)?(?:the(?:ir)?|all(?: the)?)\\s+(?:file ?)?names\\s+(?:are|look|make|stay)\\s+(?:\\w+\\s+)?(?:clear|good|nice|better|clean|neat|sense|readable)\\b", into: " ")
+        turn("\\b(?:go|look|dig|run) through\\s+((?:my |the |all )*[^,]+?)\\s+and\\s+(?=(?:\(Self.verbs))\\b)", into: " from $1 ")
+        turn("^\\W*(?:i\\s+)?(?:need|want|get|have)\\s+((?:my |the )[^,.]+?\\s+folder|(?:my |the )?(?:\(Self.places)))\\s+(?:to be\\s+)?(?:cleaned|organi[sz]ed|sorted|tidied|tidy|clean)(?:\\s+(?:up|out))?[\\s.!]*$", into: " organize $1 ")
         turn("^\\W*fix\\s+(?!.*\\bnames?\\b)(?=\\S)", into: " organize ")
 
         if Rx.has("(?i)^\\W*(?:(?:don't|dont|do not|never)\\s+(?:do|move|organi[sz]e|touch|sort|change)\\s+(?:anything|everything|it|them|this|that|my files|the files)|stop(?: it)?|do nothing|nothing|cancel|start over|(?:leave|keep)\\s+(?!.*\\b(?:and|but|then|except)\\b).+?\\s+\(alone))[\\s.!]*$", t) {
@@ -309,6 +314,14 @@ struct Request {
             return
         }
 
+        // two things at once: "move photos to Pictures and PDFs to Documents"
+        let goal = "\\b(?:in|into|to)\\s+(?:my |the |a )?(?:(?:\(Self.places))\\b(?:\\s+folder)?|(?:new )?folder (?:called|named)\\s+[^,]+?|\\S+)"
+        if let g = Rx.groups("(?i)^(.*\(goal))\\s*(?:,|\\band\\b|\\bthen\\b)[\\s,]*(?:(?:and|then|also)\\s+)*((?:the rest|everything else|the others?|(?!(?:them|it|those|these)\\b)(?:\\w+\\s+){0,3}\\w+)\\s+\(goal)[\\s.!]*)$", in: t), !Rx.has("(?i)\\bfrom\\b|^\\s*(?:name|call|rename|sort|organi[sz]e|leave|keep)\\b|\\b(?:them|it|those|these)\\b", g[2]),
+           Rx.has("(?i)\\b(?:put|move|send|file|transfer|bring|take)\\b", g[1]) {
+            t = g[1] + " "
+            cant = "I do one move at a time, so I'd start with this one. Ask again after that: \(g[2].trimmingCharacters(in: CharacterSet(charactersIn: " .!")))."
+        }
+
         // names someone chose stay as they typed them
         if let g = Rx.groups("(?i)^(.*?)(\\b(?:called|named|into)\\b.*|[\"“].*)$", in: t) { t = Self.spell(g[1]) + g[2] } else { t = Self.spell(t) }
         // "slt files"
@@ -319,7 +332,7 @@ struct Request {
 
         if Rx.has("(?i)^\\W*(?:please |can you |could you |would you )*(undo|put (?:it|them|everything|all of it) back|put back|bring (?:it|them|everything) back|bring back|restore)\\b", t) { action = .undo; return }
         readSize(take)
-        if bigger == nil, Rx.has("(?i)\\b(duplicates?|free (up )?(some )?(disk )?space|(huge|large|big|biggest|largest) files?|old installers?|storage)\\b|\\b(?:which|what) (?:files?|things?|folders?) (?:are|is|takes?|use|uses) .*\\b(?:biggest|largest|(?:most|all) .*space)\\b", t) { action = .storage }
+        if bigger == nil, Rx.has("(?i)\\b(duplicates?|free (up )?(some )?(disk )?space|(huge|large|big|biggest|largest) files?|old installers?|storage)\\b|\\b(?:which|what)(?:'?s| (?:files?|things?|folders?))? (?:are |is |takes? |taking |use |uses |using |eating ).*\\b(?:biggest|largest|(?:most|all|up) .*space)\\b", t) { action = .storage }
 
         if action == .organize, let what = Self.lookingFor(t) {
             action = .find
@@ -374,7 +387,7 @@ struct Request {
         // "find my resumes and put them…" says nothing more about which files
         _ = take("\\b(?:and|then)\\s+(?:then\\s+)?(?:put|move|group|gather|collect|place|store|keep)\\s+(?:all\\s+)?(?:of\\s+)?(?:them|those|these|it|everything)\\b(?:\\s+all)?")
 
-        if action == .organize, Rx.has("(?i)\\b(?:delete|erase|trash|get rid of)\\b|^\\W*remove\\b", t) {
+        if action == .organize, Rx.has("(?i)\\b(?:delete|erase|trash|get rid of|throw (?:away|out|them away|it away))\\b|^\\W*remove\\b", t) {
             cant = "I never delete files. The Storage page finds duplicates, old installers and huge files, and you can move those to the Trash there."
             return
         }
@@ -390,7 +403,7 @@ struct Request {
         // where it moves to: "move the PDFs from Desktop to Documents"
         let standard = "(?:my |the )?(\(Self.places))\\b(?:\\s+folder\\b)?(?!\\s+(?:folder )?(?:called|named))"
         func known(_ s: String) -> String { s.lowercased().hasPrefix("download") ? "Downloads" : s.capitalized }
-        if action == .organize, Rx.has("(?i)\\b(?:put|move|send|file|transfer|bring|copy|take)\\b|\\bfrom\\s+(?:my |the )?(?:\(Self.places))\\s+(?:folder\\s+)?(?:in)?to\\s+(?:my |the )?(?:\(Self.places))\\b|\\b(?:want|need)\\b.*\\bfrom\\s+(?:my |the )?(?:\(Self.places))\\b.*\\bin(?:to|side)?\\s+(?:my |the )?(?:\(Self.places))\\b", t) {
+        if action == .organize, Rx.has("(?i)\\b(?:put|move|send|file|transfer|bring|copy|take)\\b|\\bfrom\\s+(?:my |the )?(?:\(Self.places))\\s+(?:folder\\s+)?(?:in)?to\\s+(?:my |the )?(?:\(Self.places))\\b|\\b(?:want|need)\\b.*\\bfrom\\s+(?:my |the )?(?:\(Self.places))\\b.*\\bin(?:to|side)?\\s+(?:my |the )?(?:\(Self.places))\\b|^[^,]*\\S\\s+(?:in)?to\\s+(?:my |the )?(?:\(Self.places))(?:\\s+folder)?[\\s.!]*$", t) {
             let hasFrom = Rx.has("(?i)\\b(?:from|out of)\\s+(?:my |the )?(?:\(Self.places))\\b", t)
             if let path = Rx.groups("(?i)\\b(?:to|into)\\s+[\"“']?(~?/[^\"”',]+?)[\"”']?(?=\\s*(?:$|,)|\\s+from\\b)", in: t) {
                 var p = path[1].trimmingCharacters(in: .whitespaces)
@@ -420,6 +433,12 @@ struct Request {
         if into == nil, !byTopic, take("\\b(?:in|into|to|inside)\\s+(?:a|1)\\s+(?:new |separate |single )?folder\\b(?=\\s*(?:$|[,.!]|\\b(?:and|from|on|in)\\b))(?!\\s+(?:in|on)\\s+\\w+\\s+folder)") != nil { together = true }
         // where it goes: "in a folder called Taxes", "into my Taxes folder"
         if action == .organize, place == nil, let g = take("(?<=organize |organise |sort |clean |up |tidy )(?:my |the )folder (?:called |named )[\"“]?(.+?)[\"”]?(?=\\s*(?:[,.!?]|\\b(?:in|on|from|inside|by|and|but)\\b|$))(?:\\s+(?:in|on|from|inside)\\s+(?:my |the )?(?:\(Self.places))\\b)?") { place = clean(g[1]) }
+        if place == nil, to == nil, !Rx.has("(?i)\\b(?:put|move|file|group|collect|gather|send|together)\\b", t), let g = take("(?:\\b(?:everything|stuff|(?:all )?(?:the )?files|what'?s|what is)\\s+)?\\b(?:in|inside|from)\\s+(?:the|my)\\s+folder (?:called|named)\\s+[\"“]?(.+?)[\"”]?(?=\\s*(?:[,.!?]|\\b(?:in|on|by|and|but|into)\\b|$))") { place = clean(g[1]) }
+        // "into school and work" are topics, not one folder
+        let beforeTopics = t
+        if into == nil, let g = take("\\binto\\s+(?!(?:a|an|the|my|one|folder)\\b)([^\\s,]+(?:(?:,| and|, and) [^\\s,]+)+?)(?:\\s+(?:folders|categories|groups|piles))?\\s*[.!]?\\s*$") {
+            if Rx.all("[\\w]+", in: g[1]).filter({ $0.lowercased() != "and" }).allSatisfy({ Self.category($0) != nil }) { byTopic = true } else { t = beforeTopics }
+        }
         let end = "(?=\\s*(?:[,.!?]|\\bfrom\\b|\\b(?:in|on)\\s+(?:my |the )?(?:\(Self.places))\\b|$))"
         if into == nil, let g = take("\\b(?:(?:in|into|to|inside|under)\\s+)?(?:a |the |my )?(?:new )?folder (?:called|named)\\s+[\"“]?(.+?)[\"”]?" + end) { into = clean(g[1]) }
         let moving = action != .find && Rx.has("(?i)\\b(put|move|file)\\b", text)
@@ -438,7 +457,9 @@ struct Request {
             if !path.isEmpty { place = path; t.replaceSubrange(t.range(of: path) ?? r, with: " ") }
         }
         // "the School folder in Documents" is the School folder
-        if place != nil {} else if let g = take("\\b(?:in|on|from|inside)\\s+(?:my |the )?(?!(?:\(Self.places))\\b)([^,.]+?)\\s+folder\\s+(?:in|on|inside)\\s+(?:my |the )?(?:\(Self.places))\\b(?:\\s+folder)?") {
+        if place != nil {} else if let g = take("(?<=organize |organise |sort |clean |up |tidy )(?:my |the )?(?!(?:\(Self.places))\\b)((?:(?!(?:in|on|from|inside|into|to|folder)\\b)[^,.\\s]+\\s+){1,3}?)folder\\s+(?:in|on|inside)\\s+(?:my |the )?(?:\(Self.places))\\b(?:\\s+folder)?") {
+            place = clean(g[1])
+        } else if let g = take("\\b(?:in|on|from|inside)\\s+(?:my |the )?(?!(?:\(Self.places))\\b)([^,.]+?)\\s+folder\\s+(?:in|on|inside)\\s+(?:my |the )?(?:\(Self.places))\\b(?:\\s+folder)?") {
             place = clean(g[1])
         } else if let g = take("\\b(?:in|on|from|inside|of)?\\s*(?:my |the )?(?:whole |entire )?\\b(\(Self.places))\\s+folder\\b")
             ?? take("\\b(?:in|on|from|inside)\\s+(?:my |the )?(?:whole |entire )?(\(Self.places))\\b")
@@ -459,7 +480,7 @@ struct Request {
         } else { t = asTyped }
         readDates(take, now: now)
         if dates == nil, take("\\b(?:the |my )*last\\s+(?=(?:pdf|photo|picture|video|screen ?shot|file|document|image|movie|song|download)\\b)") != nil { count = 1 }
-        else if dates == nil, let g = take("\\b(?:(?:the|my|only|just|all)\\s+)*(?:(?:(\\d+|\\w+)\\s+)?(newest|latest|most recent|oldest)|(last)\\s+(\\d+|two|three|four|five|six|seven|eight|nine|ten))\\b(?!\\s+(?:version|cleanup))") {
+        else if dates == nil, let g = take("\\b(?:(?:the|my|only|just|all)\\s+)*(?:(?:(\\d+|\\w+)\\s+)?(newest|latest|most recent|oldest)|(last|(?:first|top)(?=\\s+\\w+\\s+(?:files?|things|items|\(Self.typeWords.map(\.0).joined(separator: "|")))\\b))\\s+(\\d+|two|three|four|five|six|seven|eight|nine|ten))\\b(?!\\s+(?:version|cleanup))") {
             let n = g[1] + g[4]
             // "the newest PDFs" without a number
             count = Int(n) ?? Self.numbers[n.lowercased()] ?? (Rx.has("(?i)^\\s*(?:\\w+\\s+)?\\w+s\\b", String(t.dropFirst(asTyped.commonPrefix(with: t).count))) ? 10 : 1)
@@ -611,6 +632,11 @@ struct Request {
     static let verbs = "organi[sz]e|orangize|sort|tidy|clean|put|move|group|rename|gather|collect|combine|separate|delete|trash|(?:make|create) (?:me )?(?:a |one )?(?:new )?folder"
 
     var isQuestion: Bool { action == .organize && Rx.has("(?i)^\\W*(?:what|which|why|how|who|when|where|did|does|are|is)\\b", text) }
+
+    /// "do the same for Downloads" -> "Downloads". nil if it says something else.
+    static func same(_ s: String) -> String? {
+        Rx.groups("(?i)^\\W*(?:(?:now|and|then|okay|ok|please|can you)\\b[ ,]*)*(?:do\\s+)?(?:it |that |(?:the |exactly the )?same(?: thing)?)\\s*(?:again\\s+)?(?:but\\s+)?(?:for|in|on|with|to|but)\\s+(.+?)[\\s.!?]*$", in: s)?[1]
+    }
 
     /// Nothing to go on, like "hello" or "what can you do".
     var saysNothing: Bool { isQuestion || action == .organize && cant == nil && isEmpty && !Rx.has("(?i)\\b(?:\(Self.verbs)|everything|all)\\b", text) }
