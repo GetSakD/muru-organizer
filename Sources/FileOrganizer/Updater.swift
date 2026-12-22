@@ -14,7 +14,7 @@ final class Updater: ObservableObject {
 
     static let latest = URL(string: "https://api.github.com/repos/GetSakD/muru-organizer/releases/latest")!
     static let assetName = "File-Organizer.zip"
-    static let everyDays = 7.0
+    nonisolated static let everyDays = 7.0
     static var current: String { (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0" }
 
     private struct Release: Decodable {

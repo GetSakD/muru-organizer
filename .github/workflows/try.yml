@@ -10,6 +10,11 @@ jobs:
     timeout-minutes: 80
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: .xcbuild
+          key: build-${{ runner.os }}-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
+          restore-keys: build-${{ runner.os }}-${{ hashFiles('Package.resolved') }}-
       - run: ./build.sh
       - name: Window
         run: |

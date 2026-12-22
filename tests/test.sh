@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 BIN="$PWD/dist/File Organizer.app/Contents/MacOS/FileOrganizer"
-T="$(mktemp -d)"; T="$(cd "$T" && pwd -P)"
+T="$(mktemp -d "$HOME/file-organizer-test.XXXXXX")"   # not /var: macOS gives that path two names
 python3 tests/fake_ollama.py & FAKE=$!
 trap 'kill $FAKE; rm -rf "$T"' EXIT
 sleep 1
