@@ -52,7 +52,7 @@ final class Voice: ObservableObject {
         engine?.inputNode.removeTap(onBus: 0)
         request?.endAudio()
         task?.cancel()
-        engine = nil; request = nil; task = nil; done = nil
+        engine = nil; request = nil; task = nil; self.done = nil
         listening = false
         problem = why
         done?(words)
