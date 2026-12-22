@@ -45,7 +45,7 @@ final class Dialog {
     }
 
     func answer(_ words: String) async -> Answer {
-        let said = Self.tidy(words)
+        let said = waitsForYes && Self.soundsLikeNo(words) ? "No" : Self.tidy(words)
         lines.append(Line(mine: true, text: said))
         var a = await reply(said)
         a.say = note(a.say)
@@ -64,10 +64,13 @@ final class Dialog {
         return Rx.replace("(?i)[.…]+(?=\\s+(?:in|on|from|into|to|with|except|that|which|of|for)\\b)", in: t, with: "").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// A short "no" is easily heard as one of these. After a yes or no question it counts as a no, which is the safe way to be wrong.
+    static func soundsLikeNo(_ s: String) -> Bool { Rx.has("(?i)^\\W*(?:now|não|nao|know|knows|nor|non|noh|nã|nu)\\W*$", s) }
+
     /// How long someone has to be quiet before they're done: less after a plain yes or no, more in the middle of a sentence.
     static func patience(_ said: String, pause: Double) -> Double {
         let t = tidy(said)
-        if isYes(t) || isNo(t) || isBye(t) { return min(1.3, pause) }
+        if isYes(t) || isNo(t) || isBye(t) || soundsLikeNo(t) { return min(1.3, pause) }
         let open = "and|or|but|the|a|an|my|to|in|into|on|from|for|of|with|called|named|like|because|so|then|except|put|move|organi[sz]e|sort|please|which|also|is|are|only|just|about|um+|uh+"
         return Rx.has("(?i)\\b(?:\(open))[ ,.…]*$|[,…]$", said) ? pause + 2 : pause
     }

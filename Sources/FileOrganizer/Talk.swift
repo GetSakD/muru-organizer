@@ -4,6 +4,7 @@ import AVFoundation
 /// Says things out loud: with the natural voice, or with the one macOS has if that one isn't there.
 @MainActor
 final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegate {
+    var volume: Float = 1
     private let synth = AVSpeechSynthesizer()
     private var player: AVAudioPlayer?
     private var waiting: CheckedContinuation<Void, Never>?
@@ -27,6 +28,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         var seconds = 5 + Double(words.count) / 6
         if let sound, let p = try? AVAudioPlayer(data: sound) {
             player = p
+            p.volume = volume
             p.delegate = self
             seconds = p.duration + 3
         }
@@ -137,7 +139,10 @@ final class Talk: ObservableObject {
 
     /// The same sentence, written so it is read out right.
     static func spoken(_ s: String) -> String {
-        let t = Rx.replace("[“”\"]", in: s, with: "")
+        var t = Rx.replace("[“”\"]", in: s, with: "")
+        // a class like PHYS 141 is "one forty-one", and CHEM 101 is "one oh one"
+        t = Rx.replace("\\b([A-Z]{2,5}) (\\d)([1-9]\\d)\\b", in: t, with: "$1 $2 $3")
+        t = Rx.replace("\\b([A-Z]{2,5}) (\\d)0([1-9])\\b", in: t, with: "$1 $2 oh $3")
         return Rx.replace("\\b(\\d+(?:\\.\\d+)?) GB\\b", in: Rx.replace("\\b(\\d+(?:\\.\\d+)?) MB\\b", in: t, with: "$1 megabytes"), with: "$1 gigabytes")
     }
 
@@ -229,7 +234,7 @@ struct TalkBar: View {
                         }
                         .padding(.horizontal, 14).padding(.top, 10)
                     }
-                    .frame(height: 160)
+                    .frame(height: talk.lines.count == 1 && talk.lines[0].text.count < 80 ? 54 : 160)
                     .onAppear { reader.scrollTo("end", anchor: .bottom) }
                     .onChange(of: talk.lines.count) { _, _ in reader.scrollTo("end", anchor: .bottom) }
                     .onChange(of: voice.heard) { _, _ in reader.scrollTo("end", anchor: .bottom) }
@@ -290,7 +295,7 @@ struct TalkSettings: View {
                 Text("2.5 seconds").tag(2.5)
                 Text("4 seconds").tag(4.0)
             }
-            Text("Its hearing and its voice run on this Mac. They are downloaded the first time you use the microphone (about 1 GB).")
+            Text("Its hearing and its voice run on this Mac. They are downloaded the first time you use the microphone (about 600 MB).")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }

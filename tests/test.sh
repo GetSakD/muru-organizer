@@ -144,7 +144,7 @@ got="$(talk "Can you organize the documents?" "the Talking Files folder" "yes" "
 says "Which folder should I look in?"; says "You want me to organize the Documents in Talking Files. Is that right?"; says "to Work. Should I go ahead?"; says "I only know about files."; says "1 file goes to Money: Chase Bank Statement."; says "because"
 says "Resume Old stays where it is. That leaves 2. Should I go ahead?"; says "I haven't changed anything."; says "nothing was moved"
 [ "$(cd "$D" && ls)" = "$before" ] || { echo "it moved files without a yes"; ls "$D"; exit 1; }
-got="$(talk "organize the documents in my Talking Files folder" "no" "stop")"; says "I won't."
+got="$(talk "organize the documents in my Talking Files folder" "Now." "stop")"; says "I won't."
 if echo "$got" | grep -q "I'm looking"; then echo "it started without a yes"; exit 1; fi
 got="$(talk "Um, organize the PDFs. In my Talking Files folder." "no, the documents" "that's right" "put the garden notes in Projects" "skip everything from my bank" "yes" "undo" "no" "bye")"
 says "organize the PDFs in Talking Files. Is that right?"; says "organize the Documents in Talking Files. Is that right?"; says "goes to Projects, and I'll remember that."; says "Chase Bank Statement stays where it is"; says "Organized 2 items"; says "Should I put them back?"; says "I left everything where it is"

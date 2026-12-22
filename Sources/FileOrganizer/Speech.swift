@@ -17,7 +17,7 @@ final class Speech: ObservableObject {
         case .none, .ready: return ""
         case .loading(let f):
             if UserDefaults.standard.bool(forKey: "speechReady") { return "Getting ready to talk…" }
-            return f < 1 ? "Downloading its ears and voice (one time, about 1 GB)… \(Int(f * 100))%" : "Setting them up for this Mac. The first time takes a minute…"
+            return f < 1 ? "Downloading its ears and voice (one time, about 600 MB)… \(Int(f * 100))%" : "Setting them up for this Mac. The first time takes a minute…"
         case .failed(let why): return "I couldn't get ready to talk: \(why) Check the internet connection and press the microphone again."
         }
     }
@@ -133,10 +133,14 @@ final class Speech: ObservableObject {
                 for voice in ["af_heart", "am_michael"] {
                     var audio = quiet(0.6)
                     for p in parts { audio += try await recorded(p, voice) + quiet(1.6) }
-                    let all = audio + quiet(8), rec = Recording()
+                    // the way a microphone gives it: 48,000 numbers a second on two channels
+                    let all = try AudioConverter(sampleRate: 48000).resample(audio + quiet(8), from: Double(Recording.rate)), rec = Recording()
                     let feed = Task.detached {              // four times as fast as someone talking
-                        for i in stride(from: 0, to: all.count, by: 1600) {
-                            rec.add(Array(all[i..<min(i + 1600, all.count)]))
+                        for i in stride(from: 0, to: all.count - 4800, by: 4800) {
+                            let b = AVAudioPCMBuffer(pcmFormat: AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2)!, frameCapacity: 4800)!
+                            b.frameLength = 4800
+                            for c in 0..<2 { for k in 0..<4800 { b.floatChannelData![c][k] = all[i + k] } }
+                            rec.add(b)
                             try? await Task.sleep(for: .milliseconds(25))
                         }
                     }
@@ -146,6 +150,11 @@ final class Speech: ObservableObject {
                     print("said: \(parts.joined(separator: " | "))\nheard (\(voice)): \(heard ?? "nothing")   [\(String(format: "%.1f", waited)) s after the last word]")
                 }
             }
+            let speaker = Speaker()
+            speaker.volume = 0
+            t = Date()
+            await speaker.speak("This is played without any sound.", voice: "af_heart", with: self)
+            print(String(format: "playing it took %.1f s", Date().timeIntervalSince(t)))
             // every kind of sentence it says, twice, to find ones the voice can't do
             for s in ["Hi! What should I organize?", "You want me to organize the PDFs in Downloads. Is that right?", "Okay. Looking at the PDFs in Downloads.",
                       "52 files go to School, 17 to Personal and 5 to Work. I wasn't sure about 3 of them. Should I go ahead?",
