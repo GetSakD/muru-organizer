@@ -225,7 +225,7 @@ struct Request {
         go ahead want wanna need like lets let's get got make sure organize organise orangize organized organizing sort sorted sorting tidy clean cleanup
         cleaning up out put move file files folder folders stuff things thing items item new old recent some which what where when then now also them
         hello contents content separately other others more many lot lots thanks thank find gather collect combine show nevermind mind never leave rest
-        about alone but separate different own category categories group groups type types kind kinds help look find take called named name right away quickly neatly nicely properly computer mac laptop downloaded saved made created added today again yes yeah yep no nope sure whats what's
+        about alone but separate different own category categories group groups type types kind kinds help look find take called named name right away quickly neatly nicely properly computer mac laptop downloaded saved made created added today redo clear empty whatever through split took taken goes again yes yeah yep no nope sure whats what's
         """.split(whereSeparator: \.isWhitespace).map(String.init))
     private static let numbers = ["a": 1, "an": 1, "one": 1, "couple": 2, "couple of": 2, "two": 2, "few": 3, "three": 3, "four": 4, "five": 5, "six": 6,
                                   "seven": 7, "eight": 8, "nine": 9, "ten": 10, "twelve": 12]
@@ -284,6 +284,18 @@ struct Request {
         t = Rx.replace("(?i)(?<=\\w) (?:n|&|'n'?) (?=\\w)", in: t, with: " and ")
         t = Rx.replace("(?i)\\b(?:that'?s|thats|that are|which are|that is|which is)\\s+(?=older|newer|bigger|larger|smaller|over|under|from|about|in\\b|on\\b)", in: t, with: "")
         t = Rx.replace("(?i)[ ,]+so (?:that )?(?:they|it|i|we|the names?)\\b(?: \\w+){0,4} (?:sense|clear|clearer|better|nice|neat|tidy|find (?:them|it|things|stuff|everything))[ .!]*$", in: t, with: " ")
+
+        // words around it: "…, it's got like 300 files in it", "…, I trust you"
+        turn("[ ,]+(?:it'?s got|it has|there(?:'s| is| are)|i have|i've got)\\s+(?:like |about |over |around |almost |more than |so )*(?:many|\\d+|a (?:lot|ton|bunch)|tons|lots|hundreds|thousands)\\b.*$", into: " ")
+        turn("[ ,]*\\b(?:i trust you|you decide|you choose|(?:do )?(?:whatever|however|what) you (?:think(?: is best)?|want|like)|(?:it's |its )?up to you|surprise me)\\b", into: " ")
+        turn("\\b(?:goes|go|belongs?)\\s+(?=(?:in|into|to)\\b)", into: " ")
+        if take("\\bloose\\b|\\b(?:that (?:are|is) )?not in (?:a |any )?folders?\\b") != nil { looseOnly = true }
+        if let g = Rx.groups("(?i)^\\W*i\\s+(?:don't|dont|do not)\\s+want\\s+(.+?)\\s+(?:renamed|to be renamed|to change names?)\\W*$", in: t) { t = " \(g[1]) "; keepNames = true }
+        if let g = Rx.groups("(?i)^\\W*name\\s+((?:my|the|these|all)\\s+.+?)\\s+(?:properly|better|clearly|correctly|nicely)\\W*$", in: t) { t = " rename \(g[1]) " }
+        if Rx.has("(?i)\\bi\\s+(?:don't|dont|do not|never|no longer|haven't|havent|have not|barely|hardly)\\s+(?:even )?(?:use|used|need|open|opened|touch|touched)\\b", t) {
+            cant = "I can't see which files you still use, but I can go by their age. Ask for the ones older than 6 months, for example."
+            return
+        }
 
         // the other way around: "leave everything alone except PDFs", "touch only the PDFs", "everything but the PDFs", "don't organize the photos"
         let alone = "(?:alone|untouched|as (?:it|they) (?:is|are)|as is|unchanged|where (?:it is|they are)|in place)"
@@ -346,7 +358,7 @@ struct Request {
            let right = ["stl", "psd", "jpg", "png", "obj", "mp4", "mp3", "csv", "dmg", "svg", "mov", "3mf", "pdf"].first(where: { $0.sorted() == g[1].lowercased().sorted() }),
            let at = t.range(of: g[1]) { t.replaceSubrange(at, with: right) }
 
-        if Rx.has("(?i)^\\W*(?:please |can you |could you |would you )*(undo|put (?:it|them|everything|all of it) back|put back|bring (?:it|them|everything) back|bring back|restore)\\b", t) { action = .undo; return }
+        if Rx.has("(?i)^\\W*(?:please |can you |could you |would you )*(undo|put (?:it|them|everything|all of it) back|put back|bring (?:it|them|everything) back|bring back|restore|revert)\\b|^\\W*go back\\W*$|[,.] *(?:please )?(?:undo|put) (?:it|them|that|everything)(?: back)?\\W*$", t) { action = .undo; return }
         readSize(take)
         if bigger == nil, Rx.has("(?i)\\b(duplicates?|free (up )?(some )?(disk )?space|(huge|large|big|biggest|largest) files?|old installers?|storage)\\b|\\b(?:which|what)(?:'?s| (?:files?|things?|folders?))? (?:are |is |takes? |taking |use |uses |using |eating ).*\\b(?:biggest|largest|(?:most|all|up) .*space)\\b", t) { action = .storage }
 
@@ -368,9 +380,10 @@ struct Request {
         let before = "(?:[,;.\\s]|\\b(?:and|but|then|so)\\b)*"
         if take(before + "\\bnothing else\\b(?: at all)?") != nil { onlyThat = true }
         while take(before + "\\b(?:leave|keep|ignore|skip|(?:don't|dont|do not) (?:touch|move|change))\\s+(?:(?:all\\s+)?(?:of\\s+)?the\\s+(?:rest|others?)|\\w*thing\\s+else|all\\s+else|(?:all|any)\\s+others?)(?:\\s+(?:files?|folders?|stuff|things))?(?:\\s+(?:untouched|alone|unchanged|as (?:it|they) (?:is|are)|as is|the same|where (?:it is|they are)|in place|out))?") != nil {}
-        if take(before + "\\b(?:(?:don't|dont|do not|without) (?:renam\\w+(?: (?:them|it|any(?:thing)?))?|chang\\w+ (?:the |their |any )?(?:file ?)?names?)|keep(?:ing)? (?:the |their )?(?:\\w+ )?(?:file ?)?names?)(?: the same| as they are)?\\b") != nil { keepNames = true }
+        if take(before + "\\b(?:(?:don't|dont|do not|without) (?:renam\\w+(?: (?:them|it|any(?:thing)?))?|chang\\w+ (?:the |their |any )?(?:file ?)?names?)|keep(?:ing)? (?:the |their )?(?:\\w+ )?(?:file ?)?names?)(?: the same| as they are)?\\b(?:\\s+(?:of|for)\\s+(?:the |my |all )*\\w+)?") != nil { keepNames = true }
         if take(before + "\\b(?:leave|keep|ignore|skip|(?:don't|dont|do not) (?:touch|move|change|open)|without|not|except)\\s+(?:any |all )?(?:of )?(?:the |my |other |existing )*(?:sub)?folders?\\b(?! (?:called|named))(?:\\s+(?:untouched|alone|as (?:it|they) (?:is|are)|as is|where they are|in place|out))?") != nil { looseOnly = true }
         if let g = take("(?:\\b(?:that|which)\\s+)?\\b(?:with|have|has|having|contain(?:s|ing)?|includ(?:es?|ing))\\s+(?:the word\\s+)?[\"“']?([^\"”]+?)[\"”']?\\s+in\\s+(?:the|their|its)\\s+(?:file ?)?names?\\b") { inName = g[1] }
+        if inName.isEmpty, let g = take("(?:\\b(?:that|which|whose names?)\\s+)?\\bend(?:s|ing)?\\s+(?:in|with)\\s+(?:the word\\s+)?(?:[\"“'](.+?)[\"”']|(\\w+))") { inName = g[1].isEmpty ? g[2] : g[1] }
         if let g = take("(?:\\b(?:that|which|whose names?)\\s+)?\\b(?:start(?:s|ing)?|begin(?:s|ning)?)\\s+with\\s+(?:the word\\s+)?(?:[\"“'](.+?)[\"”']|(\\S+))") { nameStart = g[1].isEmpty ? g[2] : g[1] }
         if Rx.has("(?i)\\b(?:rename|(?:bad|ugly|messy|weird|random|unclear) names?|(?:better|clearer|nicer|good|proper|new|clean) names?|(?:fix|clean up|change|improve) (?:the |their |my )*(?:file ?)?names?)\\b", t), !Rx.has("(?i)\\b(?:organi[sz]e|sort|put|move|group)\\b", t) {
             _ = take("\\b(?:rename|give|(?:fix|clean up|change|improve) (?:the |their |my )*(?:file ?)?names?(?: of| for)?)\\b")
@@ -476,8 +489,8 @@ struct Request {
             place = clean(g[1])
         } else if let g = take("\\b(?:in|on|from|inside)\\s+(?:my |the )?(?!(?:\(Self.places))\\b)([^,.]+?)\\s+folder\\s+(?:in|on|inside)\\s+(?:my |the )?(?:\(Self.places))\\b(?:\\s+folder)?") {
             place = clean(g[1])
-        } else if let g = take("\\b(?:in|on|from|inside|of)?\\s*(?:my |the )?(?:whole |entire )?\\b(\(Self.places))\\s+folder\\b")
-            ?? take("\\b(?:in|on|from|inside)\\s+(?:my |the )?(?:whole |entire )?(\(Self.places))\\b")
+        } else if let g = take("\\b(?:in|on|from|inside|of|off(?: of)?)?\\s*(?:my |the )?(?:whole |entire )?\\b(\(Self.places))\\s+folder\\b")
+            ?? take("\\b(?:in|on|from|inside|off(?: of)?)\\s+(?:my |the )?(?:whole |entire )?(\(Self.places))\\b")
             ?? take("\\b(?:my |the )(?:whole |entire )?(desktop|downloads)\\b") ?? take("\\b(desktop|downloads)\\b") {
             let p = g[1].lowercased()
             place = p.hasPrefix("download") ? "Downloads" : p.prefix(1).uppercased() + p.dropFirst()
@@ -508,6 +521,11 @@ struct Request {
             dates = Date.distantPast...(Calendar.current.date(byAdding: .month, value: -6, to: now) ?? now); datesText = "older than 6 months"
         }
 
+        // "the file I just downloaded" is the newest one in Downloads
+        if action == .find, place == nil, let g = take("\\b(?:that |which )?i(?:'ve| have)?\\s+(?:(just)\\s+|recently\\s+)?downloaded\\b") {
+            place = "Downloads"
+            if !g[1].isEmpty, dates == nil { count = 1 }
+        }
         // "files I downloaded" are in Downloads
         if action == .organize, place == nil, !Rx.has("(?i)\\b(?:here|this folder)\\b", t), take("\\b(?:that |which )?i(?:'ve| have)?\\s+(?:just\\s+|recently\\s+)?downloaded\\b(?:\\s+recently)?") != nil { place = "Downloads" }
 
@@ -588,6 +606,18 @@ struct Request {
         } else if let g = take(start + "this\\s+(week|month|year)(?:'s)?\\b") {
             let u: Calendar.Component = g[1].lowercased() == "week" ? .weekOfYear : g[1].lowercased() == "month" ? .month : .year
             dates = (cal.dateInterval(of: u, for: now)?.start ?? today)...now; datesText = "from this \(g[1].lowercased())"
+        } else if take("\\b(?:from |in |during )?this\\s+(?:semester|term|quarter)(?:'s)?\\b") != nil {
+            // schools start in January and August
+            let m = cal.component(.month, from: now) >= 8 ? 8 : cal.component(.month, from: now) >= 6 ? 6 : 1
+            dates = (cal.date(from: DateComponents(year: cal.component(.year, from: now), month: m, day: 1)) ?? today)...now; datesText = "since \(Self.months[m - 1].capitalized)"
+        } else if let g = take("\\b(?:from|in|between)\\s+(\(Self.months.joined(separator: "|")))(?:\\s+(20\\d{2}))?\\s+(?:and|to|through|until|till|-)\\s+(\(Self.months.joined(separator: "|")))(?:\\s+(20\\d{2}))?\\b") {
+            let a = Self.months.firstIndex(of: g[1].lowercased())! + 1, b = Self.months.firstIndex(of: g[3].lowercased())! + 1
+            var end = Int(g[4]) ?? Int(g[2]) ?? cal.component(.year, from: now)
+            if g[4].isEmpty && g[2].isEmpty && b > cal.component(.month, from: now) { end -= 1 }
+            let begin = Int(g[2]) ?? (a > b ? end - 1 : end)
+            guard let first = cal.date(from: DateComponents(year: begin, month: a, day: 1)), let last = cal.date(from: DateComponents(year: end, month: b, day: 1)),
+                  let next = cal.date(byAdding: .month, value: 1, to: last), first < min(next, now) else { return }
+            dates = first...min(next, now); datesText = "from \(g[1].capitalized)\(begin == end ? "" : " \(begin)") to \(g[3].capitalized) \(end)"
         } else if let g = take("\\b(from|in|since)\\s+(\(Self.months.joined(separator: "|")))(?:\\s+(20\\d{2}))?\\b") {
             let m = Self.months.firstIndex(of: g[2].lowercased())! + 1
             var year = Int(g[3]) ?? cal.component(.year, from: now)
