@@ -3,13 +3,14 @@ import Foundation
 /// Opens the window, or runs one cleanup in Terminal:
 ///   FileOrganizer --preview ~/Downloads
 ///   FileOrganizer --clean ~/Downloads [--rule "leave zip files alone"] [--redo] [--ollama MODEL]
+///   FileOrganizer --storage ~/Downloads
 ///   FileOrganizer --undo
 ///   FileOrganizer --update
 @main
 enum Main {
     static func main() {
         let args = Array(CommandLine.arguments.dropFirst())
-        guard let first = args.first, ["--preview", "--clean", "--undo", "--update"].contains(first) else { FileOrganizerApp.main(); return }
+        guard let first = args.first, ["--preview", "--clean", "--undo", "--update", "--storage"].contains(first) else { FileOrganizerApp.main(); return }
         Task { @MainActor in
             await terminal(args)
             exit(0)
@@ -24,6 +25,16 @@ enum Main {
             await updater.check()
             print(updater.message)
             if case .available = updater.state { await updater.install(); print(updater.message) }
+            return
+        }
+        if args[0] == "--storage" {         // only lists, never removes
+            guard args.count == 2 else { print("Which folder?"); exit(2) }
+            let folder = URL(fileURLWithPath: (args[1] as NSString).expandingTildeInPath).standardizedFileURL
+            guard let r = StorageScan.run(folder) else { return }
+            func show(_ what: String, _ f: StoredFile) { print("\(what)\t\(f.size)\t\(f.id.dropFirst(folder.path.count + 1))\(f.inside.map { "  (part of a \($0))" } ?? "")") }
+            for set in r.duplicates { show("keep", set[0]); set.dropFirst().forEach { show("copy", $0) } }
+            r.installers.forEach { show("installer", $0) }
+            r.large.forEach { show("large", $0) }
             return
         }
         let org = Organizer(prepareAI: false)

@@ -92,15 +92,17 @@ enum Inventory {
         }
     }
 
+    /// A folder that Finder shows as one file: an app, a photo library.
+    static func isBundle(_ d: URL) -> Bool {
+        (try? d.resourceValues(forKeys: [.isPackageKey]).isPackage) == true
+            || ["app", "framework", "bundle", "plugin", "photoslibrary", "fcpbundle", "imovielibrary", "lrdata", "xcodeproj"].contains(d.pathExtension.lowercased())
+            || FileManager.default.fileExists(atPath: d.appendingPathComponent("Contents/Info.plist").path)
+    }
+
     /// If a folder must stay in one piece, says what kind it is.
     static func wholeKind(_ d: URL) -> OrgUnit.Kind? {
-        let name = d.lastPathComponent, low = name.lowercased()
-        let v = try? d.resourceValues(forKeys: [.isPackageKey])
-        if v?.isPackage == true || ["app", "framework", "bundle", "plugin", "photoslibrary", "fcpbundle", "imovielibrary", "lrdata", "xcodeproj"].contains(d.pathExtension.lowercased()) {
-            return .app
-        }
-        let fm = FileManager.default
-        if fm.fileExists(atPath: d.appendingPathComponent("Contents/Info.plist").path) { return .app }
+        if isBundle(d) { return .app }
+        let low = d.lastPathComponent.lowercased(), fm = FileManager.default
         if low.contains("zoom meeting") { return .recording }
         if low.contains("backup") || low.contains("takeout") { return .backup }
         let items = (try? fm.contentsOfDirectory(atPath: d.path))?.filter { !$0.hasPrefix(".") } ?? []

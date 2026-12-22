@@ -99,4 +99,17 @@ open(log, "w").write(step("one.pdf", "PDFs/New.pdf") + "\n" + step("two.pdf", "P
 PY
 "$BIN" --undo; [ "$(list)" = "$(printf './one.pdf\n./two.pdf')" ] || { list; exit 1; }
 rm -f "$H/9999999999.json"
+
+echo "== storage finds copies, old installers and huge files, and leaves projects alone"
+fresh; cd "$T/d"; mkdir -p site Films
+head -c 300000 /dev/urandom > report.pdf; cp report.pdf "report copy.pdf"; cp report.pdf "report (1).pdf"
+head -c 300000 /dev/urandom > other.pdf                                                 # same size, not a copy
+{ head -c 299999 report.pdf; printf 'z'; } > almost.pdf                                  # differs at the very end
+echo small > a.txt; cp a.txt b.txt; echo '{}' > site/package.json; cp report.pdf site/logo.pdf; ln report.pdf link.pdf
+head -c 300000 /dev/urandom > Old.dmg; head -c 210000000 /dev/zero > Films/big.mov
+cd - >/dev/null; age; touch -t 202601010900 "$T/d/Old.dmg"; before="$(list)"
+got="$("$BIN" --storage "$T/d" | cut -f1,3 | tr '\t' ':' | sort | paste -sd, -)"
+case "$got" in "copy:report (1).pdf,copy:report copy.pdf,installer:Old.dmg,keep:"*",large:Films/big.mov") echo "ok: $got" ;; *) echo "WRONG: $got"; exit 1 ;; esac
+[ "$(list)" = "$before" ]
+
 echo "ALL PASSED"

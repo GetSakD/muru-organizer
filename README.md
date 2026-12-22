@@ -38,6 +38,10 @@ Type what you want in plain words on the Clean Up page and press Return:
 
 The AI reads your rules, so check the plan after adding one. In **Settings** you can list your classes, and each one gets its own branch.
 
+### Free up space
+
+**Storage** finds files with exactly the same contents, files over 200 MB, and installers older than 30 days. You tick what goes, and it moves to the Trash. One copy of a duplicate always stays, and copies inside code projects, photo sets and backups are never offered.
+
 ### Its memory
 
 The app reads each file once. After that it remembers the file's name and category, so organizing again is quick, even after an undo. Every sorted file carries a small invisible tag with a random id, which is how the app knows a file you renamed or moved. The rest stays on your Mac in `~/Applications/File Organizer/Data/memory.json`: the name, the category and a few words from inside the file.
@@ -46,7 +50,7 @@ A new rule is applied from that memory too, so the files aren't opened again. Fi
 
 ### What it never does
 
-- It never deletes or overwrites your files.
+- It never deletes or overwrites your files. Only **Storage** moves files to the Trash, and only the ones you tick.
 - Code projects, photo shoots, 3D models and apps move as one piece.
 - Files that changed in the last 5 minutes, unfinished downloads and files that are only in iCloud are left alone.
 
@@ -60,6 +64,7 @@ The app looks for a new version on this page every 7 days and offers to install 
 app="$HOME/Applications/File Organizer.app/Contents/MacOS/FileOrganizer"
 "$app" --preview ~/Downloads
 "$app" --clean ~/Downloads --rule "leave zip files alone"
+"$app" --storage ~/Downloads    # only lists
 "$app" --undo
 ```
 

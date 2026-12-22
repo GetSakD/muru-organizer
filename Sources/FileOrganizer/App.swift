@@ -5,6 +5,7 @@ import Quartz
 struct FileOrganizerApp: App {
     @StateObject private var organizer = Organizer()
     @StateObject private var updater = Updater()
+    @StateObject private var storage = StorageCleaner()
 
     var body: some Scene {
         WindowGroup("File Organizer") {
@@ -12,6 +13,7 @@ struct FileOrganizerApp: App {
                 .environmentObject(organizer)
                 .environmentObject(organizer.ai)
                 .environmentObject(updater)
+                .environmentObject(storage)
                 .frame(minWidth: 1000, minHeight: 640)
         }
         .windowToolbarStyle(.unified)
@@ -20,12 +22,13 @@ struct FileOrganizerApp: App {
 }
 
 enum SidebarItem: String, CaseIterable, Identifiable {
-    case cleanUp = "Clean Up", browse = "Browse", history = "History", settings = "Settings"
+    case cleanUp = "Clean Up", browse = "Browse", storage = "Storage", history = "History", settings = "Settings"
     var id: String { rawValue }
     var icon: String {
         switch self {
         case .cleanUp: return "sparkles"
         case .browse: return "folder.badge.gearshape"
+        case .storage: return "internaldrive"
         case .history: return "clock.arrow.circlepath"
         case .settings: return "gearshape"
         }
@@ -48,6 +51,7 @@ struct ContentView: View {
                 switch org.section ?? .cleanUp {
                 case .cleanUp: CleanUpView()
                 case .browse: BrowseView()
+                case .storage: StorageView()
                 case .history: HistoryView()
                 case .settings: SettingsView()
                 }
@@ -98,15 +102,24 @@ struct Place: Identifiable, Hashable {
     static let standard: [Place] = ["Desktop", "Downloads", "Documents", "Pictures", "Movies"].map {
         Place(name: $0, url: Rules.home.appendingPathComponent($0))
     }
+    static let everything = Place(name: "Everything", url: Rules.home)
 }
 
 struct PlacePicker: View {
     @Binding var place: Place
+    let first: [Place]
     @State private var custom: [Place] = []
+
+    /// `first` are places to list above the usual ones.
+    init(place: Binding<Place>, first: [Place] = []) {
+        _place = place
+        self.first = first
+    }
+
     var body: some View {
         HStack(spacing: 8) {
             Picker("Folder", selection: $place) {
-                ForEach(Place.standard + custom) { Text($0.name).tag($0) }
+                ForEach(first + Place.standard + custom) { Text($0.name).tag($0) }
             }
             .labelsHidden().frame(width: 190)
             Button("Choose…") {
@@ -114,7 +127,7 @@ struct PlacePicker: View {
                 panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.prompt = "Choose"
                 if panel.runModal() == .OK, let url = panel.url {
                     let p = Place(name: url.lastPathComponent, url: url)
-                    if !custom.contains(p) && !Place.standard.contains(p) { custom.append(p) }
+                    if !(first + Place.standard + custom).contains(p) { custom.append(p) }
                     place = p
                 }
             }
