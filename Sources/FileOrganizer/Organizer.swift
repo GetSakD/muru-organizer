@@ -813,7 +813,7 @@ final class Organizer: ObservableObject {
             let text = c.text.trimmingCharacters(in: .whitespacesAndNewlines)
             let site = URL(string: src.components(separatedBy: ", ")[0])?.host ?? ""
             hint = String(Rx.replace("\\s+", in: site + " " + text.prefix(400), with: " ").trimmingCharacters(in: .whitespaces).prefix(300))
-            if !text.isEmpty { desc += "\nContent: \(Rx.replace("\\s+", in: String(text.prefix(1200)), with: " "))" }
+            if !text.isEmpty { desc += "\nContent: \(Rx.replace("\\s+", in: String(text.prefix(800)), with: " "))" }
             // a picture full of text says more in words, and words are quicker to read
             image = c.writing >= 400 ? nil : c.image
             imageText = c.visual
@@ -855,20 +855,19 @@ final class Organizer: ObservableObject {
             if let img = p.image { images.append(img); d += "\n(Picture \(images.count) shows this item.)" }
             descs.append(d)
         }
-        let prompt = Prompt.batch(descs), fixed = Prompt.fixed(courses: courses, rules: rules, lessons: lessons)
-        for attempt in 0..<2 {
-            do {
-                let out = try await ai.ask(prompt + (attempt > 0 ? "\n\nReturn ONLY the JSON array." : ""), images: images, instructions: fixed)
-                ScanLog.raw(out)
-                let parsed = Prompt.parseBatch(out)
-                if parsed.count >= max(1, items.count - 1) { return parsed }
-            } catch { ScanLog.raw("error: \(error.localizedDescription)"); break }
-        }
-        // fallback: one by one
+        let fixed = Prompt.fixed(courses: courses, rules: rules, lessons: lessons)
         var res: [Int: AIAnswer] = [:]
-        for (i, p) in items.enumerated() where !Task.isCancelled {
-            let one = Prompt.batch(["### Item 1\n\(p.text)" + (p.image != nil ? "\n(Picture 1 shows this item.)" : "")])
-            if let out = try? await ai.ask(one, images: p.image.map { [$0] } ?? [], instructions: fixed), let a = Prompt.parseBatch(out)[0] { res[i] = a }
+        do {
+            let out = try await ai.ask(Prompt.batch(descs, ruled: !rules.isEmpty), images: images, instructions: fixed)
+            ScanLog.raw(out)
+            res = Prompt.parseBatch(out, count: items.count)
+        } catch { ScanLog.raw("error: \(error.localizedDescription)") }
+        // whatever is missing is asked on its own
+        for (i, p) in items.enumerated() where res[i] == nil && !Task.isCancelled {
+            let one = Prompt.batch(["### Item 1\n\(p.text)" + (p.image != nil ? "\n(Picture 1 shows this item.)" : "")], ruled: !rules.isEmpty)
+            guard let out = try? await ai.ask(one, images: p.image.map { [$0] } ?? [], instructions: fixed) else { continue }
+            ScanLog.raw("again: " + out)
+            res[i] = Prompt.parseBatch(out, count: 1)[0]
         }
         return res
     }
@@ -908,14 +907,18 @@ final class Organizer: ObservableObject {
         }
         for m in result.record.moves { memory.moved(from: m.from, to: m.to) }
         memory.save()
-        if Self.saveRecord(result.record) { log.finish() }
+        if keep(result.record) { log.finish() }
         lastRun = result.record
         didMove = !result.record.moves.isEmpty
         loadHistory()
         plan = []
         let n = "\(result.moved) item\(result.moved == 1 ? "" : "s")"
         var msg = to.path == folder.path ? "Organized \(n) into simple folders." : "Moved \(n) to \(to.lastPathComponent)."
-        if result.failed > 0 { msg += " \(result.failed) couldn't be moved and were left where they were." }
+        if result.failed > 0 {
+            let some = result.failed == 1 ? "1 item stayed where it was, because \(result.reason)." : "\(result.failed) items stayed where they were, because \(result.reason)."
+            msg = (result.moved == 0 ? "" : msg + " ") + some.replacingOccurrences(of: "because they're", with: result.failed == 1 ? "because it's" : "because they're")
+                .replacingOccurrences(of: "because they aren't", with: result.failed == 1 ? "because it isn't" : "because they aren't")
+        }
         phase = .done(msg)
     }
 
@@ -924,35 +927,44 @@ final class Organizer: ObservableObject {
     func undo(_ rec: RunRecord) -> String {
         preparing?.cancel()
         let fm = FileManager.default
-        var back = 0, problems = 0
+        var back = 0, gone = 0, stuck: [String] = [], done = rec.restored ?? []
         for m in rec.moves.reversed() where !rec.isRestored(m) {
-            if fm.fileExists(atPath: m.to) && !fm.fileExists(atPath: m.from) {
-                try? fm.createDirectory(at: URL(fileURLWithPath: m.from).deletingLastPathComponent(), withIntermediateDirectories: true)
-                if (try? fm.moveItem(atPath: m.to, toPath: m.from)) != nil {
-                    back += 1
-                    memory.moved(from: m.to, to: m.from)
-                    FinderLook.removeOurTags(URL(fileURLWithPath: m.from))
-                } else { problems += 1 }
-            } else if !fm.fileExists(atPath: m.from) { problems += 1 }
+            guard fm.fileExists(atPath: m.to) else {
+                if !fm.fileExists(atPath: m.from) { gone += 1 }
+                continue
+            }
+            guard Disk.isFree(m.from, for: m.to) else { stuck.append("something else has their old name now"); continue }
+            do {
+                try fm.createDirectory(at: URL(fileURLWithPath: m.from).deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Disk.move(m.to, to: m.from)
+                back += 1
+                done.append(m.to)
+                memory.moved(from: m.to, to: m.from)
+                FinderLook.removeOurTags(URL(fileURLWithPath: m.from))
+            } catch { stuck.append(Disk.reason(error)) }
         }
         Applier.removeEmpty(rec.createdFolders)
         for f in rec.marked ?? [] { FinderLook.unmark(URL(fileURLWithPath: f)) }
         var r = rec
-        r.undone = true
+        // what couldn't go back can be tried again
+        if stuck.isEmpty { r.undone = true } else { r.restored = done }
         memory.save()
-        Self.saveRecord(r)
+        keep(r)
         loadHistory()
         if lastRun?.file == rec.file { lastRun = r }
-        return "Put back \(back) item\(back == 1 ? "" : "s") exactly where they were." + (problems > 0 ? " \(problems) had been moved since and were left alone." : "")
+        var msg = "Put back \(back) item\(back == 1 ? "" : "s") exactly where they were."
+        if gone > 0 { msg += " \(gone) had been moved since and were left alone." }
+        if let why = stuck.first { msg += " \(stuck.count) couldn't go back, because \(why). You can try again." }
+        return msg
     }
 
     func undoOne(_ rec: RunRecord, _ m: Move) -> String {
         let fm = FileManager.default
         guard fm.fileExists(atPath: m.to) else { return "That item isn't there anymore." }
-        guard !fm.fileExists(atPath: m.from) else { return "Something with the old name is already back in that spot." }
+        guard Disk.isFree(m.from, for: m.to) else { return "Something with the old name is already back in that spot." }
         do {
             try fm.createDirectory(at: URL(fileURLWithPath: m.from).deletingLastPathComponent(), withIntermediateDirectories: true)
-            try fm.moveItem(atPath: m.to, toPath: m.from)
+            try Disk.move(m.to, to: m.from)
             memory.moved(from: m.to, to: m.from)
             memory.save()
             FinderLook.removeOurTags(URL(fileURLWithPath: m.from))
@@ -960,13 +972,24 @@ final class Organizer: ObservableObject {
         var r = rec
         r.restored = (r.restored ?? []) + [m.to]
         if r.moves.allSatisfy({ r.isRestored($0) }) { r.undone = true }
-        Self.saveRecord(r)
+        keep(r)
         loadHistory()
         return "Put back: \((m.from as NSString).lastPathComponent)"
     }
 
     func record(_ file: String) -> RunRecord? { history.first { $0.file == file } }
     func showDetails(of rec: RunRecord) { openRun = rec.file; section = .history }
+
+    /// Undo works even when the record can't be saved, for example because the disk is full. It's tried again later.
+    private var unsaved: [RunRecord] = []
+
+    @discardableResult
+    private func keep(_ r: RunRecord) -> Bool {
+        unsaved.removeAll { $0.file == r.file }
+        if Self.saveRecord(r) { return true }
+        unsaved.append(r)
+        return false
+    }
 
     @discardableResult
     private static func saveRecord(_ r: RunRecord) -> Bool {
@@ -976,7 +999,10 @@ final class Organizer: ObservableObject {
         do { try enc.encode(r).write(to: dataDir.appendingPathComponent(r.file), options: .atomic); return true } catch { return false }
     }
 
-    func loadHistory() { history = Self.readHistory() }
+    func loadHistory() {
+        unsaved.removeAll { Self.saveRecord($0) }
+        history = (unsaved.filter { !$0.moves.isEmpty } + Self.readHistory().filter { r in !unsaved.contains { $0.file == r.file } }).sorted { $0.date > $1.date }
+    }
 
     private static func readHistory() -> [RunRecord] {
         let dec = JSONDecoder()

@@ -266,7 +266,7 @@ enum Prompt {
     Titles are 2 to 7 words, topic first, like "CSS 142 Midterm 2 Study Guide" or "Chase Bank Statement". \
     If the current name already has real words or numbers (a person's name, a project, a number like -3), keep them all in the title. \
     Never invent facts. If you truly can't tell what something is, use a low confidence. \
-    Answer with JSON only, no other text.
+    Answer in the format you are asked for, no other text.
     """
 
     nonisolated(unsafe) static var lastBatchSize = 1
@@ -296,8 +296,9 @@ enum Prompt {
             return p + """
 
 
-            Reply with ONLY a JSON array, one short list per item, in order: number, clear title (2 to 7 words, no date, no extension), one branch from the list, confidence from 0 to 1:
-            [[1, "clear title", "branch", 0.9]]
+            Reply with ONLY one line per item, in order: number | clear title (2 to 7 words, no date, no extension) | one branch from the list | how sure you are, from 0 to 9. Like these:
+            1 | Chase Bank Statement | Money | 9
+            2 | Unknown Diagram | Projects | 2
             """
         }
         return p + """
@@ -309,35 +310,83 @@ enum Prompt {
         """
     }
 
-    static func batch(_ items: [String]) -> String {
+    static func batch(_ items: [String], ruled: Bool = false) -> String {
         lastBatchSize = items.count
-        return "Items to organize:\n\n" + items.joined(separator: "\n\n") + "\n\nReply with ONLY the JSON array for \(items.count == 1 ? "this item" : "these \(items.count) items")."
+        let n = items.count
+        return "Items to organize:\n\n" + items.joined(separator: "\n\n") + "\n\nReply with ONLY "
+            + (ruled ? "one JSON array with \(n) object\(n == 1 ? "" : "s")." : "\(n) line\(n == 1 ? "" : "s"): number | clear title | branch | 0 to 9")
     }
 
-    /// Parses `[[1, "title", "branch", 0.9], ...]`, `[{"item": 1, ...}, ...]` or a single object into answers keyed by 0-based item index.
-    static func parseBatch(_ text: String) -> [Int: AIAnswer] {
-        var objs: [[String: Any]] = []
-        if let s = text.firstIndex(of: "["), let e = text.lastIndex(of: "]"), s < e,
-           let arr = try? JSONSerialization.jsonObject(with: Data(text[s...e].utf8)) as? [Any] {
-            let lists = arr.first is [Any] ? arr : arr.first is [String: Any] ? [] : [arr]          // one item may come without the outer brackets
-            objs = arr.compactMap { $0 as? [String: Any] } + lists.compactMap { $0 as? [Any] }.filter { $0.count >= 3 }.map { l in
-                ["item": l[0], "title": l[1], "branch": l[2], "confidence": l.count > 3 ? l[3] : 0.5]
-            }
-        } else if let s = text.firstIndex(of: "{"), let e = text.lastIndex(of: "}"), s < e,
-                  let o = try? JSONSerialization.jsonObject(with: Data(text[s...e].utf8)) as? [String: Any] {
-            objs = [o]
+    /// The answers by 0-based item. Reads lines like `1 | title | branch | 9` and JSON: `[{"item": 1, ...}, ...]` or `[[1, "title", "branch", 0.9]]`.
+    /// The AI sometimes splits its lists, forgets a number or stops halfway, so everything that can be read counts.
+    static func parseBatch(_ text: String, count: Int) -> [Int: AIAnswer] {
+        var res: [Int: AIAnswer] = [:], place = 0
+        func add(_ a: AIAnswer, _ item: Int?) {
+            // a second list may start at 1 again
+            var n = item.map { $0 - 1 } ?? place
+            if res[n] != nil { n = place }
+            while res[n] != nil { n += 1 }
+            place = n + 1
+            if (0..<count).contains(n) { res[n] = a }
         }
-        var res: [Int: AIAnswer] = [:]
-        for (i, o) in objs.enumerated() {
-            var a = AIAnswer()
-            a.title = (o["title"] as? String) ?? ""
-            a.branch = (o["branch"] as? String) ?? ""
-            a.folder = (o["folder"] as? String) ?? ""
-            a.leaveAlone = (o["leave_alone"] as? Bool) ?? false
-            a.confidence = (o["confidence"] as? NSNumber)?.doubleValue ?? Double((o["confidence"] as? String) ?? "") ?? 0.5
-            let n = ((o["item"] as? NSNumber)?.intValue ?? Int((o["item"] as? String) ?? "") ?? (i + 1)) - 1
-            res[n] = a
+        func sure(_ x: Any?) -> Double {
+            guard let v = (x as? NSNumber)?.doubleValue ?? (x as? String).flatMap({ Double($0.trimmingCharacters(in: .whitespaces)) }) else { return 0.5 }
+            return v <= 1 ? max(v, 0) : v <= 10 ? min(v / 9, 1) : min(v / 100, 1)
+        }
+        for piece in jsonPieces(text) {
+            guard let j = try? JSONSerialization.jsonObject(with: Data(Rx.replace(",\\s*(?=[\\]}]$)", in: piece, with: "").utf8)) else { continue }
+            if let o = j as? [String: Any] {
+                guard o["title"] != nil || o["branch"] != nil || o["leave_alone"] != nil else { continue }
+                var a = AIAnswer(title: (o["title"] as? String) ?? "", branch: (o["branch"] as? String) ?? "", folder: (o["folder"] as? String) ?? "")
+                a.leaveAlone = (o["leave_alone"] as? Bool) ?? false
+                a.confidence = sure(o["confidence"])
+                add(a, (o["item"] as? NSNumber)?.intValue ?? (o["item"] as? String).flatMap { Int($0) })
+            } else if var l = (j as? [Any])?[...] {
+                while l.count >= 2 {
+                    let item = (l.first as? NSNumber)?.intValue
+                    if item != nil { l.removeFirst() }
+                    guard let title = l.popFirst() as? String, let branch = l.popFirst() as? String else { break }
+                    var a = AIAnswer(title: title, branch: branch, confidence: 0.5)
+                    if let c = l.first as? NSNumber, c.doubleValue <= 1 { a.confidence = sure(c); l.removeFirst() }
+                    add(a, item)
+                }
+            }
+        }
+        guard res.isEmpty else { return res }
+        for line in text.split(whereSeparator: \.isNewline) {
+            var p = line.split(separator: "|", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: CharacterSet(charactersIn: " \t*`\"")) }
+            while p.first == "" { p.removeFirst() }          // "| 1 | title | branch | 9 |"
+            while p.last == "" { p.removeLast() }
+            guard p.count >= 3, let start = Rx.groups("^\\D{0,6}(\\d+)\\W*(.*)$", in: p[0]), let item = Int(start[1]) else { continue }
+            p[0] = start[2]                                  // "1. title | branch | 9"
+            var a = AIAnswer(confidence: 0.5)
+            if let last = p.last, let g = Rx.groups("^(\\d+(?:\\.\\d+)?)\\D*$", in: last), let v = Double(g[1]) {
+                a.confidence = last.contains(".") ? sure(v) : v <= 9 ? v / 9 : min(v / 100, 1)
+                p.removeLast()
+            }
+            a.branch = p.removeLast()
+            a.title = p.filter { !$0.isEmpty }.joined(separator: " ")          // a title can have a | of its own
+            if !a.title.isEmpty { add(a, item) }
         }
         return res
+    }
+
+    /// The innermost [lists] and {objects} in a text.
+    private static func jsonPieces(_ text: String) -> [String] {
+        var out: [String] = [], start: String.Index?, quoted = false, escaped = false
+        for i in text.indices {
+            let c = text[i]
+            if quoted {
+                if escaped { escaped = false } else if c == "\\" { escaped = true } else if c == "\"" { quoted = false }
+                continue
+            }
+            switch c {
+            case "\"" where start != nil: quoted = true
+            case "[", "{": start = i
+            case "]", "}": if let s = start { out.append(String(text[s...i])); start = nil }
+            default: break
+            }
+        }
+        return out
     }
 }

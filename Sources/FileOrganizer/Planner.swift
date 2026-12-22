@@ -113,7 +113,12 @@ final class MoveLog {
     }
 
     func add(_ step: RunRecord) throws {
-        try handle.write(contentsOf: JSONEncoder().encode(step) + Data("\n".utf8))
+        let end = try handle.offset()
+        do { try handle.write(contentsOf: JSONEncoder().encode(step) + Data("\n".utf8)) } catch {
+            // half a line would spoil the next one
+            try? handle.truncate(atOffset: end)
+            throw error
+        }
     }
 
     func finish() {
@@ -142,7 +147,15 @@ final class MoveLog {
 // MARK: - Applier: does the moves, records everything for undo, decorates the tree
 
 enum Applier {
-    struct Result { var record: RunRecord; var moved = 0; var failed = 0 }
+    struct Result {
+        var record: RunRecord
+        var moved = 0
+        var failed = 0
+        var why: [String: Int] = [:]
+        mutating func stays(_ reason: String) { failed += 1; why[reason, default: 0] += 1 }
+        /// The reason most of them have.
+        var reason: String { why.max { ($0.value, $1.key) < ($1.value, $0.key) }?.key ?? "" }
+    }
 
     /// Moves nothing if the undo log can't be written. Call `log.finish()` once the record is saved.
     /// `from` is the folder the files are in, `root` the one they go to. That is the same folder in most cases.
@@ -159,10 +172,10 @@ enum Applier {
         for (n, item) in plan.enumerated() {
             tell(n)
             let src = item.source
-            guard fm.fileExists(atPath: src.path) else { res.failed += 1; continue }
+            guard fm.fileExists(atPath: src.path) else { res.stays(Disk.gone); continue }
             // keep the original extension no matter what was typed
             var name = item.newStem
-            guard !name.isEmpty else { res.failed += 1; continue }
+            guard !name.isEmpty else { res.stays("they have no name"); continue }
             let ext = item.unit.isFolder ? "" : Rules.fullExt(src)
             if !ext.isEmpty { name += "." + ext }
             if item.newName == src.lastPathComponent { name = item.newName }        // it keeps its name, to the letter
@@ -170,7 +183,7 @@ enum Applier {
             var missing: [String] = []
             var p = item.destDir
             while !fm.fileExists(atPath: p.path) && p.path.hasPrefix(root.deletingLastPathComponent().path) { missing.append(p.path); p = p.deletingLastPathComponent() }
-            do { try fm.createDirectory(at: item.destDir, withIntermediateDirectories: true) } catch { res.failed += 1; continue }
+            do { try fm.createDirectory(at: item.destDir, withIntermediateDirectories: true) } catch { res.stays(Disk.reason(error)); continue }
             rec.createdFolders += missing
 
             let target = Rules.uniqueURL(folder: item.destDir, filename: name, current: src)
@@ -180,20 +193,20 @@ enum Applier {
             for c in item.unit.companions {
                 pairs.append((c, item.destDir.appendingPathComponent(targetStem + "." + c.pathExtension.lowercased())))
             }
-            if pairs.dropFirst().contains(where: { fm.fileExists(atPath: $0.1.path) }) { res.failed += 1; continue }
+            if pairs.dropFirst().contains(where: { fm.fileExists(atPath: $0.1.path) }) { res.stays("something with the same name is already there"); continue }
             var step = rec
             step.moves = pairs.map { Move(from: $0.0.path, to: $0.1.path) }
             step.createdFolders = missing
-            do { try log.add(step) } catch { res.failed += 1; continue }
-            var ok = true
+            do { try log.add(step) } catch { res.stays(Disk.reason(error)); continue }
+            var trouble: String?
             for (from, to) in pairs {
                 do {
-                    try fm.moveItem(at: from, to: to)        // never overwrites
+                    try Disk.move(from.path, to: to.path)        // never overwrites
                     rec.moves.append(Move(from: from.path, to: to.path))
                     if item.destDir.path != root.path { FinderLook.tag(to, type: item.type) }
-                } catch { ok = false }
+                } catch { trouble = Disk.reason(error) }
             }
-            if ok { res.moved += 1 } else { res.failed += 1 }
+            if let trouble { res.stays(trouble) } else { res.moved += 1 }
             touchedParents.insert(src.deletingLastPathComponent().path)
         }
 
@@ -209,6 +222,7 @@ enum Applier {
             }
         }
         rec.removedFolders = removed
+        if res.failed > 0 { removeEmpty(rec.createdFolders) }       // made for something that then couldn't move
         let tops = Set(plan.filter { $0.destDir.path != root.path }.map(\.type))
         rec.marked = tops.map { root.appendingPathComponent($0) }
             .filter { Inventory.isDir($0) && !FinderLook.isOurs($0) && !rec.createdFolders.contains($0.path) }.map(\.path)

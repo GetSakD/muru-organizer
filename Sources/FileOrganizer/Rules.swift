@@ -245,12 +245,50 @@ enum Rules {
         let ext = ns.pathExtension, stem = ns.deletingPathExtension
         var n = 2
         while FileManager.default.fileExists(atPath: target.path) {
-            if let current, target.path == current.path { return target }
+            if let current, Disk.same(target.path, current.path) { return target }
             target = folder.appendingPathComponent(ext.isEmpty ? "\(stem) \(n)" : "\(stem) \(n).\(ext)")
             n += 1
         }
         return target
     }
+}
+
+// MARK: - moving
+
+enum Disk {
+    /// One file under two spellings: a Mac doesn't tell "bill.pdf" from "Bill.pdf".
+    static func same(_ a: String, _ b: String) -> Bool {
+        if a == b { return true }
+        guard a.compare(b, options: [.caseInsensitive]) == .orderedSame else { return false }
+        var x = stat(), y = stat()
+        return lstat(a, &x) == 0 && lstat(b, &y) == 0 && x.st_ino == y.st_ino && x.st_dev == y.st_dev
+    }
+
+    /// True when `from` can go to `to` without touching something else.
+    static func isFree(_ to: String, for from: String) -> Bool { !FileManager.default.fileExists(atPath: to) || same(from, to) }
+
+    /// Never overwrites.
+    static func move(_ from: String, to: String) throws {
+        guard from != to, same(from, to) else { return try FileManager.default.moveItem(atPath: from, toPath: to) }
+        if rename(from, to) != 0 { throw CocoaError(errno == EACCES || errno == EPERM ? .fileWriteNoPermission : .fileWriteUnknown) }
+    }
+
+    /// Why something couldn't be moved, to finish "they stayed where they were, because …".
+    static func reason(_ error: Error) -> String {
+        var e = error as NSError
+        while let under = e.userInfo[NSUnderlyingErrorKey] as? NSError { e = under }
+        let code = e.domain == NSPOSIXErrorDomain ? Int32(e.code) : 0
+        switch (error as? CocoaError)?.code {
+        case _ where code == ENOSPC: return full
+        case .fileWriteOutOfSpace?: return full
+        case .fileWriteNoPermission?, .fileReadNoPermission?: return "they're locked or the app isn't allowed to change that folder"
+        case _ where code == EACCES || code == EPERM: return "they're locked or the app isn't allowed to change that folder"
+        case .fileWriteVolumeReadOnly?: return "that disk can't be changed"
+        case .fileNoSuchFile?, .fileReadNoSuchFile?: return gone
+        default: return "macOS refused"
+        }
+    }
+    static let full = "your disk is full", gone = "they aren't there anymore"
 }
 
 // MARK: - every core at once
