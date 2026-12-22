@@ -1,0 +1,686 @@
+import SwiftUI
+import AppKit
+import Quartz
+
+struct FileOrganizerApp: App {
+    @StateObject private var organizer = Organizer()
+    @StateObject private var updater = Updater()
+
+    var body: some Scene {
+        WindowGroup("File Organizer") {
+            ContentView()
+                .environmentObject(organizer)
+                .environmentObject(organizer.ai)
+                .environmentObject(updater)
+                .frame(minWidth: 1000, minHeight: 640)
+        }
+        .windowToolbarStyle(.unified)
+        .commands { CommandGroup(replacing: .newItem) {} }
+    }
+}
+
+enum SidebarItem: String, CaseIterable, Identifiable {
+    case cleanUp = "Clean Up", browse = "Browse", history = "History", settings = "Settings"
+    var id: String { rawValue }
+    var icon: String {
+        switch self {
+        case .cleanUp: return "sparkles"
+        case .browse: return "folder.badge.gearshape"
+        case .history: return "clock.arrow.circlepath"
+        case .settings: return "gearshape"
+        }
+    }
+}
+
+struct ContentView: View {
+    @EnvironmentObject var org: Organizer
+    @EnvironmentObject var updater: Updater
+
+    var body: some View {
+        NavigationSplitView {
+            List(SidebarItem.allCases, selection: $org.section) { s in
+                Label(s.rawValue, systemImage: s.icon).tag(s)
+            }
+            .navigationSplitViewColumnWidth(min: 170, ideal: 190)
+        } detail: {
+            VStack(spacing: 0) {
+                UpdateBanner()
+                switch org.section ?? .cleanUp {
+                case .cleanUp: CleanUpView()
+                case .browse: BrowseView()
+                case .history: HistoryView()
+                case .settings: SettingsView()
+                }
+            }
+        }
+        .task {
+            while !Task.isCancelled {
+                await updater.tick(busy: org.isBusy)
+                try? await Task.sleep(nanoseconds: 60_000_000_000)
+            }
+        }
+    }
+}
+
+struct UpdateBanner: View {
+    @EnvironmentObject var updater: Updater
+    @EnvironmentObject var org: Organizer
+    var body: some View {
+        switch updater.state {
+        case .idle, .checking, .upToDate: EmptyView()
+        case .available(let v):
+            HStack {
+                bar("arrow.down.circle", "File Organizer \(v) is ready.", .blue)
+                Button("Install and Reopen") { Task { await updater.install() } }
+                    .disabled(org.isBusy).padding(.trailing)
+            }
+        case .installing: bar("", "Installing the new version. File Organizer reopens by itself.", .blue, spinning: true)
+        case .failed(let why): bar("exclamationmark.triangle", why, .orange)
+        }
+    }
+    private func bar(_ icon: String, _ text: String, _ color: Color, spinning: Bool = false) -> some View {
+        HStack(spacing: 8) {
+            if spinning { ProgressView().controlSize(.small) } else { Image(systemName: icon) }
+            Text(text).font(.callout)
+            Spacer()
+        }
+        .padding(.horizontal, 14).padding(.vertical, 8)
+        .background(color.opacity(0.15))
+    }
+}
+
+// MARK: - Places
+
+struct Place: Identifiable, Hashable {
+    let name: String
+    let url: URL
+    var id: String { url.path }
+    static let standard: [Place] = ["Desktop", "Downloads", "Documents", "Pictures", "Movies"].map {
+        Place(name: $0, url: Rules.home.appendingPathComponent($0))
+    }
+}
+
+struct PlacePicker: View {
+    @Binding var place: Place
+    @State private var custom: [Place] = []
+    var body: some View {
+        HStack(spacing: 8) {
+            Picker("Folder", selection: $place) {
+                ForEach(Place.standard + custom) { Text($0.name).tag($0) }
+            }
+            .labelsHidden().frame(width: 190)
+            Button("Choose…") {
+                let panel = NSOpenPanel()
+                panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.prompt = "Choose"
+                if panel.runModal() == .OK, let url = panel.url {
+                    let p = Place(name: url.lastPathComponent, url: url)
+                    if !custom.contains(p) && !Place.standard.contains(p) { custom.append(p) }
+                    place = p
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Clean Up
+
+struct CleanUpView: View {
+    @EnvironmentObject var org: Organizer
+    @State private var place = Place.standard[0]
+
+    var body: some View {
+        VStack(spacing: 0) {
+            switch org.phase {
+            case .idle: start
+            case .scanning: scanning
+            case .review: ReviewView(rootName: place.name)
+            case .applying: ProgressView("Moving files and coloring folders…").frame(maxWidth: .infinity, maxHeight: .infinity)
+            case .done(let msg): done(msg)
+            }
+        }
+        .navigationTitle("Clean Up")
+    }
+
+    private var start: some View {
+        VStack(spacing: 20) {
+            Spacer()
+            Image(systemName: "square.grid.3x3.folder.fill.badge.plus")
+                .font(.system(size: 54, weight: .light)).foregroundStyle(.tint)
+            Text("Organize a folder").font(.largeTitle.weight(.semibold))
+            Text("Files go into simple folders by type, like Photos, PDFs and Documents, with one branch inside, like School or Money.\nYou review everything before it moves.")
+                .multilineTextAlignment(.center).foregroundStyle(.secondary).frame(maxWidth: 640)
+            PlacePicker(place: $place)
+            RulesBox().frame(maxWidth: 560)
+            VStack(alignment: .leading) {
+                Toggle("Open my folders and re-sort what's inside (projects, shoots, models and apps always stay whole)", isOn: $org.openFolders)
+                Toggle("Also redo files that earlier cleanups already sorted", isOn: $org.redo)
+            }
+            .toggleStyle(.checkbox).foregroundStyle(.secondary)
+            Button { org.startScan(folder: place.url) } label: {
+                Label("Organize \(place.name)", systemImage: "wand.and.stars")
+                    .font(.title3.weight(.semibold)).padding(.horizontal, 22).padding(.vertical, 6)
+            }
+            .buttonStyle(.borderedProminent).controlSize(.large).keyboardShortcut(.defaultAction)
+            AIBadge()
+            Spacer()
+        }
+        .padding(40).frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var scanning: some View {
+        VStack(spacing: 16) {
+            Spacer()
+            AIBadge()
+            ProgressView(value: org.progress) {
+                Text(org.found == 0 ? "Looking through \(place.name)…" : "Reading with AI… \(Int(org.progress * Double(org.found))) of \(org.found) items")
+                    .font(.headline)
+            } currentValueLabel: {
+                Text(org.current).lineLimit(1).truncationMode(.middle)
+            }
+            .frame(maxWidth: 560)
+            Text("Nothing moves until you press Apply.").foregroundStyle(.secondary)
+            Button("Cancel", role: .cancel) { org.cancelScan() }
+            Spacer()
+        }
+        .padding(40).frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func done(_ msg: String) -> some View {
+        VStack(spacing: 16) {
+            Spacer()
+            Image(systemName: "checkmark.circle.fill").font(.system(size: 54)).foregroundStyle(.green)
+            Text(msg).font(.title2.weight(.semibold)).multilineTextAlignment(.center)
+            HStack {
+                if let last = org.lastRun, !last.undone, !last.moves.isEmpty {
+                    Button("Undo") { org.phase = .done(org.undo(last)) }
+                    Button("See Exactly What Changed") { org.showDetails(of: last); org.reset() }
+                }
+                Button("Browse the New Folders") { org.reset(); org.section = .browse }.buttonStyle(.borderedProminent)
+                Button("Done") { org.reset() }
+            }
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// The command line: type a rule in plain words and press Return.
+struct RulesBox: View {
+    @EnvironmentObject var org: Organizer
+    @State private var text = ""
+    private func add() { org.addRule(text); text = "" }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text(">").foregroundStyle(.tint).fontWeight(.bold)
+                TextField("Tell it what you want, like: put receipts in a folder called Taxes", text: $text)
+                    .textFieldStyle(.plain).onSubmit(add)
+                Button("Add", action: add).disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+            .font(.body.monospaced())
+            .padding(10).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+            ForEach(org.rules, id: \.self) { r in
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                    Text(r).lineLimit(2)
+                    Spacer()
+                    Button { org.removeRule(r) } label: { Image(systemName: "xmark.circle") }
+                        .buttonStyle(.borderless).help("Remove this rule").accessibilityLabel("Remove rule: \(r)")
+                }
+                .font(.callout).padding(.horizontal, 10)
+            }
+        }
+    }
+}
+
+struct AIBadge: View {
+    @EnvironmentObject var ai: AIEngine
+    var body: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: ai.kind == .qwen ? "cpu.fill" : ai.kind == .none ? "hourglass" : "exclamationmark.triangle.fill")
+                    .foregroundStyle(ai.kind == .qwen ? .green : .orange)
+                Text(ai.status).font(.callout).foregroundStyle(.secondary)
+            }
+            if let p = ai.downloadProgress { ProgressView(value: p).frame(width: 320) }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 6)
+        .background(.quaternary.opacity(0.5), in: Capsule())
+        .frame(maxWidth: 700)
+    }
+}
+
+/// "/Users/x/Desktop/PDFs/Money" -> "Desktop › PDFs › Money"
+func prettyPath(_ path: String) -> String {
+    let home = Rules.home.path
+    let p = path.hasPrefix(home) ? String(path.dropFirst(home.count)) : path
+    return p.split(separator: "/").joined(separator: " › ")
+}
+
+func typeColor(_ path: String) -> NSColor {
+    for comp in path.split(separator: "/").reversed() { if let t = Taxonomy.type(String(comp)) { return t.color } }
+    return .secondaryLabelColor
+}
+
+// MARK: - Review (grouped by where things go)
+
+struct ReviewView: View {
+    @EnvironmentObject var org: Organizer
+    let rootName: String
+    private var count: Int { org.plan.filter(\.include).count }
+    private var groups: [DestGroup] {
+        Dictionary(grouping: Array(org.plan.indices), by: { org.plan[$0].destDir.path })
+            .sorted { $0.key.localizedStandardCompare($1.key) == .orderedAscending }
+            .map { DestGroup(path: $0.key, idx: $0.value) }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Review: \(org.plan.count) items into \(groups.count) folders").font(.title2.weight(.semibold))
+                    Text("Click any name to change it. Untick anything you want left where it is.").foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("All") { for i in org.plan.indices { org.plan[i].include = true } }
+                Button("None") { for i in org.plan.indices { org.plan[i].include = false } }
+            }
+            .padding()
+            List {
+                ForEach(groups) { g in
+                    let path = g.path, idx = g.idx
+                    Section {
+                        ForEach(idx, id: \.self) { i in ReviewRow(item: $org.plan[i]) }
+                    } header: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "folder.fill").foregroundStyle(Color(nsColor: typeColor(path)))
+                            Text(prettyPath(path.replacingOccurrences(of: org.root.path, with: "/" + rootName))).font(.headline)
+                            Text("\(idx.count)").foregroundStyle(.secondary)
+                            if !FileManager.default.fileExists(atPath: path) {
+                                Text("new folder").font(.caption).padding(.horizontal, 6).background(.green.opacity(0.18), in: Capsule())
+                            }
+                        }
+                        .padding(.vertical, 3)
+                    }
+                }
+            }
+            .listStyle(.inset(alternatesRowBackgrounds: true))
+            Divider()
+            HStack {
+                Button("Cancel", role: .cancel) { org.reset() }
+                Spacer()
+                Text("Nothing is deleted. Undo anytime in History.").foregroundStyle(.secondary).font(.callout)
+                Button { org.apply() } label: { Text("Apply \(count) Change\(count == 1 ? "" : "s")").padding(.horizontal, 10) }
+                    .buttonStyle(.borderedProminent).controlSize(.large).disabled(count == 0).keyboardShortcut(.defaultAction)
+            }
+            .padding()
+        }
+    }
+}
+
+struct DestGroup: Identifiable {
+    let path: String
+    let idx: [Int]
+    var id: String { path }
+}
+
+struct ReviewRow: View {
+    @Binding var item: PlanItem
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Toggle("", isOn: $item.include).labelsHidden().toggleStyle(.checkbox).padding(.top, 3)
+            Image(nsImage: NSWorkspace.shared.icon(forFile: item.source.path)).resizable().frame(width: 32, height: 32)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("was: " + item.source.path.replacingOccurrences(of: Rules.home.path + "/", with: ""))
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
+                TextField("New name", text: $item.newName).textFieldStyle(.plain).font(.body.weight(.medium))
+                if !item.note.isEmpty {
+                    Text(item.note).font(.caption).foregroundStyle(item.unsure ? .orange : .secondary)
+                }
+            }
+            Spacer()
+            if item.unit.isFolder {
+                Text("whole folder").font(.caption.weight(.medium)).padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(.blue.opacity(0.15), in: Capsule())
+            }
+            Button { NSWorkspace.shared.activateFileViewerSelecting([item.source]) } label: { Image(systemName: "magnifyingglass") }
+                .buttonStyle(.borderless).help("Show in Finder")
+        }
+        .padding(.vertical, 3)
+        .opacity(item.include ? 1 : 0.5)
+    }
+}
+
+// MARK: - Browse (the tree)
+
+final class Node: Identifiable, Hashable {
+    let id: String
+    let url: URL
+    let name: String
+    let isDir: Bool
+    let color: NSColor
+    let symbol: String
+    var count = 0
+    lazy var children: [Node]? = loadChildren()
+
+    init(url: URL, name: String? = nil, isDir: Bool, color: NSColor = .secondaryLabelColor, symbol: String = "folder.fill") {
+        self.id = url.path
+        self.url = url; self.name = name ?? url.lastPathComponent; self.isDir = isDir
+        self.color = color; self.symbol = symbol
+        if isDir {
+            count = ((try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? []).filter { !$0.hasPrefix(".") && $0 != "Icon\r" }.count
+        }
+    }
+    static func == (a: Node, b: Node) -> Bool { a.id == b.id }
+    func hash(into h: inout Hasher) { h.combine(id) }
+
+    private func loadChildren() -> [Node]? {
+        guard isDir else { return nil }
+        let fm = FileManager.default
+        let items = ((try? fm.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isDirectoryKey, .isPackageKey], options: [.skipsHiddenFiles])) ?? [])
+            .filter { $0.lastPathComponent != "Icon\r" }
+            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+        var out: [Node] = []
+        for i in items.prefix(500) { out.append(Node.make(i, color: color)) }
+        return out
+    }
+
+    static func make(_ u: URL, color: NSColor) -> Node {
+        let v = try? u.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
+        let dir = (v?.isDirectory ?? false) && !(v?.isPackage ?? false)
+        let sym = dir ? "folder.fill" : "doc"
+        return Node(url: u, isDir: dir, color: color, symbol: sym)
+    }
+
+}
+
+struct BrowseView: View {
+    @EnvironmentObject var org: Organizer
+    @State private var place = Place.standard[0]
+    @State private var roots: [Node] = []
+    @State private var selection: Node?
+    @State private var search = ""
+    @State private var results: [URL] = []
+
+    var body: some View {
+        HSplitView {
+            VStack(spacing: 0) {
+                HStack {
+                    PlacePicker(place: $place)
+                    Spacer()
+                    Button { reload() } label: { Image(systemName: "arrow.clockwise") }.help("Refresh")
+                }
+                .padding(10)
+                TextField("Search everything in \(place.name)", text: $search)
+                    .textFieldStyle(.roundedBorder).padding(.horizontal, 10).padding(.bottom, 8)
+                    .onSubmit { runSearch() }
+                if !search.isEmpty {
+                    List(results, id: \.path) { u in
+                        Button { selection = Node.make(u, color: .secondaryLabelColor) } label: {
+                            VStack(alignment: .leading) {
+                                Text(u.lastPathComponent)
+                                Text(prettyPath(u.deletingLastPathComponent().path)).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }.buttonStyle(.plain)
+                    }
+                } else if roots.isEmpty {
+                    ContentUnavailableView("Not organized yet", systemImage: "folder",
+                                           description: Text("Use Clean Up on \(place.name) and its folders show up here."))
+                } else {
+                    List(roots, children: \.children, selection: $selection) { n in
+                        HStack(spacing: 8) {
+                            Image(systemName: n.symbol).foregroundStyle(Color(nsColor: n.color)).frame(width: 18)
+                            Text(n.name)
+                            Spacer()
+                            if n.isDir { Text("\(n.count)").font(.caption).foregroundStyle(.secondary) }
+                        }
+                        .tag(n)
+                    }
+                }
+            }
+            .frame(minWidth: 380, idealWidth: 440)
+
+            DetailPane(node: selection)
+                .frame(minWidth: 340, maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .navigationTitle("Browse")
+        .onAppear { if org.root.path != place.url.path, let p = Place.standard.first(where: { $0.url == org.root }) { place = p }; reload() }
+        .onChange(of: place) { _, _ in reload() }
+        .onChange(of: search) { _, _ in runSearch() }
+    }
+
+    private func reload() {
+        selection = nil
+        let fm = FileManager.default
+        var out: [Node] = []
+        let folders = ((try? fm.contentsOfDirectory(at: place.url, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? [])
+            .filter { Inventory.isDir($0) && FinderLook.isOurs($0) }
+        for u in folders.sorted(by: { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }) {
+            let t = Taxonomy.type(u.lastPathComponent)
+            out.append(Node(url: u, isDir: true, color: t?.color ?? .secondaryLabelColor, symbol: t?.symbol ?? "folder.fill"))
+        }
+        roots = out
+    }
+
+    private func runSearch() {
+        let q = search.lowercased()
+        guard q.count >= 2 else { results = []; return }
+        var found: [URL] = []
+        if let e = FileManager.default.enumerator(at: place.url, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles, .skipsPackageDescendants]) {
+            for case let u as URL in e {
+                if u.lastPathComponent.lowercased().contains(q) { found.append(u); if found.count >= 300 { break } }
+            }
+        }
+        results = found
+    }
+}
+
+struct DetailPane: View {
+    let node: Node?
+
+    var body: some View {
+        if let n = node {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 10) {
+                    Image(systemName: n.symbol).font(.title).foregroundStyle(Color(nsColor: n.color))
+                    VStack(alignment: .leading) {
+                        Text(n.name).font(.title3.weight(.semibold)).lineLimit(2)
+                        Text(prettyPath(n.url.deletingLastPathComponent().path)).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                if n.isDir {
+                    Text("\(n.count) item\(n.count == 1 ? "" : "s") inside").foregroundStyle(.secondary)
+                    HStack {
+                        Button("Open in Finder") { NSWorkspace.shared.open(n.url) }
+                    }
+                } else {
+                    QuickLookPreview(url: n.url).frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                    HStack {
+                        Button("Open") { NSWorkspace.shared.open(n.url) }
+                        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([n.url]) }
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding()
+        } else {
+            ContentUnavailableView("Pick something on the left", systemImage: "sidebar.left",
+                                   description: Text("Open a folder to see its branches and files."))
+        }
+    }
+
+}
+
+struct QuickLookPreview: NSViewRepresentable {
+    let url: URL
+    func makeNSView(context: Context) -> QLPreviewView {
+        let v = QLPreviewView(frame: .zero, style: .normal)!
+        v.autostarts = true
+        return v
+    }
+    func updateNSView(_ v: QLPreviewView, context: Context) { v.previewItem = url as NSURL }
+}
+
+// MARK: - History
+
+struct HistoryView: View {
+    @EnvironmentObject var org: Organizer
+    var body: some View {
+        Group {
+            if let file = org.openRun, let rec = org.record(file) {
+                RunDetailView(rec: rec)
+            } else if org.history.isEmpty {
+                ContentUnavailableView("No cleanups yet", systemImage: "clock",
+                                       description: Text("Every cleanup shows up here: what moved, where it went, and an undo button."))
+            } else {
+                List(org.history) { rec in
+                    Button { org.openRun = rec.file } label: {
+                        HStack {
+                            Image(systemName: rec.undone ? "arrow.uturn.backward.circle" : "checkmark.circle.fill")
+                                .foregroundStyle(rec.undone ? Color.secondary : Color.green).font(.title2)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(rec.date.formatted(date: .abbreviated, time: .shortened)).font(.headline)
+                                Text("\(rec.moves.count) items in \(URL(fileURLWithPath: rec.folder).lastPathComponent) → \(rec.byFolder.count) folders" + (rec.undone ? " · undone" : ""))
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+                        }
+                        .contentShape(Rectangle()).padding(.vertical, 4)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .navigationTitle("History")
+        .onAppear { org.loadHistory() }
+    }
+}
+
+struct RunDetailView: View {
+    @EnvironmentObject var org: Organizer
+    let rec: RunRecord
+    @State private var search = ""
+    @State private var message = ""
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Button { org.openRun = nil } label: { Label("All Cleanups", systemImage: "chevron.left") }.buttonStyle(.borderless)
+                Spacer()
+                TextField("Search", text: $search).textFieldStyle(.roundedBorder).frame(width: 220)
+                if !rec.undone { Button("Undo All") { message = org.undo(rec) } }
+            }
+            .padding([.horizontal, .top])
+            VStack(alignment: .leading, spacing: 2) {
+                Text(rec.date.formatted(date: .complete, time: .shortened)).font(.title2.weight(.semibold))
+                Text("\(rec.moves.count) items from \(prettyPath(rec.folder)) went into \(rec.byFolder.count) folders. Nothing was deleted.")
+                    .foregroundStyle(.secondary)
+                if !message.isEmpty { Text(message).foregroundStyle(.blue).padding(.top, 4) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading).padding()
+            List {
+                ForEach(rec.byFolder) { group in
+                    let moves = group.moves.filter { search.isEmpty || $0.to.localizedCaseInsensitiveContains(search) || $0.from.localizedCaseInsensitiveContains(search) }
+                    if !moves.isEmpty {
+                        Section {
+                            ForEach(moves, id: \.to) { m in row(m) }
+                        } header: {
+                            HStack {
+                                Image(systemName: "folder.fill").foregroundStyle(Color(nsColor: typeColor(group.folder)))
+                                Text(prettyPath(group.folder)).font(.headline)
+                                Text("\(group.moves.count)").foregroundStyle(.secondary)
+                                Spacer()
+                                Button("Open Folder") { NSWorkspace.shared.open(URL(fileURLWithPath: group.folder)) }.buttonStyle(.borderless)
+                            }
+                            .padding(.vertical, 4)
+                        }
+                    }
+                }
+            }
+            .listStyle(.inset(alternatesRowBackgrounds: true))
+        }
+    }
+
+    private func row(_ m: Move) -> some View {
+        let restored = rec.isRestored(m)
+        let current = restored ? m.from : m.to
+        let exists = FileManager.default.fileExists(atPath: current)
+        return HStack(spacing: 12) {
+            Image(nsImage: NSWorkspace.shared.icon(forFile: current)).resizable().frame(width: 32, height: 32)
+            VStack(alignment: .leading, spacing: 3) {
+                Text((m.to as NSString).lastPathComponent).font(.body.weight(.medium)).strikethrough(restored)
+                Text("was \((m.from as NSString).lastPathComponent) in \(prettyPath((m.from as NSString).deletingLastPathComponent))")
+                    .font(.caption).foregroundStyle(.secondary)
+                if restored { Text("Put back").font(.caption).foregroundStyle(.orange) }
+                else if !exists { Text("Moved or renamed since").font(.caption).foregroundStyle(.orange) }
+            }
+            Spacer()
+            if exists {
+                Button { NSWorkspace.shared.open(URL(fileURLWithPath: current)) } label: { Image(systemName: "eye") }.help("Open")
+                Button { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: current)]) } label: { Image(systemName: "magnifyingglass") }.help("Show in Finder")
+            }
+            if !restored && exists { Button("Undo") { message = org.undoOne(rec, m) } }
+        }
+        .buttonStyle(.borderless).padding(.vertical, 3)
+    }
+}
+
+// MARK: - Settings
+
+struct SettingsView: View {
+    @EnvironmentObject var org: Organizer
+    @EnvironmentObject var ai: AIEngine
+    @EnvironmentObject var updater: Updater
+
+    var body: some View {
+        Form {
+            Section("Updates") {
+                HStack {
+                    VStack(alignment: .leading) {
+                        Text("Version \(Updater.current)")
+                        Text(updater.message).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Check for Updates") { Task { await updater.check() } }.disabled(updater.state == .checking || updater.state == .installing)
+                }
+                Toggle("Look for a new version every 7 days", isOn: $updater.automatic)
+            }
+            Section("Your rules") { RulesBox() }
+            Section {
+                AIBadge()
+                Picker("Model", selection: Binding(get: { ai.choice.id }, set: { id in
+                    if let c = QwenChoice.options.first(where: { $0.id == id }) { Task { await ai.switchModel(c) } }
+                })) {
+                    ForEach(QwenChoice.options, id: \.id) { Text("\($0.label), about \(Int($0.gigabytes)) GB").tag($0.id) }
+                }
+                Text(String(format: "This Mac has %.0f GB of memory. Picked automatically: %@.", QwenChoice.memoryGB, QwenChoice.automatic.label))
+                    .font(.caption).foregroundStyle(.secondary)
+            } header: { Text("AI (runs on this Mac)") }
+            Section("Cleaning") {
+                Toggle("Show the review before moving anything", isOn: $org.reviewFirst)
+                Toggle("Open my folders and re-sort what's inside", isOn: $org.openFolders)
+            }
+            Section {
+                TextEditor(text: $org.coursesText).font(.body.monospaced()).frame(minHeight: 110)
+            } header: { Text("Your classes (one per line)") } footer: {
+                Text("Each class gets its own branch, for example PDFs › CSS 142 Computer Programming. Add new classes each term.")
+            }
+            Section("The folders") {
+                ForEach(Taxonomy.types) { t in
+                    HStack {
+                        Image(systemName: t.symbol).foregroundStyle(Color(nsColor: t.color)).frame(width: 20)
+                        Text(t.name)
+                        Text(t.hint).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Text("Inside each one: " + Taxonomy.branches.map(\.name).joined(separator: ", ") + ", or one of your classes. A folder is only made when something goes in it.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+        .navigationTitle("Settings")
+    }
+}

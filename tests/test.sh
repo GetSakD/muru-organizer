@@ -1,0 +1,61 @@
+#!/bin/bash
+# Runs the built app on a throwaway folder and checks where everything ends up.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+BIN="$PWD/dist/File Organizer.app/Contents/MacOS/FileOrganizer"
+T="$(mktemp -d)"; T="$(cd "$T" && pwd -P)"
+python3 tests/fake_ollama.py & FAKE=$!
+trap 'kill $FAKE; rm -rf "$T"' EXIT
+sleep 1
+defaults write com.murusak.fileorganizer courses "MATH 207 Differential Equations"
+
+list() { (cd "$T/d" && find . -type f ! -name '.*' ! -name $'Icon\r' | sort); }
+has() { if ! list | grep -qxF "./$1"; then echo "MISSING: $1"; list; exit 1; fi; echo "ok: $1"; }
+hasnt() { if [ -e "$T/d/$1" ]; then echo "SHOULD BE GONE: $1"; list; exit 1; fi; echo "ok, not there: $1"; }
+clean() { "$BIN" --clean "$T/d" --ollama fake "$@"; }
+age() { find "$T/d" -exec touch -t 202612010900 {} +; }
+fresh() { rm -rf "$T/d"; mkdir -p "$T/d"; }
+
+echo "== types, branches, classes, whole projects"
+fresh; cd "$T/d"
+echo "Chase statement" > scan001.txt; echo "Laplace transform" > ws.md; echo "mystery" > untitled.txt
+echo "invented" > trip.txt; echo x > "Blender 4.dmg"; echo x > song.zip
+mkdir -p site/src "My Notes"; echo '{}' > site/package.json; echo hi > site/src/a.js; echo "Chase statement two" > "My Notes/image2.txt"
+cd - >/dev/null; age; before="$(list)"
+clean
+has "Documents/Money/Chase Bank Statement 2026-12-01.txt"
+has "Documents/Money/Chase Bank Statement 2026-12-01 2.txt"
+has "Code/Personal/site/package.json"
+has "Code/Personal/site/src/a.js"
+has "Zips/Song 2026-12-01.zip"
+hasnt "Banana"; hasnt "My Notes"
+list | grep -q "^./Documents/MATH 207 Differential Equations/" || { echo "class branch missing"; list; exit 1; }
+list | grep -q "^./Apps/Blender 4 " || { echo "installer missing"; list; exit 1; }
+
+echo "== a second cleanup changes nothing"
+after="$(list)"; clean | grep "already tidy"; [ "$(list)" = "$after" ]
+
+echo "== undo puts everything back"
+"$BIN" --undo; [ "$(list)" = "$before" ] || { list; exit 1; }
+
+echo "== numbered folders from the old version are opened up"
+fresh; mkdir -p "$T/d/40-49 Life Admin/42 Money and Bills/42.01 Bank" "$T/d/20-29 Creative/21 Photo Shoots/21.03 Beach Shoot" "$T/d/90-99 Archive/91 Backups" "$T/d/10-19 My Own"
+echo "Chase statement" > "$T/d/40-49 Life Admin/42 Money and Bills/42.01 Bank/scan1.txt"
+for i in $(seq 1 13); do echo x > "$T/d/20-29 Creative/21 Photo Shoots/21.03 Beach Shoot/IMG_$i.jpg"; done
+echo x > "$T/d/90-99 Archive/91 Backups/old stuff.zip"; echo map > "$T/d/00.00 Folder Map.md"
+age; before="$(list)"; clean
+has "Documents/Money/Chase Bank Statement 2026-12-01.txt"
+has "Photos/Personal/Beach Shoot/IMG_1.jpg"
+has "Zips/Old Stuff 2026-12-01.zip"
+hasnt "40-49 Life Admin"; hasnt "20-29 Creative"; hasnt "90-99 Archive"; hasnt "00.00 Folder Map.md"
+"$BIN" --undo; [ "$(list)" = "$(echo "$before" | grep -v 'Folder Map')" ] || { list; exit 1; }
+
+echo "== rules"
+fresh; echo "Chase statement" > "$T/d/scan1.txt"; echo x > "$T/d/holiday.zip"; age
+clean --rule "put bank statements in a folder called Taxes" --rule "leave zip files alone"
+has "Taxes/Chase Bank Statement 2026-12-01.txt"; has "holiday.zip"
+
+echo "== someone's own Photos folder is safe"
+fresh; mkdir -p "$T/d/Photos"; for i in $(seq 1 13); do echo x > "$T/d/Photos/IMG_$i.jpg"; done; age; before="$(list)"
+clean; [ "$(list)" = "$before" ] || { list; exit 1; }
+echo "ALL PASSED"

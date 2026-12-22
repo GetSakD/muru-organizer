@@ -1,0 +1,249 @@
+import Foundation
+import CoreImage
+import MLXVLM
+import MLXLMCommon
+import MLXHuggingFace
+import HuggingFace
+import Tokenizers
+#if canImport(FoundationModels)
+import FoundationModels
+#endif
+
+enum EngineKind: String {
+    case qwen = "Qwen 3.5 (built in)"
+    case apple = "Apple Intelligence"
+    case ollama = "Ollama"
+    case none = "No AI"
+}
+
+/// Which Qwen fits this Mac. Picked automatically from the Mac's memory.
+struct QwenChoice {
+    let id: String
+    let label: String
+    let gigabytes: Double
+
+    static let options = [
+        QwenChoice(id: "mlx-community/Qwen3.5-9B-MLX-4bit", label: "Qwen 3.5 9B (best)", gigabytes: 6.0),
+        QwenChoice(id: "mlx-community/Qwen3.5-4B-MLX-4bit", label: "Qwen 3.5 4B (faster)", gigabytes: 3.0),
+    ]
+
+    static var memoryGB: Double { Double(ProcessInfo.processInfo.physicalMemory) / 1_073_741_824 }
+
+    static var automatic: QwenChoice { memoryGB >= 15 ? options[0] : options[1] }
+
+    static func saved() -> QwenChoice {
+        let id = UserDefaults.standard.string(forKey: "qwenModel") ?? ""
+        return options.first { $0.id == id } ?? automatic
+    }
+}
+
+/// The AI inside the app. Qwen 3.5 runs on this Mac's GPU through Apple's MLX.
+/// Apple Intelligence / Ollama are only used while Qwen is still downloading or if it fails to load.
+@MainActor
+final class AIEngine: ObservableObject {
+    @Published private(set) var kind: EngineKind = .none
+    @Published private(set) var status = "Getting the AI ready…"
+    @Published private(set) var downloadProgress: Double?     // 0…1 while the model downloads
+    @Published var choice = QwenChoice.saved()
+
+    private var container: ModelContainer?
+    private var loading = false
+
+    var isReady: Bool { kind != .none }
+
+    /// Set by the command line tool to use Ollama instead of the built-in model.
+    var ollamaOnly: String?
+
+    /// Loads Qwen (downloading it the first time). Safe to call many times.
+    func prepare() async {
+        if let ollamaOnly { ollamaModel = ollamaOnly; kind = .ollama; status = "Using Ollama"; return }
+        if container != nil { kind = .qwen; return }
+        if loading { return }
+        loading = true
+        defer { loading = false }
+        status = "Loading \(choice.label)…"
+        do {
+            let c = try await VLMModelFactory.shared.loadContainer(
+                from: #hubDownloader(),
+                using: #huggingFaceTokenizerLoader(),
+                configuration: ModelConfiguration(id: choice.id, extraEOSTokens: ["<|im_end|>"]),
+                progressHandler: { p in
+                    let f = p.fractionCompleted
+                    Task { @MainActor in
+                        self.downloadProgress = f < 1 ? f : nil
+                        if f < 1 {
+                            self.status = String(format: "Downloading %@ (one time, about %.0f GB)… %.0f%%",
+                                                 self.choice.label, self.choice.gigabytes, f * 100)
+                        }
+                    }
+                }
+            )
+            container = c
+            downloadProgress = nil
+            kind = .qwen
+            status = "\(choice.label) is running on this Mac. Private and free; nothing leaves your computer."
+        } catch {
+            downloadProgress = nil
+            await fallback(reason: "Qwen couldn't load (\(error.localizedDescription)).")
+        }
+    }
+
+    func switchModel(_ c: QwenChoice) async {
+        UserDefaults.standard.set(c.id, forKey: "qwenModel")
+        choice = c
+        container = nil
+        kind = .none
+        await prepare()
+    }
+
+    /// Ask the AI. Pictures go to Qwen directly; other engines only get the text.
+    func ask(_ prompt: String, images: [CGImage]) async throws -> String {
+        switch kind {
+        case .qwen:
+            guard let container else { throw err("Model not loaded") }
+            let session = ChatSession(
+                container,
+                instructions: Prompt.instructions,
+                generateParameters: GenerateParameters(maxTokens: 60 + 70 * max(1, Prompt.lastBatchSize), temperature: 0.1),
+                processing: .init(resize: CGSize(width: 448, height: 448)),
+                additionalContext: ["enable_thinking": false]
+            )
+            let out = try await session.respond(to: prompt, images: images.map { UserInput.Image.ciImage(CIImage(cgImage: $0)) },
+                                                videos: [], audios: [])
+            return Self.stripThinking(out)
+        case .apple:
+            #if canImport(FoundationModels)
+            if #available(macOS 26.0, *) {
+                let s = LanguageModelSession(instructions: Prompt.instructions)
+                return try await s.respond(to: prompt).content
+            }
+            #endif
+            throw err("Apple Intelligence unavailable")
+        case .ollama:
+            return try await ollama(prompt)
+        case .none:
+            throw err("No AI")
+        }
+    }
+
+    static func stripThinking(_ s: String) -> String {
+        if let r = s.range(of: "</think>") { return String(s[r.upperBound...]) }
+        return s
+    }
+
+    // MARK: fallbacks
+
+    private func fallback(reason: String) async {
+        #if canImport(FoundationModels)
+        if #available(macOS 26.0, *), case .available = SystemLanguageModel.default.availability {
+            kind = .apple
+            status = "\(reason) Using Apple Intelligence for now."
+            return
+        }
+        #endif
+        if await ollamaReachable() {
+            kind = .ollama
+            status = "\(reason) Using Ollama for now."
+            return
+        }
+        kind = .none
+        status = "\(reason) No AI available."
+    }
+
+    private var ollamaModel = "gemma3:4b"
+
+    private func ollamaReachable() async -> Bool {
+        var req = URLRequest(url: URL(string: "http://127.0.0.1:11434/api/tags")!)
+        req.timeoutInterval = 2
+        guard let (data, _) = try? await URLSession.shared.data(for: req),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let models = json["models"] as? [[String: Any]] else { return false }
+        let names = models.compactMap { $0["name"] as? String }
+        if let first = names.first, !names.contains(where: { $0.hasPrefix(ollamaModel) }) { ollamaModel = first }
+        return !names.isEmpty
+    }
+
+    private func ollama(_ prompt: String) async throws -> String {
+        var req = URLRequest(url: URL(string: "http://127.0.0.1:11434/api/generate")!)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 600
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: [
+            "model": ollamaModel, "prompt": Prompt.instructions + "\n\n" + prompt, "stream": false, "think": false,
+            "options": ["temperature": 0.1, "num_ctx": 8192]])
+        let (data, _) = try await URLSession.shared.data(for: req)
+        return ((try JSONSerialization.jsonObject(with: data) as? [String: Any])?["response"] as? String) ?? ""
+    }
+
+    private func err(_ s: String) -> NSError { NSError(domain: "AI", code: 1, userInfo: [NSLocalizedDescriptionKey: s]) }
+}
+
+// MARK: - What we ask the AI
+
+struct AIAnswer: Codable {
+    var title = ""
+    var branch = ""             // School, Money… or one of the classes
+    var folder = ""             // only when one of the person's own rules names a folder
+    var leaveAlone = false      // only when one of the person's own rules says so
+    var confidence = 0.0
+}
+
+enum Prompt {
+    static let instructions = """
+    You organize a person's files so anything can be found in seconds. \
+    For each item you get, decide two things: a clear title and the one branch it belongs to. \
+    Titles are 2 to 7 words, topic first, like "CSS 142 Midterm 2 Study Guide" or "Chase Bank Statement". \
+    If the current name already has real words or numbers (a person's name, a project, a number like -3), keep them all in the title. \
+    Never invent facts. If you truly can't tell what something is, use a low confidence. \
+    Answer with JSON only, no other text.
+    """
+
+    nonisolated(unsafe) static var lastBatchSize = 1
+
+    static func buildBatch(items: [String], courses: [String], rules: [String]) -> String {
+        lastBatchSize = items.count
+        var p = "Branches (name: what goes there):\n" + Taxonomy.branches.map { "- \($0.name): \($0.hint)" }.joined(separator: "\n")
+        if !courses.isEmpty {
+            p += "\n\nThe person's classes. If an item is clearly from one of these, use the class as its branch instead of School:\n"
+            p += courses.map { "- \($0)" }.joined(separator: "\n")
+        }
+        if !rules.isEmpty {
+            p += "\n\nThe person's own rules. They win over everything above, but only for items they are about:\n"
+            p += rules.map { "- \($0)" }.joined(separator: "\n")
+        }
+        p += "\n\nItems to organize:\n\n" + items.joined(separator: "\n\n")
+        let extra = rules.isEmpty ? "" : ", \"folder\": \"folder name if one of the person's own rules asks for one for this item, else empty\", \"leave_alone\": false"
+        p += """
+
+
+        Reply with ONLY a JSON array, one object per item, in order:
+        [{"item": 1, "title": "clear title, 2 to 7 words, no date, no extension", "branch": "one branch from the list"\(extra), "confidence": 0.9}]
+        """
+        if !rules.isEmpty { p += "\nSet leave_alone to true only if one of the person's own rules says not to touch that item." }
+        return p
+    }
+
+    /// Parses `[{"item": 1, ...}, ...]` (or a single object) into answers keyed by 0-based item index.
+    static func parseBatch(_ text: String) -> [Int: AIAnswer] {
+        var objs: [[String: Any]] = []
+        if let s = text.firstIndex(of: "["), let e = text.lastIndex(of: "]"), s < e,
+           let arr = try? JSONSerialization.jsonObject(with: Data(text[s...e].utf8)) as? [[String: Any]] {
+            objs = arr
+        } else if let s = text.firstIndex(of: "{"), let e = text.lastIndex(of: "}"), s < e,
+                  let o = try? JSONSerialization.jsonObject(with: Data(text[s...e].utf8)) as? [String: Any] {
+            objs = [o]
+        }
+        var res: [Int: AIAnswer] = [:]
+        for (i, o) in objs.enumerated() {
+            var a = AIAnswer()
+            a.title = (o["title"] as? String) ?? ""
+            a.branch = (o["branch"] as? String) ?? ""
+            a.folder = (o["folder"] as? String) ?? ""
+            a.leaveAlone = (o["leave_alone"] as? Bool) ?? false
+            a.confidence = (o["confidence"] as? NSNumber)?.doubleValue ?? Double((o["confidence"] as? String) ?? "") ?? 0.5
+            let n = ((o["item"] as? NSNumber)?.intValue ?? Int((o["item"] as? String) ?? "") ?? (i + 1)) - 1
+            res[n] = a
+        }
+        return res
+    }
+}

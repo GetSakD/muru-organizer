@@ -1,0 +1,48 @@
+name: build
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./build.sh
+      - run: ./tests/test.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: File-Organizer
+          path: dist/File-Organizer.zip
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: macos-26
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: File-Organizer
+      - name: Publish when the version is new
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="v$(plutil -extract CFBundleShortVersionString raw Info.plist)"
+          if gh release view "$v" >/dev/null 2>&1; then echo "$v is already out"; exit 0; fi
+          gh release create "$v" File-Organizer.zip --target "$GITHUB_SHA" --title "File Organizer ${v#v}" --generate-notes
+      - name: Install it the way people do, then update from an older version
+        run: |
+          v="$(plutil -extract CFBundleShortVersionString raw Info.plist)"
+          app="$HOME/Applications/File Organizer.app"
+          bash get.sh
+          sleep 5; pgrep -x FileOrganizer; pkill -x FileOrganizer; sleep 1
+          plutil -replace CFBundleShortVersionString -string 0.0.1 "$app/Contents/Info.plist"
+          codesign --force --deep --sign - "$app"
+          "$app/Contents/MacOS/FileOrganizer" --update
+          for i in $(seq 1 30); do sleep 1; [ "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist" 2>/dev/null)" = "$v" ] && exit 0; done
+          echo "still on the old version"; exit 1

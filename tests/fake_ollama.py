@@ -1,0 +1,46 @@
+"""A stand-in for Ollama that gives fixed answers, so the tests know what to expect."""
+import http.server
+import json
+import re
+
+
+def answer(item, text, rules):
+    name = re.search(r"Name: (.+?)\. Now at", text).group(1)
+    low = text.lower()
+    a = {"item": item, "title": "Clear Title", "branch": "Personal", "confidence": 0.9}
+    if "statement" in low:
+        a.update(title="Chase Bank Statement", branch="Money")
+    elif "laplace" in low:
+        a.update(title="Laplace Worksheet", branch="MATH 207")
+    elif "mystery" in low:
+        a.update(confidence=0.1)
+    elif "invented" in low:
+        a.update(branch="../Banana", folder="Banana")
+    if "Taxes" in rules and "statement" in low:
+        a.update(folder="Taxes", branch="")
+    if "leave zip" in rules and name.endswith(".zip"):
+        a.update(leave_alone=True)
+    return a
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def send(self, data):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(json.dumps(data).encode())
+
+    def do_GET(self):
+        self.send({"models": [{"name": "fake"}]})
+
+    def do_POST(self):
+        prompt = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["prompt"]
+        rules, _, rest = prompt.partition("Items to organize:")
+        rules = rules.partition("own rules.")[2]
+        items = re.split(r"### Item (\d+)\n", rest)[1:]
+        self.send({"response": json.dumps([answer(int(n), t, rules) for n, t in zip(items[::2], items[1::2])])})
+
+    def log_message(self, *args):
+        pass
+
+
+http.server.ThreadingHTTPServer(("127.0.0.1", 11434), Handler).serve_forever()

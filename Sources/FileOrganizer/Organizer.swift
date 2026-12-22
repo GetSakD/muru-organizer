@@ -1,0 +1,421 @@
+import Foundation
+import AppKit
+import SwiftUI
+import CryptoKit
+
+/// One proposed change, shown in the review before anything happens.
+struct PlanItem: Identifiable {
+    let id = UUID()
+    let unit: OrgUnit
+    var newName: String          // editable
+    var destDir: URL             // folder it goes into
+    var include: Bool
+    var note: String
+    var type: String
+    var unsure: Bool
+    var source: URL { unit.url }
+    var changes: Bool { source.deletingLastPathComponent().path != destDir.path || source.lastPathComponent != newName }
+}
+
+struct Move: Codable { let from: String; let to: String }
+
+struct RunRecord: Codable, Identifiable {
+    var id: String { file }
+    let file: String
+    let date: Date
+    let folder: String
+    var moves: [Move]
+    var createdFolders: [String]
+    var undone: Bool
+    var restored: [String]? = nil
+    var removedFolders: [String]? = nil
+    var marked: [String]? = nil          // folders that were already there and became ours in this cleanup
+
+    func isRestored(_ m: Move) -> Bool { undone || (restored ?? []).contains(m.to) }
+    var byFolder: [FolderGroup] {
+        Dictionary(grouping: moves, by: { ($0.to as NSString).deletingLastPathComponent })
+            .map { FolderGroup(folder: $0.key, moves: $0.value) }
+            .sorted { $0.folder.localizedStandardCompare($1.folder) == .orderedAscending }
+    }
+}
+
+struct FolderGroup: Identifiable {
+    let folder: String
+    let moves: [Move]
+    var id: String { folder }
+}
+
+enum Phase: Equatable {
+    case idle, scanning, review, applying
+    case done(String)
+}
+
+@MainActor
+final class Organizer: ObservableObject {
+    @Published var phase: Phase = .idle
+    @Published var plan: [PlanItem] = []
+    @Published var progress: Double = 0
+    @Published var current = ""
+    @Published var found = 0
+    @Published var history: [RunRecord] = []
+    @Published var lastRun: RunRecord?
+    @Published var section: SidebarItem? = .cleanUp
+    @Published var openRun: String?
+    @Published var root: URL = Rules.home.appendingPathComponent("Desktop")
+
+    @Published var coursesText = UserDefaults.standard.string(forKey: "courses") ?? "" {
+        didSet { UserDefaults.standard.set(coursesText, forKey: "courses") }
+    }
+    @Published private(set) var rules = UserDefaults.standard.stringArray(forKey: "rules") ?? [] {
+        didSet { UserDefaults.standard.set(rules, forKey: "rules") }
+    }
+    /// Also sort what earlier cleanups already put away (for when the rules changed).
+    @Published var redo = false
+    @Published var reviewFirst = UserDefaults.standard.object(forKey: "reviewFirst") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(reviewFirst, forKey: "reviewFirst") }
+    }
+    /// Open up your own folders and re-sort what's inside (projects, shoots, models, apps always stay whole).
+    @Published var openFolders = UserDefaults.standard.object(forKey: "openFolders") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(openFolders, forKey: "openFolders") }
+    }
+
+    var isBusy: Bool {
+        switch phase {
+        case .scanning, .review, .applying: return true
+        case .idle, .done: return false
+        }
+    }
+
+    let ai = AIEngine()
+    let index = IndexStore()
+    private var scanTask: Task<Void, Never>?
+
+    static let dataDir: URL = {
+        let d = Rules.home.appendingPathComponent("Applications/File Organizer/History", isDirectory: true)
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }()
+
+    var courses: [String] {
+        coursesText.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
+
+    func addRule(_ text: String) {
+        let r = CustomRules.tidy(text)
+        if !r.isEmpty && !rules.contains(r) { rules.append(r) }
+    }
+    func removeRule(_ r: String) { rules.removeAll { $0 == r } }
+
+    /// Answers are remembered per model, rules and classes, so changing any of them asks the AI again.
+    private func answerKey(_ rules: [String]) -> String {
+        let d = SHA256.hash(data: Data((rules + ["|"] + courses).joined(separator: "\n").utf8))
+        return (ai.ollamaOnly ?? ai.choice.id) + "#" + d.prefix(6).map { String(format: "%02x", $0) }.joined()
+    }
+
+    init(prepareAI: Bool = true) {
+        loadHistory()
+        if prepareAI { Task { await ai.prepare() } }
+    }
+
+    // MARK: - Scan
+
+    func startScan(folder: URL) {
+        scanTask = Task {
+            await scan(folder: folder)
+            if case .review = phase, !reviewFirst { apply() }
+        }
+    }
+
+    /// Fills `plan`. Nothing moves.
+    func scan(folder: URL, extraRules: [String] = []) async {
+        root = folder
+        plan = []; progress = 0; found = 0; current = ""
+        phase = .scanning
+        let open = openFolders
+        let courseList = courses, ruleList = rules + extraRules, again = redo
+        await ai.prepare()
+        current = "Looking through \(folder.lastPathComponent)…"
+        let inv = await Task.detached { Inventory.scan(folder, openFolders: open, redo: again) }.value
+        let units = inv.units.sorted { ($0.isFolder ? 0 : 1) < ($1.isFolder ? 0 : 1) }
+        found = units.count
+        var answers: [(OrgUnit, AIAnswer, Date)] = []
+
+        // 1. anything unchanged since last time comes straight from the index (no reading, no AI)
+        let model = answerKey(ruleList)
+        var todo: [OrgUnit] = []
+        for u in units {
+            if let quick = Self.quickAnswer(u, rules: ruleList) {
+                answers.append((u, quick, Rules.fileDate(u.url)))
+            } else if !u.isFolder, let cached = index.lookup(u.url, model: model) {
+                answers.append((u, cached, Rules.fileDate(u.url)))
+            } else { todo.append(u) }
+        }
+        var done = answers.count
+        progress = Double(done) / Double(max(units.count, 1))
+        // 2. look-alike photos and numbered series become one set each
+        current = "Grouping look-alike files…"
+        let todoList = todo
+        let work = await Task.detached { Clusterer.group(todoList) }.value
+        // 3. batches: up to 6 documents or 3 pictures per AI request; the next batch is read while the AI works
+        let batches = Self.makeBatches(work)
+        ScanLog.start(folder: folder, items: units.count, batches: batches.count, model: ai.choice.label)
+        ScanLog.note("\(units.count - todo.count) from the index or by type alone, \(todo.count) to read, \(work.count) after grouping look-alikes")
+        var nextPrep: Task<[Prepared], Never>? = batches.first.map { b in Task { await Self.prepareAll(b, root: folder) } }
+        for (bi, batch) in batches.enumerated() {
+            if Task.isCancelled { break }
+            let prepared = await nextPrep?.value ?? []
+            if bi + 1 < batches.count {
+                let nb = batches[bi + 1]
+                nextPrep = Task { await Self.prepareAll(nb, root: folder) }
+            }
+            current = batch.map { $0[0].url.lastPathComponent + ($0.count > 1 ? " (+\($0.count - 1) like it)" : "") }.joined(separator: ", ")
+            let t0 = Date()
+            let got = await askBatch(prepared, courses: courseList, rules: ruleList)
+            ScanLog.batch(bi, size: batch.reduce(0) { $0 + $1.count }, seconds: Date().timeIntervalSince(t0),
+                          images: prepared.filter { $0.image != nil }.count)
+            for (k, p) in prepared.enumerated() {
+                let base = got[k] ?? AIAnswer()      // no answer: confidence 0, so it is flagged in the review
+                for (mi, m) in p.members.enumerated() {
+                    var a = base
+                    if p.members.count > 1 && Rules.isJunk(Rules.baseStem(m.url)) {
+                        a.title = String(format: "%@ %02d", base.title, mi + 1)   // a set keeps its order
+                    }
+                    if base.confidence >= 0.35 { index.store(m.url, a, model: model) }
+                    answers.append((m, a, m.isFolder ? Self.folderDate(m.url) : Rules.fileDate(m.url)))
+                }
+            }
+            index.save()
+            done += batch.reduce(0) { $0 + $1.count }
+            progress = Double(done) / Double(max(units.count, 1))
+        }
+        ScanLog.finish()
+        if Task.isCancelled { phase = .idle; return }
+        plan = Planner.build(root: folder, answers: answers, courses: courseList, rules: ruleList)
+        progress = 1; current = ""
+        phase = plan.isEmpty ? .done("Nothing to organize here. It's already tidy.") : .review
+    }
+
+    func cancelScan() { scanTask?.cancel() }
+
+    nonisolated static func folderDate(_ u: URL) -> Date {
+        let v = try? u.resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey])
+        return [v?.creationDate, v?.contentModificationDate].compactMap { $0 }.min() ?? Date()
+    }
+
+    /// Everything the AI needs to know about one item, read ahead of time.
+    struct Prepared {
+        let members: [OrgUnit]
+        var unit: OrgUnit { members[0] }
+        let date: Date
+        let text: String
+        let image: CGImage?
+        let imageText: String
+    }
+
+    nonisolated static func makeBatches(_ work: [[OrgUnit]]) -> [[[OrgUnit]]] {
+        var out: [[[OrgUnit]]] = [], docs: [[OrgUnit]] = [], pics: [[OrgUnit]] = []
+        for set in work {
+            let u = set[0]
+            let ext = u.url.pathExtension.lowercased()
+            let visual = u.kind == .shoot || Rules.imageExt.contains(ext) || Rules.videoExt.contains(ext) || u.kind == .model
+            if visual { pics.append(set); if pics.count == 3 { out.append(pics); pics = [] } }
+            else { docs.append(set); if docs.count == 6 { out.append(docs); docs = [] } }
+        }
+        if !docs.isEmpty { out.append(docs) }
+        if !pics.isEmpty { out.append(pics) }
+        return out
+    }
+
+    /// Reads a batch of items at the same time (4 at once).
+    nonisolated static func prepareAll(_ sets: [[OrgUnit]], root: URL) async -> [Prepared] {
+        await withTaskGroup(of: (Int, Prepared).self) { g in
+            for (i, s) in sets.enumerated() { g.addTask { (i, await prepare(s, root: root)) } }
+            var out: [Int: Prepared] = [:]
+            for await (i, p) in g { out[i] = p }
+            return sets.indices.compactMap { out[$0] }
+        }
+    }
+
+    nonisolated static func prepare(_ members: [OrgUnit], root: URL) async -> Prepared {
+        let unit = members[0]
+        let url = unit.url
+        let rel = url.path.replacingOccurrences(of: root.path + "/", with: "")
+        let date = unit.isFolder ? folderDate(url) : Rules.fileDate(url)
+        var desc = ""
+        var image: CGImage?
+        var imageText = ""
+        if unit.isFolder {
+            desc = "A FOLDER kept whole (\(unit.kind.rawValue)). Name: \(url.lastPathComponent). Now at: \(rel). Contents: \(unit.summary.prefix(700))"
+            if let doc = Inventory.sampleDocument(in: url) {
+                let c = await Reader.read(doc)
+                if !c.text.isEmpty { desc += "\nText from \(doc.lastPathComponent): \(c.text.prefix(500))" }
+            }
+            if let pic = Inventory.samplePicture(in: url) { (image, imageText) = await Reader.picture(pic) }
+            desc += "\n(Title = the folder's new name; keep its meaningful words.)"
+        } else {
+            let c = await Reader.read(url)
+            if members.count > 1 {
+                let names = members.prefix(12).map(\.url.lastPathComponent).joined(separator: ", ")
+                desc = "A SET of \(members.count) similar files that belong together (one answer covers them all; the title describes the set). Names: \(names). Now at: \(rel). Type: \(Rules.kind(url)). Date: \(Rules.dayString(date)). Details of the first one below."
+            } else {
+                desc = "A FILE. Name: \(url.lastPathComponent). Now at: \(rel). Type: \(Rules.kind(url)). Date: \(Rules.dayString(date))."
+            }
+            let meta = Spotlight.describe(url)
+            if !meta.isEmpty { desc += " Mac knows: \(meta)." }
+            let src = Rules.downloadedFrom(url)
+            if !src.isEmpty { desc += " Downloaded from: \(src.prefix(150))." }
+            let text = c.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty { desc += "\nContent: \(Rx.replace("\\s+", in: String(text.prefix(1200)), with: " "))" }
+            image = c.image
+            imageText = c.visual
+            if text.isEmpty && c.image == nil { desc += "\n(Content can't be read; use the name, type and folder.)" }
+        }
+        if !imageText.isEmpty { desc += "\nSeen in its picture: \(imageText.prefix(500))" }
+        return Prepared(members: members, date: date, text: desc, image: image, imageText: imageText)
+    }
+
+    /// One AI request for the whole batch; falls back to one item at a time if the answer can't be read.
+    private func askBatch(_ items: [Prepared], courses: [String], rules: [String]) async -> [Int: AIAnswer] {
+        guard !items.isEmpty else { return [:] }
+        var descs: [String] = []
+        var images: [CGImage] = []
+        for (i, p) in items.enumerated() {
+            var d = "### Item \(i + 1)\n\(p.text)"
+            if let img = p.image { images.append(img); d += "\n(Picture \(images.count) shows this item.)" }
+            descs.append(d)
+        }
+        let prompt = Prompt.buildBatch(items: descs, courses: courses, rules: rules)
+        for attempt in 0..<2 {
+            do {
+                let out = try await ai.ask(prompt + (attempt > 0 ? "\n\nReturn ONLY the JSON array." : ""), images: images)
+                ScanLog.raw(out)
+                let parsed = Prompt.parseBatch(out)
+                if parsed.count >= max(1, items.count - 1) { return parsed }
+            } catch { ScanLog.raw("error: \(error.localizedDescription)"); break }
+        }
+        // fallback: one by one
+        var res: [Int: AIAnswer] = [:]
+        for (i, p) in items.enumerated() {
+            let one = Prompt.buildBatch(items: ["### Item 1\n\(p.text)" + (p.image != nil ? "\n(Picture 1 shows this item.)" : "")],
+                                        courses: courses, rules: rules)
+            if let out = try? await ai.ask(one, images: p.image.map { [$0] } ?? []), let a = Prompt.parseBatch(out)[0] { res[i] = a }
+        }
+        return res
+    }
+
+    /// Installers, zips and music with a real name don't need the AI: the type says where they go.
+    static func quickAnswer(_ u: OrgUnit, rules: [String]) -> AIAnswer? {
+        guard rules.isEmpty, u.kind == .file else { return nil }
+        let ext = u.url.pathExtension.lowercased(), stem = Rules.baseStem(u.url)
+        guard Rules.installerExt.contains(ext) || Rules.archiveExt.contains(ext) || Rules.audioExt.contains(ext),
+              !Rules.isJunk(stem) else { return nil }
+        var a = AIAnswer()
+        a.title = stem
+        a.confidence = 1
+        return a
+    }
+
+    // MARK: - Apply (the only step that changes files)
+
+    func apply() {
+        phase = .applying
+        let result = Applier.run(plan: plan.filter { $0.include }, root: root)
+        for m in result.record.moves { index.moved(from: m.from, to: m.to) }
+        index.save()
+        saveRecord(result.record)
+        lastRun = result.record
+        loadHistory()
+        plan = []
+        var msg = "Organized \(result.moved) item\(result.moved == 1 ? "" : "s") into simple folders."
+        if result.failed > 0 { msg += " \(result.failed) couldn't be moved and were left where they were." }
+        phase = .done(msg)
+    }
+
+    // MARK: - Undo / history
+
+    func undo(_ rec: RunRecord) -> String {
+        let fm = FileManager.default
+        var back = 0, problems = 0
+        for m in rec.moves.reversed() where !rec.isRestored(m) {
+            if fm.fileExists(atPath: m.to) && !fm.fileExists(atPath: m.from) {
+                try? fm.createDirectory(at: URL(fileURLWithPath: m.from).deletingLastPathComponent(), withIntermediateDirectories: true)
+                if (try? fm.moveItem(atPath: m.to, toPath: m.from)) != nil {
+                    back += 1
+                    FinderLook.removeOurTags(URL(fileURLWithPath: m.from))
+                } else { problems += 1 }
+            } else if !fm.fileExists(atPath: m.from) { problems += 1 }
+        }
+        Applier.removeEmpty(rec.createdFolders)
+        for f in rec.marked ?? [] { FinderLook.unmark(URL(fileURLWithPath: f)) }
+        var r = rec
+        r.undone = true
+        saveRecord(r)
+        loadHistory()
+        if lastRun?.file == rec.file { lastRun = r }
+        return "Put back \(back) item\(back == 1 ? "" : "s") exactly where they were." + (problems > 0 ? " \(problems) had been moved since and were left alone." : "")
+    }
+
+    func undoOne(_ rec: RunRecord, _ m: Move) -> String {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: m.to) else { return "That item isn't there anymore." }
+        guard !fm.fileExists(atPath: m.from) else { return "Something with the old name is already back in that spot." }
+        do {
+            try fm.createDirectory(at: URL(fileURLWithPath: m.from).deletingLastPathComponent(), withIntermediateDirectories: true)
+            try fm.moveItem(atPath: m.to, toPath: m.from)
+            FinderLook.removeOurTags(URL(fileURLWithPath: m.from))
+        } catch { return "Couldn't move it back: \(error.localizedDescription)" }
+        var r = rec
+        r.restored = (r.restored ?? []) + [m.to]
+        if r.moves.allSatisfy({ r.isRestored($0) }) { r.undone = true }
+        saveRecord(r)
+        loadHistory()
+        return "Put back: \((m.from as NSString).lastPathComponent)"
+    }
+
+    func record(_ file: String) -> RunRecord? { history.first { $0.file == file } }
+    func showDetails(of rec: RunRecord) { openRun = rec.file; section = .history }
+
+    private func saveRecord(_ r: RunRecord) {
+        let enc = JSONEncoder()
+        enc.outputFormatting = .prettyPrinted
+        enc.dateEncodingStrategy = .iso8601
+        try? enc.encode(r).write(to: Self.dataDir.appendingPathComponent(r.file))
+    }
+
+    func loadHistory() {
+        let dec = JSONDecoder()
+        dec.dateDecodingStrategy = .iso8601
+        let files = (try? FileManager.default.contentsOfDirectory(at: Self.dataDir, includingPropertiesForKeys: nil)) ?? []
+        history = files.filter { $0.pathExtension == "json" }
+            .compactMap { try? dec.decode(RunRecord.self, from: Data(contentsOf: $0)) }
+            .filter { !$0.moves.isEmpty }
+            .sorted { $0.date > $1.date }
+    }
+
+    func reset() { phase = .idle; plan = [] }
+}
+
+// MARK: - Scan log (Applications/File Organizer/Data/scan-log.txt), so speed and AI answers can be checked
+
+enum ScanLog {
+    static let url = Rules.home.appendingPathComponent("Applications/File Organizer/Data/scan-log.txt")
+    nonisolated(unsafe) private static var started = Date()
+
+    private static func write(_ s: String, reset: Bool = false) {
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if reset || !FileManager.default.fileExists(atPath: url.path) { try? "".write(to: url, atomically: true, encoding: .utf8) }
+        if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(Data((s + "\n").utf8)); try? h.close() }
+    }
+
+    static func start(folder: URL, items: Int, batches: Int, model: String) {
+        started = Date()
+        write("=== \(Date()) \(folder.path): \(items) items in \(batches) batches, \(model)", reset: true)
+    }
+    static func batch(_ i: Int, size: Int, seconds: Double, images: Int) {
+        write(String(format: "batch %d: %d items (%d pictures) in %.1fs = %.1fs/item, total %.0fs", i + 1, size, images, seconds,
+                     seconds / Double(max(size, 1)), Date().timeIntervalSince(started)))
+    }
+    static func note(_ s: String) { write("   " + s) }
+    static func raw(_ s: String) { write("   AI: " + String(s.prefix(600)).replacingOccurrences(of: "\n", with: " ")) }
+    static func finish() { write(String(format: "=== done in %.0fs", Date().timeIntervalSince(started))) }
+}

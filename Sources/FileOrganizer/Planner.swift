@@ -1,0 +1,231 @@
+import Foundation
+import AppKit
+import UniformTypeIdentifiers
+
+// MARK: - Planner: AI answers -> Type › Branch › file
+
+enum Planner {
+    static func normalize(_ s: String) -> String {
+        s.lowercased().filter { $0.isLetter || $0.isNumber }
+    }
+
+    static func matchCourse(_ answer: String, _ courses: [String]) -> String? {
+        let a = answer.lowercased().trimmingCharacters(in: .whitespaces)
+        guard !a.isEmpty else { return nil }
+        if let exact = courses.first(where: { $0.lowercased() == a }) { return exact }
+        for c in courses {
+            let code = c.split(separator: " ").prefix(2).joined(separator: " ").lowercased()
+            if a.contains(code) || a.replacingOccurrences(of: " ", with: "").contains(code.replacingOccurrences(of: " ", with: "")) { return c }
+        }
+        return nil
+    }
+
+    /// The branch the AI picked, if it is a real one: a class, a branch from the list, or a folder the person's rules name.
+    static func branchName(_ answer: String, courses: [String], rules: [String]) -> String {
+        if let c = matchCourse(answer, courses) { return Rules.cleanName(c, maxLength: 60) }
+        if let b = Taxonomy.branches.first(where: { normalize($0.name) == normalize(answer) }) { return b.name }
+        let asked = Rules.cleanName(answer, maxLength: 60)
+        return CustomRules.mention(asked, in: rules) ? Rules.titleCase(asked) : ""
+    }
+
+    static func build(root: URL, answers: [(OrgUnit, AIAnswer, Date)], courses: [String], rules: [String]) -> [PlanItem] {
+        var items: [PlanItem] = []
+        for (u, a, date) in answers {
+            if !rules.isEmpty && a.leaveAlone { continue }
+            let unsure = a.confidence < 0.35
+            var top = Taxonomy.typeName(for: u)
+            let asked = Rules.cleanName(a.folder, maxLength: 60)
+            if CustomRules.mention(asked, in: rules) { top = Taxonomy.type(asked)?.name ?? Rules.titleCase(asked) }
+            let branch = unsure ? "" : branchName(a.branch, courses: courses, rules: rules)
+            var dest = root.appendingPathComponent(top)
+            if !branch.isEmpty && normalize(branch) != normalize(top) { dest = dest.appendingPathComponent(branch) }
+            // a folder can't move into itself (someone's own "Photos" folder that is one big shoot)
+            if u.isFolder && (dest.path.lowercased() + "/").hasPrefix(u.url.path.lowercased() + "/") { continue }
+
+            let origStem = u.isFolder ? Taxonomy.withoutNumber(u.url.lastPathComponent) : Rules.baseStem(u.url)
+            var title = Rules.titleCase(Rules.cleanName(a.title, maxLength: 80))
+            if title.count < 3 || (!Rules.isJunk(origStem) && !Rules.keepsIdentity(original: origStem, title: title)) {
+                title = Rules.isJunk(origStem) && title.count >= 3 ? title : Rules.titleCase(Rules.cleanName(origStem))
+            }
+            if title.isEmpty { title = u.isFolder ? "Folder" : Rules.simpleTitle(for: u.url) }
+
+            var note = unsure ? "AI wasn't sure what this is. Rename it here or untick it." : ""
+            let name: String
+            if u.isFolder {
+                name = Rules.isJunk(origStem) ? title : origStem
+                if note.isEmpty { note = "Whole \(u.kind.rawValue), moved as one piece. Nothing inside changes." }
+            } else {
+                name = Rules.finalFilename(title: title, date: date, ext: Rules.fullExt(u.url))
+                if !u.companions.isEmpty { note = "+ \(u.companions.count) companion file\(u.companions.count == 1 ? "" : "s") move with it" }
+            }
+            let item = PlanItem(unit: u, newName: name, destDir: dest, include: true, note: note, type: top, unsure: unsure)
+            if item.changes { items.append(item) }
+        }
+        return items.sorted { $0.destDir.path.localizedStandardCompare($1.destDir.path) == .orderedAscending }
+    }
+}
+
+// MARK: - Applier: does the moves, records everything for undo, decorates the tree
+
+enum Applier {
+    struct Result { var record: RunRecord; var moved = 0; var failed = 0 }
+
+    static func run(plan: [PlanItem], root: URL) -> Result {
+        let fm = FileManager.default
+        var rec = RunRecord(file: "\(Int(Date().timeIntervalSince1970)).json", date: Date(), folder: root.path,
+                            moves: [], createdFolders: [], undone: false)
+        var res = Result(record: rec)
+        var touchedParents = Set<String>()
+
+        for item in plan {
+            let src = item.source
+            guard fm.fileExists(atPath: src.path) else { res.failed += 1; continue }
+            // keep the original extension no matter what was typed
+            var name = item.newName.trimmingCharacters(in: .whitespaces)
+            if !item.unit.isFolder {
+                let ext = Rules.fullExt(src)
+                if !ext.isEmpty, name.lowercased().hasSuffix("." + ext) { name = String(name.dropLast(ext.count + 1)) }
+                name = Rules.cleanName(name, maxLength: 140)
+                name = ext.isEmpty ? name : "\(name).\(ext)"
+            } else {
+                name = Rules.cleanName(name, maxLength: 140)
+            }
+            guard !name.isEmpty else { res.failed += 1; continue }
+
+            var missing: [String] = []
+            var p = item.destDir
+            while !fm.fileExists(atPath: p.path) && p.path.hasPrefix(root.path) { missing.append(p.path); p = p.deletingLastPathComponent() }
+            do { try fm.createDirectory(at: item.destDir, withIntermediateDirectories: true) } catch { res.failed += 1; continue }
+            rec.createdFolders += missing
+
+            let target = Rules.uniqueURL(folder: item.destDir, filename: name, current: src)
+            if target.path == src.path { continue }
+            var pairs = [(src, target)]
+            let targetStem = item.unit.isFolder ? "" : String(target.lastPathComponent.dropLast(Rules.fullExt(src).count + 1))
+            for c in item.unit.companions {
+                pairs.append((c, item.destDir.appendingPathComponent(targetStem + "." + c.pathExtension.lowercased())))
+            }
+            if pairs.dropFirst().contains(where: { fm.fileExists(atPath: $0.1.path) }) { res.failed += 1; continue }
+            var ok = true
+            for (from, to) in pairs {
+                do {
+                    try fm.moveItem(at: from, to: to)        // never overwrites
+                    rec.moves.append(Move(from: from.path, to: to.path))
+                    FinderLook.tag(to, type: item.type)
+                } catch { ok = false }
+            }
+            if ok { res.moved += 1 } else { res.failed += 1 }
+            touchedParents.insert(src.deletingLastPathComponent().path)
+        }
+
+        // folders emptied by this cleanup go away (undo brings their files back and recreates them)
+        var removed: [String] = []
+        for parent in touchedParents.sorted(by: { $0.count > $1.count }) {
+            var d = URL(fileURLWithPath: parent)
+            while d.path.hasPrefix(root.path) && d.path != root.path {
+                guard let items = try? fm.contentsOfDirectory(atPath: d.path),
+                      items.allSatisfy({ $0 == ".DS_Store" || $0 == "Icon\r" || $0 == ".localized" }) else { break }
+                if (try? fm.removeItem(at: d)) != nil { removed.append(d.path) } else { break }
+                d = d.deletingLastPathComponent()
+            }
+        }
+        rec.removedFolders = removed
+        rec.marked = Set(plan.map(\.type)).map { root.appendingPathComponent($0) }
+            .filter { Inventory.isDir($0) && !FinderLook.isOurs($0) && !rec.createdFolders.contains($0.path) }.map(\.path)
+        for top in Set(plan.map(\.type)) { FinderLook.decorate(root.appendingPathComponent(top), type: top) }
+        // the map described the numbered folders; once they are gone it has nothing to describe
+        let left = (try? fm.contentsOfDirectory(atPath: root.path)) ?? []
+        if !left.contains(where: Taxonomy.isOldNumbered) { try? fm.removeItem(at: root.appendingPathComponent(Taxonomy.oldMap)) }
+        res.record = rec
+        return res
+    }
+
+    static func removeEmpty(_ folders: [String]) {
+        let fm = FileManager.default
+        for d in folders.sorted(by: { $0.count > $1.count }) {
+            if let items = try? fm.contentsOfDirectory(atPath: d), items.allSatisfy({ $0 == ".DS_Store" || $0 == "Icon\r" }) {
+                try? fm.removeItem(atPath: d)
+            }
+        }
+    }
+}
+
+// MARK: - Colors in Finder: tags + colored folder icons + the index file
+
+enum FinderLook {
+    static let tagKey = "com.apple.metadata:_kMDItemUserTags"
+    static let markKey = "com.fileorganizer.folder"
+    /// Tags this app adds, including the ones older versions used.
+    static let ourTagNames: Set<String> = Set(Taxonomy.types.map(\.name))
+        .union(["System", "School", "Creative", "Code and Tech", "Life Admin", "Work and Career", "Media and Reference", "Archive"])
+
+    /// A top folder this app made or filled. Later cleanups leave it alone.
+    static func isOurs(_ url: URL) -> Bool { getxattr(url.path, markKey, nil, 0, 0, XATTR_NOFOLLOW) >= 0 }
+    static func unmark(_ url: URL) { removexattr(url.path, markKey, XATTR_NOFOLLOW) }
+    static func mark(_ url: URL) { _ = setxattr(url.path, markKey, "1", 1, 0, XATTR_NOFOLLOW) }
+
+    static func readTags(_ url: URL) -> [String] {
+        let len = getxattr(url.path, tagKey, nil, 0, 0, XATTR_NOFOLLOW)
+        guard len > 0 else { return [] }
+        var data = Data(count: len)
+        let n = data.withUnsafeMutableBytes { getxattr(url.path, tagKey, $0.baseAddress, len, 0, XATTR_NOFOLLOW) }
+        guard n > 0 else { return [] }
+        return (try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String]) ?? []
+    }
+
+    static func writeTags(_ url: URL, _ tags: [String]) {
+        guard let data = try? PropertyListSerialization.data(fromPropertyList: tags, format: .binary, options: 0) else { return }
+        if tags.isEmpty { removexattr(url.path, tagKey, XATTR_NOFOLLOW); return }
+        _ = data.withUnsafeBytes { setxattr(url.path, tagKey, $0.baseAddress, data.count, 0, XATTR_NOFOLLOW) }
+    }
+
+    /// Adds the type's color tag (e.g. "PDFs" in red). Keeps any tags you added yourself.
+    static func tag(_ url: URL, type: String) {
+        var tags = readTags(url).filter { !ourTagNames.contains($0.components(separatedBy: "\n")[0]) }
+        if let t = Taxonomy.type(type) { tags.append("\(t.name)\n\(t.tagColor)") }
+        writeTags(url, tags)
+    }
+
+    static func removeOurTags(_ url: URL) {
+        let tags = readTags(url)
+        let kept = tags.filter { !ourTagNames.contains($0.components(separatedBy: "\n")[0]) }
+        if kept.count != tags.count { writeTags(url, kept) }
+    }
+
+    /// Colored folder icon with a symbol on it.
+    static func icon(color: NSColor, symbol: String, light: Bool) -> NSImage {
+        let size = NSSize(width: 512, height: 512)
+        let img = NSImage(size: size)
+        img.lockFocus()
+        let base = NSWorkspace.shared.icon(for: .folder)
+        base.size = size
+        base.draw(in: NSRect(origin: .zero, size: size))
+        (light ? color.withAlphaComponent(0.55) : color.withAlphaComponent(0.85)).set()
+        NSRect(origin: .zero, size: size).fill(using: .sourceAtop)
+        if let sym = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 150, weight: .semibold)) {
+            let tinted = NSImage(size: sym.size)
+            tinted.lockFocus()
+            sym.draw(in: NSRect(origin: .zero, size: sym.size))
+            NSColor.white.withAlphaComponent(0.92).set()
+            NSRect(origin: .zero, size: sym.size).fill(using: .sourceAtop)
+            tinted.unlockFocus()
+            let r = NSRect(x: (size.width - sym.size.width) / 2, y: (size.height - sym.size.height) / 2 - 30,
+                           width: sym.size.width, height: sym.size.height)
+            tinted.draw(in: r)
+        }
+        img.unlockFocus()
+        return img
+    }
+
+    /// Marks a top folder as ours and gives it a colored icon. Icons you set yourself are never replaced.
+    static func decorate(_ dir: URL, type: String) {
+        guard Inventory.isDir(dir) else { return }
+        mark(dir)
+        tag(dir, type: type)
+        guard !FileManager.default.fileExists(atPath: dir.appendingPathComponent("Icon\r").path) else { return }
+        let t = Taxonomy.type(type)
+        NSWorkspace.shared.setIcon(icon(color: t?.color ?? .systemGray, symbol: t?.symbol ?? "folder.fill", light: false),
+                                   forFile: dir.path, options: [])
+    }
+}

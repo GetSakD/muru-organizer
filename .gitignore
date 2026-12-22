@@ -1,3 +1,6 @@
-__pycache__/
-*.pyc
+.build/
+.xcbuild/
+.swiftpm/
+dist/
 .DS_Store
+__pycache__/

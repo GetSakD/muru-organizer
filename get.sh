@@ -1,45 +1,54 @@
 #!/bin/bash
-# One-line installer:
+# Installs File Organizer, or updates it:
 #   curl -fsSL https://raw.githubusercontent.com/GetSakD/muru-organizer/main/get.sh | bash
 set -euo pipefail
-REPO="GetSakD/muru-organizer"
-echo "==> Installing Muru Organizer"
 
-[[ "$(uname)" == "Darwin" ]] || { echo "This app only runs on macOS."; exit 1; }
+# Everything is in a function so bash reads the whole script before running any of it.
+main() {
+  local url="https://github.com/GetSakD/muru-organizer/releases/latest/download/File-Organizer.zip"
+  local id="com.murusak.fileorganizer"
+  local app="$HOME/Applications/File Organizer.app"
 
-if ! xcode-select -p >/dev/null 2>&1; then
-  echo "==> Apple's developer tools are needed. A window will pop up: click Install, then run this command again."
-  xcode-select --install || true
-  exit 1
-fi
+  [ "$(uname -s)" = Darwin ] || { echo "File Organizer only runs on a Mac."; exit 1; }
+  # sysctl, because uname says x86_64 in a Terminal that runs under Rosetta
+  [ "$(sysctl -in hw.optional.arm64)" = 1 ] || { echo "File Organizer needs a Mac with an Apple chip (M1 or newer)."; exit 1; }
+  [ "$(sw_vers -productVersion | cut -d. -f1)" -ge 14 ] || { echo "File Organizer needs macOS 14 or newer."; exit 1; }
 
-if ! command -v ollama >/dev/null 2>&1 && [[ ! -d /Applications/Ollama.app ]]; then
-  if command -v brew >/dev/null 2>&1; then
-    echo "==> Installing Ollama (free local AI)"
-    brew install --cask ollama
-  else
-    echo "==> Ollama is needed. Download it from https://ollama.com/download, open it once, then run this command again."
-    open "https://ollama.com/download"
-    exit 1
+  echo "Downloading File Organizer..."
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' EXIT
+  curl -fL --progress-bar "$url" -o "$tmp/app.zip"
+  ditto -x -k "$tmp/app.zip" "$tmp"
+  codesign --verify --deep --strict "$tmp/File Organizer.app"
+
+  mkdir -p "$HOME/Applications"
+  if [ -e "$app" ]; then
+    if [ "$(defaults read "$app/Contents/Info" CFBundleIdentifier 2>/dev/null)" = "$id" ]; then
+      echo "Replacing the version you have. Your settings and undo history stay."
+      pkill -x FileOrganizer 2>/dev/null && sleep 1 || true
+      mv "$app" "$tmp/previous.app"
+    else
+      local kept="$HOME/Applications/File Organizer (other) $(date +%Y-%m-%d-%H%M%S).app"
+      echo "You have a different app with the same name. It is kept as: $kept"
+      mv "$app" "$kept"
+    fi
   fi
-fi
-open -a Ollama 2>/dev/null || true
-for i in {1..20}; do curl -s http://127.0.0.1:11434/api/tags >/dev/null && break; sleep 1; done
-OLLAMA="$(command -v ollama || echo /Applications/Ollama.app/Contents/Resources/ollama)"
-if ! curl -s http://127.0.0.1:11434/api/tags | grep -q '"name"'; then
-  echo "==> Downloading the AI model (about 2 GB, one time)"
-  "$OLLAMA" pull qwen2.5:3b
-fi
+  if ! mv "$tmp/File Organizer.app" "$app"; then
+    [ -e "$tmp/previous.app" ] && mv "$tmp/previous.app" "$app"
+    echo "Could not install into $HOME/Applications."; exit 1
+  fi
 
-TMP="$(mktemp -d)"
-curl -fsSL "https://codeload.github.com/$REPO/tar.gz/refs/heads/main" | tar -xz -C "$TMP" --strip-components=1
-bash "$TMP/install.sh"
-rm -rf "$TMP"
+  # the first version of this project was a Terminal tool that sorted files on its own; stop it so they don't both run
+  local old="$HOME/Library/LaunchAgents/com.muru.organizer.plist"
+  if [ -f "$old" ]; then
+    launchctl bootout "gui/$(id -u)/com.muru.organizer" 2>/dev/null || true
+    rm -f "$old"
+    echo "Turned off the older Muru Organizer."
+  fi
 
-echo
-echo "==> Almost done. In the window that opens, turn on Full Disk Access for 'Muru Organizer'"
-echo "    (click +, press Cmd+Shift+G, paste ~/Applications/Muru Organizer.app)."
-open "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles" || true
-echo
-echo "Then preview what it would do:   ~/.local/bin/muru-organize run --dry-run"
-echo "Turn on automatic mode:         ~/.local/bin/muru-organize-auto on"
+  open "$app"
+  echo "Done. File Organizer is open. It's in the Applications folder inside your home folder."
+  echo "The first time, it downloads its AI model (3 to 6 GB), so give it a few minutes."
+}
+
+main "$@" </dev/null
