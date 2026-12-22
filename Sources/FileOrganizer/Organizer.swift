@@ -375,6 +375,15 @@ final class Organizer: ObservableObject {
             unopened += 1
             show { byName = unopened }
         }
+        // the files that have to be opened anyway are read while the AI loads and sorts the names
+        let desk = Desk(), early = todo
+        let reading = Task.detached(priority: .utility) {
+            for batch in Self.makeBatches(Clusterer.group(early)).prefix(8) {
+                if Task.isCancelled { return }
+                await desk.read(batch.map { $0[0] })
+            }
+        }
+        defer { reading.cancel() }
         if !todo.isEmpty || !resort.isEmpty || !check.isEmpty || (!named.isEmpty && !ruleList.isEmpty) || named.contains(where: { $0.branch == nil }) {
             show { current = "Getting the AI ready…" }
             if !todo.isEmpty { Task.detached { Reader.warmUp() } }
@@ -457,11 +466,13 @@ final class Organizer: ObservableObject {
         // 3. the rest is opened. Look-alike photos and numbered series become one set each
         show { current = "Grouping look-alike files…" }
         let todoList = todo
-        let work = await Task.detached { Clusterer.group(todoList) }.value
+        let twins = await Task.detached { StorageScan.copies(todoList) }.value
+        let again = Set(twins.values.joined().map(\.id))
+        let work = await Task.detached { Clusterer.group(todoList.filter { !again.contains($0.id) }) }.value
         // batches: up to 6 documents or 3 pictures per AI request; the next two batches are read while the AI works
         let batches = Self.makeBatches(work)
         ScanLog.note("\(knew) remembered or known by type (\(resort.count) asked again for new rules), \(clear) clear from the name, "
-            + "\(unopened - clear) sorted by the AI from the name (\(different) different names), \(todo.count) opened, \(work.count) after grouping look-alikes, \(batches.count) batches")
+            + "\(unopened - clear) sorted by the AI from the name (\(different) different names), \(todo.count) opened, \(again.count) of them exact copies, \(work.count) after grouping look-alikes, \(batches.count) batches")
         var ahead: [Task<[Prepared], Never>] = []
         let opening = Date(), before = done
         defer { ahead.forEach { $0.cancel() } }
@@ -470,7 +481,7 @@ final class Organizer: ObservableObject {
             let start = Date()
             while ahead.count < 3 && bi + ahead.count < batches.count {
                 let b = batches[bi + ahead.count]
-                ahead.append(Task { await Self.prepareAll(b, root: folder) })
+                ahead.append(Task { await Self.prepareAll(b, root: folder, desk: desk) })
             }
             let prepared = await ahead.removeFirst().value
             show { current = batch.map { $0[0].url.lastPathComponent + ($0.count > 1 ? " (+\($0.count - 1) like it)" : "") }.joined(separator: ", ") }
@@ -487,6 +498,11 @@ final class Organizer: ObservableObject {
                     }
                     if got[k] != nil { memory.store(m.url, isFolder: m.isFolder, a, rules: key, hint: p.hint, backup: backup) }
                     answers.append((m, a, Self.date(of: m)))
+                    for t in twins[m.url.path] ?? [] {
+                        if got[k] != nil { memory.store(t.url, isFolder: false, a, rules: key, hint: p.hint, backup: backup) }
+                        answers.append((t, a, Self.date(of: t)))
+                        done += 1
+                    }
                 }
             }
             memory.save(soon: true)
@@ -695,16 +711,36 @@ final class Organizer: ObservableObject {
     }
 
     /// Reads a batch of items at the same time (4 at once).
-    nonisolated static func prepareAll(_ sets: [[OrgUnit]], root: URL) async -> [Prepared] {
+    nonisolated static func prepareAll(_ sets: [[OrgUnit]], root: URL, desk: Desk) async -> [Prepared] {
         await withTaskGroup(of: (Int, Prepared).self) { g in
-            for (i, s) in sets.enumerated() { g.addTask { (i, await prepare(s, root: root)) } }
+            for (i, s) in sets.enumerated() { g.addTask { (i, await prepare(s, root: root, desk: desk)) } }
             var out: [Int: Prepared] = [:]
             for await (i, p) in g { out[i] = p }
             return sets.indices.compactMap { out[$0] }
         }
     }
 
-    nonisolated static func prepare(_ members: [OrgUnit], root: URL) async -> Prepared {
+    /// Files that were read before their turn.
+    actor Desk {
+        private var open: [String: Task<FileContent, Never>] = [:]
+
+        /// Reads these at the same time and comes back when all are done.
+        func read(_ units: [OrgUnit]) async {
+            let new = units.filter { $0.kind == .file && open[$0.url.path] == nil }.map { u in
+                let t = Task.detached(priority: .utility) { await Reader.read(u.url) }
+                open[u.url.path] = t
+                return t
+            }
+            for t in new { _ = await t.value }
+        }
+
+        func content(of u: URL) async -> FileContent {
+            if let t = open.removeValue(forKey: u.path) { return await t.value }
+            return await Reader.read(u)
+        }
+    }
+
+    nonisolated static func prepare(_ members: [OrgUnit], root: URL, desk: Desk) async -> Prepared {
         let unit = members[0]
         let url = unit.url
         let rel = url.path.replacingOccurrences(of: root.path + "/", with: "")
@@ -722,7 +758,7 @@ final class Organizer: ObservableObject {
             if let pic = Inventory.samplePicture(in: url) { (image, imageText) = await Reader.picture(pic) }
             desc += "\n(Title = the folder's new name; keep its meaningful words.)"
         } else {
-            let c = await Reader.read(url)
+            let c = await desk.content(of: url)
             if members.count > 1 {
                 let names = members.prefix(12).map(\.url.lastPathComponent).joined(separator: ", ")
                 desc = "A SET of \(members.count) similar files that belong together (one answer covers them all; the title describes the set). Names: \(names). Now at: \(rel). Type: \(Rules.kind(url)). Date: \(Rules.dayString(date)). Details of the first one below."
@@ -737,11 +773,12 @@ final class Organizer: ObservableObject {
             let site = URL(string: src.components(separatedBy: ", ")[0])?.host ?? ""
             hint = String(Rx.replace("\\s+", in: site + " " + text.prefix(400), with: " ").trimmingCharacters(in: .whitespaces).prefix(300))
             if !text.isEmpty { desc += "\nContent: \(Rx.replace("\\s+", in: String(text.prefix(1200)), with: " "))" }
-            image = c.image
+            // a picture full of text says more in words, and words are quicker to read
+            image = c.writing >= 400 ? nil : c.image
             imageText = c.visual
             if text.isEmpty && c.image == nil { desc += "\n(Content can't be read; use the name, type and folder.)" }
         }
-        if !imageText.isEmpty { desc += "\nSeen in its picture: \(imageText.prefix(500))" }
+        if !imageText.isEmpty { desc += "\nSeen in its picture: \(imageText.prefix(image == nil ? 800 : 500))" }
         if hint.isEmpty { hint = String(imageText.prefix(160)) }
         return Prepared(members: members, date: date, text: desc, image: image, imageText: imageText, hint: hint)
     }
@@ -761,8 +798,8 @@ final class Organizer: ObservableObject {
 
     /// The category for each name the AI is sure about.
     private func askNames(_ lines: [String], courses: [String]) async -> [Int: String] {
-        guard let s = try? await ai.ask(Names.prompt(lines, courses: courses, lessons: lessons), images: [],
-                                        instructions: Names.instructions, maxTokens: 40 + 16 * lines.count) else { return [:] }
+        guard let s = try? await ai.ask(Names.prompt(lines), images: [],
+                                        instructions: Names.fixed(courses: courses, lessons: lessons), maxTokens: 40 + 16 * lines.count) else { return [:] }
         ScanLog.raw(s)
         return Names.parse(s, count: lines.count, courses: courses)
     }
@@ -777,10 +814,10 @@ final class Organizer: ObservableObject {
             if let img = p.image { images.append(img); d += "\n(Picture \(images.count) shows this item.)" }
             descs.append(d)
         }
-        let prompt = Prompt.buildBatch(items: descs, courses: courses, rules: rules, lessons: lessons)
+        let prompt = Prompt.batch(descs), fixed = Prompt.fixed(courses: courses, rules: rules, lessons: lessons)
         for attempt in 0..<2 {
             do {
-                let out = try await ai.ask(prompt + (attempt > 0 ? "\n\nReturn ONLY the JSON array." : ""), images: images)
+                let out = try await ai.ask(prompt + (attempt > 0 ? "\n\nReturn ONLY the JSON array." : ""), images: images, instructions: fixed)
                 ScanLog.raw(out)
                 let parsed = Prompt.parseBatch(out)
                 if parsed.count >= max(1, items.count - 1) { return parsed }
@@ -789,9 +826,8 @@ final class Organizer: ObservableObject {
         // fallback: one by one
         var res: [Int: AIAnswer] = [:]
         for (i, p) in items.enumerated() where !Task.isCancelled {
-            let one = Prompt.buildBatch(items: ["### Item 1\n\(p.text)" + (p.image != nil ? "\n(Picture 1 shows this item.)" : "")],
-                                        courses: courses, rules: rules, lessons: lessons)
-            if let out = try? await ai.ask(one, images: p.image.map { [$0] } ?? []), let a = Prompt.parseBatch(out)[0] { res[i] = a }
+            let one = Prompt.batch(["### Item 1\n\(p.text)" + (p.image != nil ? "\n(Picture 1 shows this item.)" : "")])
+            if let out = try? await ai.ask(one, images: p.image.map { [$0] } ?? [], instructions: fixed), let a = Prompt.parseBatch(out)[0] { res[i] = a }
         }
         return res
     }

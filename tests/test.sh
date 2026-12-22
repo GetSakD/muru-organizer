@@ -69,6 +69,11 @@ fresh; echo "Chase statement" > "$T/d/scan1.txt"; echo x > "$T/d/holiday.zip"; a
 clean --rule "put bank statements in a folder called Taxes" --rule "leave zip files alone"
 has "Taxes/Chase Bank Statement 2026-12-01.txt"; has "holiday.zip"
 
+echo "== exact copies are looked at once"
+fresh; for n in scan1 scan2 "scan2 (1)"; do echo "Chase statement" > "$T/d/$n.txt"; done; echo "nothing special" > "$T/d/scan9.txt"; age; : > "$ASKED"; clean
+[ "$(grep -c scan "$ASKED")" = 2 ] || { echo "it looked at the copies too:"; cat "$ASKED"; exit 1; }
+[ "$(find "$T/d/Documents/Money" -name 'Chase*' | wc -l)" -eq 3 ] || { find "$T/d"; exit 1; }
+
 echo "== a new rule is applied from memory, and an old set of rules is remembered"
 fresh; echo "Chase statement" > "$T/d/scan1.txt"; echo x > "$T/d/holiday.zip"; age; clean; has "Documents/Money/Chase Bank Statement 2026-12-01.txt"
 "$BIN" --undo; : > "$ASKED"
@@ -136,7 +141,7 @@ clean --redo | grep "already tidy"; clean --ask "organize the documents" | grep 
 
 echo "== a file with a good name isn't opened, unless the name isn't enough"
 fresh; cd "$T/d"
-echo "Chase statement" | tee "Biology Lecture Notes.txt" "Garden Party Guests.txt" "Secret Plan Alpha.txt" "Topic of Some Essay.txt" "Water Bill March 4821734.txt" "scan0001.txt" >/dev/null
+for n in "Biology Lecture Notes" "Garden Party Guests" "Secret Plan Alpha" "Topic of Some Essay" "Water Bill March 4821734" scan0001; do echo "Chase statement: $n" > "$n.txt"; done
 for i in 1 2 3 4; do echo "Chase statement $i" > "Garden Walk $i.txt"; done
 cd - >/dev/null; age; : > "$ASKED"; clean
 has "Documents/School/Biology Lecture Notes 2026-12-01.txt"; has "Documents/Work/Garden Party Guests 2026-12-01.txt"; has "Documents/Work/Garden Walk 3 2026-12-01.txt"

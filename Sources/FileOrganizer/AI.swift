@@ -1,5 +1,6 @@
 import Foundation
 import CoreImage
+import MLX
 import MLXVLM
 import MLXLMCommon
 import MLXHuggingFace
@@ -48,6 +49,7 @@ final class AIEngine: ObservableObject {
 
     private(set) var lastSpeed = ""         // how long the last answer took, for the scan log
     private var container: ModelContainer?
+    private var seen = Qwen.Seen()
     private var loading = false
 
     var isReady: Bool { kind != .none }
@@ -99,6 +101,7 @@ final class AIEngine: ObservableObject {
         UserDefaults.standard.set(c.id, forKey: "qwenModel")
         choice = c
         container = nil
+        seen = Qwen.Seen()
         kind = .none
         await prepare()
     }
@@ -109,20 +112,9 @@ final class AIEngine: ObservableObject {
         switch kind {
         case .qwen:
             guard let container else { throw err("Model not loaded") }
-            let session = ChatSession(
-                container,
-                instructions: instructions,
-                generateParameters: GenerateParameters(maxTokens: maxTokens ?? 60 + 70 * max(1, Prompt.lastBatchSize), temperature: 0.1),
-                processing: .init(resize: CGSize(width: 448, height: 448)),
-                additionalContext: ["enable_thinking": false]
-            )
-            var out = ""
-            for try await g in session.streamDetails(to: prompt, images: images.map { UserInput.Image.ciImage(CIImage(cgImage: $0)) }, videos: [], audios: []) {
-                if let s = g.chunk { out += s }
-                if let i = g.info {
-                    lastSpeed = String(format: "read %d tokens in %.1fs, wrote %d in %.1fs", i.promptTokenCount, i.promptTime, i.generationTokenCount, i.generateTime)
-                }
-            }
+            let (out, speed) = try await Qwen.answer(prompt, instructions: instructions, images: images, container: container, seen: seen,
+                                                     maxTokens: maxTokens ?? 60 + 70 * max(1, Prompt.lastBatchSize))
+            lastSpeed = speed
             return Self.stripThinking(out)
         case .apple:
             #if canImport(FoundationModels)
@@ -191,6 +183,69 @@ final class AIEngine: ObservableObject {
     private func err(_ s: String) -> NSError { NSError(domain: "AI", code: 1, userInfo: [NSLocalizedDescriptionKey: s]) }
 }
 
+// MARK: - Asking Qwen
+
+/// Every question starts with the same instructions: the categories, the rules and how to answer. Qwen reads them once
+/// and goes on from there each time, so only the files themselves take reading time.
+enum Qwen {
+    /// What Qwen has already read. Only touched while the model is held, so one question at a time.
+    final class Seen: @unchecked Sendable {
+        struct Start { let key: String, tokens: [Int], cache: [KVCache], state: LMOutput.State }
+        var starts: [Start] = []
+    }
+
+    static func answer(_ prompt: String, instructions: String, images: [CGImage], container: ModelContainer, seen: Seen, maxTokens: Int) async throws -> (String, String) {
+        let pictures = images.map { UserInput.Image.ciImage(CIImage(cgImage: $0)) }
+        return try await container.perform { context in
+            func prepared(_ text: String, _ pictures: [UserInput.Image]) async throws -> LMInput {
+                try await context.processor.prepare(input: UserInput(
+                    chat: [.system(instructions), .user(text, images: pictures)],
+                    processing: .init(resize: CGSize(width: 448, height: 448)),
+                    additionalContext: ["enable_thinking": false]))
+            }
+            let parameters = GenerateParameters(maxTokens: maxTokens, temperature: 0.1)
+            let input = try await prepared(prompt, pictures)
+            let all = input.text.tokens.asArray(Int.self)
+
+            var start = seen.starts.first { $0.key == instructions && all.starts(with: $0.tokens) }
+            if start == nil, let other = try? await prepared("-", []) {
+                let same = Array(zip(all, other.text.tokens.asArray(Int.self)).prefix { $0 == $1 }.map(\.0))
+                if same.count >= 100, same.count < all.count {
+                    let cache = try context.model.newCache(parameters: parameters)
+                    let reading = try TokenIterator(input: LMInput(tokens: MLXArray(same.map(Int32.init)).expandedDimensions(axis: 0)),
+                                                    model: context.model, cache: cache, parameters: parameters)
+                    if let state = reading.state {
+                        let new = Seen.Start(key: instructions, tokens: same, cache: cache.map { $0.copy() }, state: state)
+                        seen.starts = Array(([new] + seen.starts.filter { $0.key != instructions }).prefix(3))
+                        start = new
+                    }
+                }
+            }
+
+            let rest: LMInput
+            if let start {
+                let left = MLXArray(all[start.tokens.count...].map(Int32.init)).expandedDimensions(axis: 0)
+                rest = LMInput(text: .init(tokens: left), image: input.image)
+            } else { rest = input }
+            let began = Date()
+            let iterator = try TokenIterator(input: rest, model: context.model, cache: start?.cache.map { $0.copy() }, state: start?.state, parameters: parameters)
+            let count = rest.text.tokens.size
+            let (stream, task) = generateTask(promptTokenCount: count, modelConfiguration: context.configuration, tokenizer: context.tokenizer, iterator: iterator)
+            var out = "", speed = ""
+            for await g in stream {
+                if let s = g.chunk { out += s }
+                if let i = g.info {
+                    speed = String(format: "read %d tokens (%d known) in %.1fs, wrote %d in %.1fs", count, all.count - count,
+                                   max(0, Date().timeIntervalSince(began) - i.generateTime), i.generationTokenCount, i.generateTime)
+                }
+            }
+            task.cancel()
+            await task.value          // the next question must not start while this one still uses the model
+            return (out, speed)
+        }
+    }
+}
+
 // MARK: - What we ask the AI
 
 struct AIAnswer: Codable {
@@ -229,14 +284,13 @@ enum Prompt {
         return p
     }
 
-    static func buildBatch(items: [String], courses: [String], rules: [String], lessons: [String] = []) -> String {
-        lastBatchSize = items.count
-        var p = categories(courses: courses, lessons: lessons)
+    /// What stays the same for every request of a clean-up. Qwen reads this only once.
+    static func fixed(courses: [String], rules: [String], lessons: [String] = []) -> String {
+        var p = instructions + "\n\n" + categories(courses: courses, lessons: lessons)
         if !rules.isEmpty {
             p += "\n\nThe person's own rules. They win over everything above, but only for items they are about:\n"
             p += rules.map { "- \($0)" }.joined(separator: "\n")
         }
-        p += "\n\nItems to organize:\n\n" + items.joined(separator: "\n\n")
         // every word the AI writes takes time, so the names of the fields are only spelled out when there are rules
         if rules.isEmpty {
             return p + """
@@ -253,6 +307,11 @@ enum Prompt {
         [{"item": 1, "title": "clear title, 2 to 7 words, no date, no extension", "branch": "one branch from the list", "folder": "folder name if one of the person's own rules asks for one for this item, else empty", "leave_alone": false, "confidence": 0.9}]
         Set leave_alone to true only if one of the person's own rules says not to touch that item.
         """
+    }
+
+    static func batch(_ items: [String]) -> String {
+        lastBatchSize = items.count
+        return "Items to organize:\n\n" + items.joined(separator: "\n\n") + "\n\nReply with ONLY the JSON array for \(items.count == 1 ? "this item" : "these \(items.count) items")."
     }
 
     /// Parses `[[1, "title", "branch", 0.9], ...]`, `[{"item": 1, ...}, ...]` or a single object into answers keyed by 0-based item index.

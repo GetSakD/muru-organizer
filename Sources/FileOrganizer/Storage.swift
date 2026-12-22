@@ -111,6 +111,25 @@ enum StorageScan {
         return out.map { $0.sorted(by: keepFirst) }.sorted { extra($0) > extra($1) }
     }
 
+    /// Exact copies by the first one's path, for a clean-up: one look is enough for all of them.
+    static func copies(_ units: [OrgUnit]) -> [String: [OrgUnit]] {
+        let sized = units.filter { $0.kind == .file }.compactMap { u in
+            (try? u.url.resourceValues(forKeys: [.fileSizeKey]).fileSize).map { (u, $0) }
+        }
+        var out: [String: [OrgUnit]] = [:]
+        // comparing huge files takes longer than looking at them twice
+        for (size, set) in Dictionary(grouping: sized, by: \.1) where set.count > 1 && size > 0 && size < 300_000_000 {
+            for limit in Dictionary(grouping: set.map(\.0), by: { hash($0.url, limit: 65_536) ?? $0.url.path }).values where limit.count > 1 {
+                for same in Dictionary(grouping: limit, by: { size <= 65_536 ? "" : hash($0.url, limit: nil) ?? $0.url.path }).values where same.count > 1 {
+                    // the one with a real name says the most
+                    let first = same.first { !Rules.isJunk(Rules.baseStem($0.url)) } ?? same[0]
+                    out[first.url.path] = same.filter { $0.id != first.id }
+                }
+            }
+        }
+        return out
+    }
+
     private static func same(_ files: [StoredFile], limit: Int?) -> [[StoredFile]] {
         var by: [String: [StoredFile]] = [:]
         for f in files { if let h = hash(f.url, limit: limit) { by[h, default: []].append(f) } }

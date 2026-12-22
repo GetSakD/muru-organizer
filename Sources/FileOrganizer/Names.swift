@@ -46,11 +46,13 @@ enum Names {
     If a name doesn't make the category clear, answer ? for that file and it will be opened. Never guess.
     """
 
+    static func fixed(courses: [String], lessons: [String]) -> String {
+        instructions + "\n\n" + Prompt.categories(courses: courses, lessons: lessons) + "\n\nReply with ONLY one line per file, like these, in order:\n1 School\n2 ?"
+    }
+
     /// `lines` look like "PDF: Rent Agreement Signed (from the folder Apartment)".
-    static func prompt(_ lines: [String], courses: [String], lessons: [String]) -> String {
-        var p = Prompt.categories(courses: courses, lessons: lessons) + "\n\nFiles:\n"
-        p += lines.enumerated().map { "\($0 + 1). \($1)" }.joined(separator: "\n")
-        return p + "\n\nReply with ONLY \(lines.count) line\(lines.count == 1 ? "" : "s") like these, in order:\n1 School\n2 ?"
+    static func prompt(_ lines: [String]) -> String {
+        "Files:\n" + lines.enumerated().map { "\($0 + 1). \($1)" }.joined(separator: "\n") + "\n\nReply with ONLY \(lines.count) line\(lines.count == 1 ? "" : "s")."
     }
 
     /// The answers by line. A line without a real category isn't in it, so that file is opened.

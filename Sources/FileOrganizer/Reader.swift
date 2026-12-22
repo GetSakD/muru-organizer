@@ -11,12 +11,15 @@ struct FileContent {
     var text = ""          // words inside the file
     var visual = ""        // text visible in the picture + what Apple's Vision thinks it shows
     var image: CGImage?    // a small picture of the file, shown to Qwen directly
+    /// How many letters of text the picture has.
+    var writing: Int { visual.components(separatedBy: Reader.textMark).dropFirst().first?.count ?? 0 }
 }
 
 /// Reads files with Apple's built-in frameworks: PDFKit, Vision (text + photo recognition),
 /// AVFoundation (video frames) and Quick Look (previews of everything else).
 enum Reader {
     static let textLimit = 2500
+    static let textMark = "\nText visible in it: "
 
     static func read(_ url: URL) async -> FileContent {
         let ext = url.pathExtension.lowercased()
@@ -158,7 +161,7 @@ enum Reader {
             .map { $0.identifier.replacingOccurrences(of: "_", with: " ") }
         var out = "Picture size: \(image.width)x\(image.height)."
         if !labels.isEmpty { out += "\nLooks like: " + labels.joined(separator: ", ") }
-        if !lines.isEmpty { out += "\nText visible in it: " + String(lines.joined(separator: " | ").prefix(1500)) }
+        if !lines.isEmpty { out += textMark + String(lines.joined(separator: " | ").prefix(1500)) }
         return out
     }
 }

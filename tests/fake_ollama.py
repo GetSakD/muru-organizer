@@ -66,7 +66,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send({"response": "\n".join(f"{i} " + ("?" if "Secret" in n else "Work" if "Garden Party" in n or "Garden Walk" in n else "Personal") for i, n in names)})
             return
         rules, _, rest = prompt.partition("Items to organize:")
-        rules = rules.partition("own rules.")[2]
+        rules = rules.partition("own rules.")[2].partition("Reply with ONLY")[0]
         with open(os.environ["ASKED"], "a") as f:
             f.write("".join(n + "\n" for n in re.findall(r"Name: (.+?)\. Now at", rest)))
         items = re.split(r"### Item (\d+)\n", rest)[1:]

@@ -111,9 +111,20 @@ enum Clusterer {
     }
 
     static func featurePrint(_ url: URL) -> VNFeaturePrintObservation? {
+        let changed = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)?.timeIntervalSince1970 ?? 0
+        let key = "\(changed) \(url.path)" as NSString
+        if let known = prints.object(forKey: key) { return known }
         guard let img = Reader.imageThumbnail(url, maxPixels: 360) else { return nil }
         let req = VNGenerateImageFeaturePrintRequest()
         try? VNImageRequestHandler(cgImage: img, options: [:]).perform([req])
+        if let new = req.results?.first { prints.setObject(new, forKey: key) }
         return req.results?.first
     }
+
+    /// The files are grouped once ahead of time and again when it's known which ones have to be opened.
+    private nonisolated(unsafe) static let prints: NSCache<NSString, VNFeaturePrintObservation> = {
+        let c = NSCache<NSString, VNFeaturePrintObservation>()
+        c.countLimit = 5000
+        return c
+    }()
 }
