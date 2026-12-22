@@ -74,6 +74,11 @@ fresh; for n in scan1 scan2 "scan2 (1)"; do echo "Chase statement" > "$T/d/$n.tx
 [ "$(grep -c scan "$ASKED")" = 2 ] || { echo "it looked at the copies too:"; cat "$ASKED"; exit 1; }
 [ "$(find "$T/d/Documents/Money" -name 'Chase*' | wc -l)" -eq 3 ] || { find "$T/d"; exit 1; }
 
+echo "== an answer in pieces and without numbers is read the first time"
+fresh; for n in scan1 scan2 scan3; do echo "Chase statement split $n" > "$T/d/$n.txt"; done; echo "mystery split" > "$T/d/scan4.txt"; age; : > "$ASKED"; clean
+[ "$(wc -l < "$ASKED")" -eq 4 ] || { echo "it asked again:"; cat "$ASKED"; exit 1; }
+[ "$(find "$T/d/Documents/Money" -name 'Chase*' | wc -l)" -eq 3 ] || { find "$T/d"; exit 1; }
+
 echo "== a new rule is applied from memory, and an old set of rules is remembered"
 fresh; echo "Chase statement" > "$T/d/scan1.txt"; echo x > "$T/d/holiday.zip"; age; clean; has "Documents/Money/Chase Bank Statement 2026-12-01.txt"
 "$BIN" --undo; : > "$ASKED"
@@ -200,6 +205,16 @@ got="$(talk "organize the documents in my Talking Files folder" "together" "yes"
 got="$(talk "always put receipts in Money" "no")"; says "I didn't add that rule."
 got="$(talk "undo that" "yes please")"; says "Put back 2 items"; [ "$(cd "$D" && ls)" = "$before" ] || { ls "$D"; exit 1; }
 rm -rf "$D"
+
+echo "== what can't be moved stays, the reason is given, and the rest still goes"
+if [ "$(id -u)" != 0 ]; then
+    fresh; mkdir "$T/d/ro"; echo "Chase statement" > "$T/d/scan1.txt"; echo "Laplace" > "$T/d/ro/ws.txt"; age; chmod 555 "$T/d/ro"
+    clean | grep "1 item stayed where it was, because it's locked"; chmod 755 "$T/d/ro"; has "ro/ws.txt"; hasnt "Documents/School"
+    "$BIN" --undo; has "scan1.txt"
+fi
+
+echo "== better names can differ in capitals only"
+fresh; echo "x" > "$T/d/garden party 2026-12-01.txt"; age; clean --ask "give my files better names"; "$BIN" --undo; has "garden party 2026-12-01.txt"
 
 echo "== storage finds copies, old installers and huge files, and leaves projects alone"
 fresh; cd "$T/d"; mkdir -p site Films
