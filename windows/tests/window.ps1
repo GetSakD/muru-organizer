@@ -47,7 +47,7 @@ function Press($name) {
     }
     throw "'$name' can't be pressed"
 }
-function Type($name, $text) { (Find $name).GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($text); Start-Sleep -Milliseconds 300 }
+function Fill($name, $text) { (Find $name).GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($text); Start-Sleep -Milliseconds 300 }
 function Picture($page) { Start-Sleep -Milliseconds 600; [Shot]::Take([IntPtr]$Window.Current.NativeWindowHandle, "$Pictures\$Look-$page.png"); Write-Host "picture: $Look-$page" }
 function Files { @(Get-ChildItem $Desktop -Recurse -File | ForEach-Object FullName | Sort-Object) }
 
@@ -66,10 +66,10 @@ try {
         $Running = Start-Process $Bin -PassThru
         for ($i = 0; $i -lt 60 -and $Running.MainWindowHandle -eq [IntPtr]::Zero; $i++) { Start-Sleep 1; $Running.Refresh() }
         $Window = $A::FromHandle($Running.MainWindowHandle)
-        Type 'Tell it how you want things sorted' 'put receipts in a folder called Receipts'
+        Fill 'Tell it how you want things sorted' 'put receipts in a folder called Receipts'
         Press 'Add'
         Picture '1-clean-up'
-        Press 'Settings'; Type 'Your classes, one per line' 'MATH 207 Differential Equations'; Picture '2-settings'
+        Press 'Settings'; Fill 'Your classes, one per line' 'MATH 207 Differential Equations'; Picture '2-settings'
         Press 'History'; Picture '3-history-empty'
         Press 'Browse'; Picture '4-browse-empty'
         Press 'Clean Up'; Press 'Organize Desktop'

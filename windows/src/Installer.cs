@@ -105,8 +105,9 @@ public static class Installer
         foreach (var d in Directory.GetDirectories(from)) CopyFolder(d, Path.Combine(to, Path.GetFileName(d)));
     }
 
+    /// Opened through Windows, so it doesn't hold on to the terminal that ran the installer.
     private static Process? Start(string dir, params string[] args) =>
-        Process.Start(new ProcessStartInfo(Path.Combine(dir, Exe), args) { UseShellExecute = false, WorkingDirectory = dir });
+        Process.Start(new ProcessStartInfo(Path.Combine(dir, Exe), args) { UseShellExecute = true, WorkingDirectory = dir });
 
     /// Opens the installed app and waits until its window is up.
     private static bool OpensFine(string dir)

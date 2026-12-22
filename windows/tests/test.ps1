@@ -237,7 +237,7 @@ for i in range(3): png(sys.argv[1]+f'/IMG_000{i}.png',i)" $D
         Write-Host "`n== a cleanup that was cut off can still be undone"
         Fresh; Put 'PDFs\New.pdf' 'x'; Put 'two.pdf' 'y'
         $h = "$env:FILE_ORGANIZER_DATA\History"
-        $step = { param($a, $b) @{ File = '9999999999.json'; Date = '2026-12-21T10:00:00'; Folder = $D; CreatedFolders = @("$D\PDFs"); Moves = @(@{ From = "$D\$a"; To = "$D\$b" }) } | ConvertTo-Json -Compress -Depth 5 }
+        $step = { param($a, $b) @{ File = '9999999999.json'; Date = '2099-01-01T10:00:00'; Folder = $D; CreatedFolders = @("$D\PDFs"); Moves = @(@{ From = "$D\$a"; To = "$D\$b" }) } | ConvertTo-Json -Compress -Depth 5 }
         # the first move happened, the second was only written down, the third line was cut off
         [IO.File]::WriteAllText("$h\9999999999.json.moving", (& $step 'one.pdf' 'PDFs\New.pdf') + "`n" + (& $step 'two.pdf' 'PDFs\Two.pdf') + "`n" + (& $step 'three.pdf' 'PDFs\Three.pdf').Substring(0, 40))
         $null = Undo; Same (List) @('one.pdf', 'two.pdf') 'everything is back'
