@@ -51,7 +51,7 @@ enum Rules {
         "pm", "pdf", "jpg", "jpeg", "png", "heic", "mp4", "the", "and", "of", "jan", "feb", "mar", "apr", "may", "jun",
         "jul", "aug", "sep", "sept", "oct", "nov", "dec", "full", "size", "resized", "original", "scaled", "wa",
         "fullsizerender", "fullsizeoutput", "unknown", "rpreplay", "replay", "trim", "trimmed", "exported", "share",
-        "shared", "received", "sent", "yes", "test", "fixed", "full", "misc", "stuff", "folder", "folders"]
+        "shared", "received", "sent", "yes", "test", "fixed", "full", "misc", "stuff", "front", "back", "folder", "folders"]
 
     // MARK: names
 
@@ -72,7 +72,8 @@ enum Rules {
 
     /// True when a name says nothing: IMG_4821, Screenshot 2026-12-14 at 3.15 PM, document (3), untitled, 8f3a9c21d0b4.
     static func isJunk(_ stem: String) -> Bool {
-        let s = stem.trimmingCharacters(in: .whitespaces)
+        // an id such as 3f2b9c1a-77d0-4e1b-9f00-aa12bb34cc56 has letters in it, but no words
+        let s = Rx.replace("(?i)\\b(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|(?=[a-f]*[0-9])[0-9a-f]{16,})\\b", in: stem, with: "").trimmingCharacters(in: .whitespaces)
         if s.isEmpty { return true }
         if Rx.fullMatch("[A-Za-z0-9_-]{8,}", s), Rx.all("\\d", in: s).count >= 3, !Rx.has("[A-Za-z]{4,}", s) {
             return true
@@ -116,10 +117,10 @@ enum Rules {
         return t
     }
 
-    /// "Final Study Guide.pdf" -> "Final Study Guide"
+    /// "Final Study Guide.docx.pdf" -> "Final Study Guide"
     static func withoutExt(_ title: String) -> String {
         let ext = (title as NSString).pathExtension.lowercased()
-        return ext == "pdf" || documentExt.contains(ext) || imageExt.contains(ext) ? (title as NSString).deletingPathExtension : title
+        return ext == "pdf" || documentExt.contains(ext) || imageExt.contains(ext) ? withoutExt((title as NSString).deletingPathExtension) : title
     }
 
     static func titleCase(_ s: String) -> String {
@@ -152,6 +153,7 @@ enum Rules {
 
     static func finalFilename(title: String, date: Date, ext: String) -> String {
         var t = Rx.replace("\\s*\\b(19|20)\\d{2}-\\d{2}-\\d{2}\\b\\s*", in: title, with: " ").trimmingCharacters(in: .whitespaces)
+        t = withoutExt(t)
         if t.isEmpty { t = "File" }
         return "\(t) \(dayString(date))" + (ext.isEmpty ? "" : ".\(ext)")
     }
@@ -264,6 +266,11 @@ enum Rx {
     static func all(_ p: String, in s: String) -> [String] {
         let ns = s as NSString
         return re(p).matches(in: s, range: NSRange(location: 0, length: ns.length)).map { ns.substring(with: $0.range) }
+    }
+
+    static func first(_ p: String, in s: String) -> String? {
+        let ns = s as NSString
+        return re(p).firstMatch(in: s, range: NSRange(location: 0, length: ns.length)).map { ns.substring(with: $0.range) }
     }
 
     static func has(_ p: String, _ s: String) -> Bool {

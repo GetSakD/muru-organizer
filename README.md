@@ -50,6 +50,12 @@ Rules apply to every cleanup. Type one on the Clean Up page and press Return:
 
 The AI reads your rules, so check the plan after adding one. In **Settings** you can list your classes, and each one gets its own branch.
 
+### How it picks a category
+
+The AI's pick is one vote, not the final word. The app also looks for clear signs in the name, the text and the site a file came from ("worksheet", "invoice", "passport"), and compares each file with similar ones. Versions of the same file stay together. The review shows the reason for every category.
+
+If one is wrong, pick another category in the review, or drag the file to another category folder in Finder. The app remembers that and sorts similar files the same way.
+
 ### Free up space
 
 **Storage** finds files with exactly the same contents, files over 200 MB, and installers older than 30 days. You tick what goes, and it moves to the Trash. One copy of a duplicate always stays, and copies inside code projects, photo sets and backups are never offered.
@@ -58,7 +64,7 @@ The AI reads your rules, so check the plan after adding one. In **Settings** you
 
 The app reads each file once. After that it remembers the file's name and category, so organizing again is quick, even after an undo. Every sorted file carries a small invisible tag with a random id, which is how the app knows a file you renamed or moved. The rest stays on your Mac in `~/Applications/File Organizer/Data/memory.json`: the name, the category and a few words from inside the file.
 
-A new rule is applied from that memory too, so the files aren't opened again. Files you edit are read again. To start over, for example with a better model, press **Forget All** in Settings.
+A new rule is applied from that memory too, so the files aren't opened again. Files you edit are read again. To start over, for example with a better model, press **Forget All** in Settings. Names and categories you corrected are kept.
 
 ### What it never does
 

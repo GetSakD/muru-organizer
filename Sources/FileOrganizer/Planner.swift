@@ -28,6 +28,12 @@ enum Planner {
         return CustomRules.mention(asked, in: rules) && Taxonomy.type(asked) == nil && !CustomRules.isPlace(asked) ? Rules.titleCase(asked) : ""
     }
 
+    /// Type › category inside the folder that is being organized.
+    static func folder(_ root: URL, _ top: String, _ branch: String) -> URL {
+        let d = root.appendingPathComponent(top)
+        return branch.isEmpty || normalize(branch) == normalize(top) ? d : d.appendingPathComponent(branch)
+    }
+
     static func build(root: URL, answers: [(OrgUnit, AIAnswer, Date)], courses: [String], rules: [String], into: String? = nil) -> [PlanItem] {
         var items: [PlanItem] = []
         for (u, a, date) in answers {
@@ -40,15 +46,17 @@ enum Planner {
             var branch = unsure ? "" : branchName(a.branch, courses: courses, rules: rules)
             // the AI said School, but the title names the class
             if branch == "School", let c = matchCourse(a.title, courses) { branch = Rules.cleanName(c, maxLength: 60) }
+            if let c = a.chosen { branch = c }
             // a folder the person asked for stays flat, unless their rules name what goes inside it
             if ownFolder && !CustomRules.mention(branch, in: rules) { branch = "" }
             if let into { top = Taxonomy.type(into)?.name ?? Rules.titleCase(into); branch = "" }       // they said where it goes
-            var dest = root.appendingPathComponent(top)
-            if !branch.isEmpty && normalize(branch) != normalize(top) { dest = dest.appendingPathComponent(branch) }
+            let dest = folder(root, top, branch)
             // a folder can't move into itself (someone's own "Photos" folder that is one big shoot)
             if u.isFolder && (dest.path.lowercased() + "/").hasPrefix(u.url.path.lowercased() + "/") { continue }
 
-            let origStem = u.isFolder ? Taxonomy.withoutNumber(u.url.lastPathComponent) : Rules.baseStem(u.url)
+            let stem = u.isFolder ? Taxonomy.withoutNumber(u.url.lastPathComponent) : Rules.baseStem(u.url)
+            // "Guide.docx.pdf", or "Guide.docx 2026-02-01.pdf" from an older version
+            let origStem = u.isFolder ? stem : Rules.withoutExt(Rx.replace("(?i)\\.(?:pdf|docx?|pptx?|xlsx?)(?= \\d{4}-\\d{2}-\\d{2})", in: stem, with: ""))
             let clean = Rules.titleCase(Rules.withoutExt(Rules.cleanName(a.title, maxLength: 80)))
             var title = clean
             if title.count < 3 || (!Rules.isJunk(origStem) && !Rules.keepsIdentity(original: origStem, title: title)) {
@@ -66,11 +74,12 @@ enum Planner {
                 let sorted = Rules.finalFilename(title: clean, date: date, ext: "")
                 if let typed = a.typed { name = ext.isEmpty ? typed : "\(typed).\(ext)" }
                 // it already has the name it gets, or that name with the " 2" of a file that shares it
-                else if Rx.replace(" \\d+$", in: origStem, with: "") == sorted { name = u.url.lastPathComponent }
+                else if Rx.replace(" \\d+$", in: stem, with: "") == sorted { name = u.url.lastPathComponent }
                 else { name = Rules.finalFilename(title: title, date: date, ext: ext) }
                 if !u.companions.isEmpty { note = "+ \(u.companions.count) companion file\(u.companions.count == 1 ? "" : "s") move with it" }
             }
-            let item = PlanItem(unit: u, newName: name, suggested: name, destDir: dest, include: true, note: note, type: top, unsure: unsure)
+            let item = PlanItem(unit: u, newName: name, suggested: name, destDir: dest, include: true, note: note, type: top, unsure: unsure, branch: branch,
+                                why: branch.isEmpty ? "" : a.chosen != nil ? "you chose it" : a.why ?? "", canChoose: into == nil && !ownFolder)
             if item.changes { items.append(item) }
         }
         return items.sorted { $0.destDir.path.localizedStandardCompare($1.destDir.path) == .orderedAscending }

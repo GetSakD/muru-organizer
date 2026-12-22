@@ -36,11 +36,11 @@ enum Taxonomy {
     static let other = "Files"
 
     static let branches: [Branch] = [
-        Branch(name: "School", hint: "classes, homework, notes, exams, study guides, transcripts, college applications"),
-        Branch(name: "Work", hint: "jobs, resumes, cover letters, interviews, offers, internships"),
+        Branch(name: "School", hint: "classes, homework, notes, exams, study guides, books and articles for a class, transcripts, college applications"),
+        Branch(name: "Work", hint: "jobs, resumes, cover letters, interviews, offers, internships, contracts"),
         Branch(name: "Money", hint: "banks, bills, receipts, orders, taxes, pay stubs"),
-        Branch(name: "Personal", hint: "IDs, legal papers, health, family, friends, home, car, travel"),
-        Branch(name: "Projects", hint: "things the person is making: apps, videos, shoots, 3D prints, designs"),
+        Branch(name: "Personal", hint: "IDs, passports, visas, legal papers, health, family, friends, home, car, travel, deliveries"),
+        Branch(name: "Projects", hint: "things the person is making: apps, pitch decks, videos, photo shoots, 3D prints, designs"),
     ]
 
     /// "PDF" and "pdfs" are both PDFs, so there is never a second folder for the same type.

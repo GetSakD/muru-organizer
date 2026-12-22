@@ -15,21 +15,23 @@ final class Memory {
         var hint: String                    // a few words from inside, for rules that are added later
         var backup: Bool                    // answered by a stand-in AI because Qwen wasn't ready
         var typed: String? = nil            // a name the person typed in the review
+        var chosen: String? = nil           // a category the person chose in the review
         var answer: AIAnswer                // the newest answer
         var sorted: [String: AIAnswer]      // answers by the rules and classes they were given for
 
         func answer(for rules: String) -> AIAnswer? { sorted[rules].map(named) }
-        func named(_ a: AIAnswer) -> AIAnswer { var a = a; a.typed = typed; return a }
+        func named(_ a: AIAnswer) -> AIAnswer { var a = a; a.typed = typed; a.chosen = chosen; return a }
     }
 
     static let url = Rules.home.appendingPathComponent("Applications/File Organizer/Data/memory.json")
     static let tagKey = "com.fileorganizer.id"
+    private static let forgotten = "forgotten-"
 
     private var entries: [String: Entry] = [:]
     private var byPath: [String: String] = [:]
     private var dirty = false
     private var lastSave = Date.distantPast
-    var count: Int { entries.count }
+    var count: Int { entries.values.filter { !$0.stamp.hasPrefix(Self.forgotten) }.count }
 
     /// `history` is only used once, to bring over what older versions remembered.
     init(history: [RunRecord]) {
@@ -64,9 +66,12 @@ final class Memory {
             if !hint.isEmpty { e.hint = hint }
             entries[id] = e
         } else {
-            if let old = byPath[u.path] { entries[old] = nil }
+            var new = Entry(path: u.path, stamp: stamp, was: u.lastPathComponent, hint: hint, backup: backup, answer: a, sorted: [rules: a])
+            if let old = byPath[u.path], let e = entries.removeValue(forKey: old), e.stamp == Self.forgotten + stamp {
+                (new.was, new.typed, new.chosen) = (e.was, e.typed, e.chosen)
+            }
             let id = UUID().uuidString
-            entries[id] = Entry(path: u.path, stamp: stamp, was: u.lastPathComponent, hint: hint, backup: backup, answer: a, sorted: [rules: a])
+            entries[id] = new
             byPath[u.path] = id
         }
         dirty = true
@@ -79,6 +84,35 @@ final class Memory {
         dirty = true
     }
 
+    /// The person chose this category in the review. Similar files follow it from now on.
+    func choose(_ u: URL, _ branch: String) {
+        guard let id = byPath[u.path] else { return }
+        entries[id]?.chosen = branch
+        dirty = true
+    }
+
+    /// Someone dragged a sorted file from one category to another in Finder, for example from PDFs › Money to PDFs › Personal.
+    /// That says the same as choosing it in the review.
+    func learnFromFinder(in root: URL) {
+        let fm = FileManager.default
+        for type in Taxonomy.types.map({ root.appendingPathComponent($0.name) }) where FinderLook.isOurs(type) {
+            for branch in Taxonomy.branches.map(\.name) {
+                let dir = type.appendingPathComponent(branch)
+                for name in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? [] where !name.hasPrefix(".") {
+                    let u = dir.appendingPathComponent(name)
+                    guard let id = Self.tag(of: u), let old = entries[id]?.path, !fm.fileExists(atPath: old) else { continue }
+                    let from = (old as NSString).deletingLastPathComponent as NSString
+                    guard from.deletingLastPathComponent == type.path, from.lastPathComponent != branch else { continue }
+                    place(id, at: u.path)
+                    choose(u, branch)
+                }
+            }
+        }
+    }
+
+    /// Everything it can compare a file with.
+    var all: [Entry] { entries.values.sorted { $0.path < $1.path } }
+
     /// Call after a file moved, for a cleanup and for an undo.
     func moved(from: String, to: String) {
         guard let id = byPath[from] else { return }
@@ -86,8 +120,14 @@ final class Memory {
         place(id, at: to)
     }
 
+    /// Every file is read again. What the person corrected stays, because that can't be read from a file.
     func forgetAll() {
-        entries = [:]; byPath = [:]
+        entries = entries.filter { $0.value.chosen != nil || $0.value.typed != nil }.mapValues { e in
+            var e = e
+            if !e.stamp.hasPrefix(Self.forgotten) { e.stamp = Self.forgotten + e.stamp }
+            return e
+        }
+        byPath = Dictionary(entries.map { ($0.value.path, $0.key) }, uniquingKeysWith: { a, _ in a })
         dirty = true
         save()
     }

@@ -193,6 +193,8 @@ struct AIAnswer: Codable {
     var leaveAlone = false      // only when one of the person's own rules says so
     var confidence = 0.0
     var typed: String? = nil    // the name the person typed for it, which beats the title
+    var chosen: String? = nil   // the category the person chose for it, which beats the branch ("" for none)
+    var why: String? = nil      // the reason for its category, shown in the review
 }
 
 enum Prompt {
@@ -207,11 +209,16 @@ enum Prompt {
 
     nonisolated(unsafe) static var lastBatchSize = 1
 
-    static func buildBatch(items: [String], courses: [String], rules: [String]) -> String {
+    /// `lessons` are categories the person corrected: "Rent Receipt May goes in Personal".
+    static func buildBatch(items: [String], courses: [String], rules: [String], lessons: [String] = []) -> String {
         lastBatchSize = items.count
         var p = "Branches (name: what goes there):\n" + Taxonomy.branches.map { "- \($0.name): \($0.hint)" }.joined(separator: "\n")
         if !courses.isEmpty {
             p += "\n" + courses.map { "- \($0): only things from this exact class. Work from any other class goes in School" }.joined(separator: "\n")
+        }
+        p += "\nPick the branch by what the item is for, not by one word in it. A receipt for a passport application is Personal, and a book or article read for a class is School."
+        if !lessons.isEmpty {
+            p += "\n\nThe person corrected these before, so sort similar items the same way:\n" + lessons.map { "- \($0)" }.joined(separator: "\n")
         }
         if !rules.isEmpty {
             p += "\n\nThe person's own rules. They win over everything above, but only for items they are about:\n"

@@ -87,9 +87,9 @@ clean --ask "organize the zip files from today" | grep "I didn't find any"; clea
 clean --ask "organize everything except zips"; has "holiday.zip"; hasnt "IMG_1.jpg"
 
 echo "== one folder per type, even next to someone's own PDF folder"
-fresh; mkdir "$T/d/PDF"; echo "Chase statement" > "$T/d/PDF/scan1.pdf"; echo "Laplace transform" > "$T/d/PDF/ws.pdf"; echo "Chase statement" > "$T/d/scan2.pdf"; echo x > "$T/d/Final Guide.pdf.pdf"; age
+fresh; mkdir "$T/d/PDF"; echo "Chase statement" > "$T/d/PDF/scan1.pdf"; echo "Laplace transform" > "$T/d/PDF/ws.pdf"; echo "Chase statement" > "$T/d/scan2.pdf"; echo x > "$T/d/Final Guide.docx.pdf"; echo "Chase statement" > "$T/d/3f2b9c1a-77d0-4e1b-9f00-aa12bbccdd56.pdf"; age
 clean --rule "organize the pdf in my downloads" --ask "organize the pdf"
-has "PDFs/Money/Chase Bank Statement 2026-12-01.pdf"; has "PDFs/Money/Chase Bank Statement 2026-12-01 2.pdf"; has "PDFs/Personal/Final Guide 2026-12-01.pdf"
+has "PDFs/Money/Chase Bank Statement 2026-12-01.pdf"; has "PDFs/Money/Chase Bank Statement 2026-12-01 3.pdf"; has "PDFs/Personal/Final Guide 2026-12-01.pdf"
 [ "$(ls "$T/d")" = "PDFs" ] || { list; exit 1; }
 python3 - "$T/d/PDF" <<'PY'
 import os, subprocess, sys                          # what 3.3 left behind: a PDF folder marked as sorted
@@ -97,7 +97,18 @@ d = sys.argv[1]; os.mkdir(d); open(d + "/scan3.pdf", "w").write("Chase statement
 if sys.platform == "darwin": subprocess.run(["xattr", "-w", "com.fileorganizer.folder", "1", d], check=True)
 else: os.setxattr(d, "user.com.fileorganizer.folder", b"1")
 PY
-age; clean; has "PDFs/Money/Chase Bank Statement 2026-12-01 3.pdf"; [ "$(ls "$T/d")" = "PDFs" ] || { list; exit 1; }
+age; clean; has "PDFs/Money/Chase Bank Statement 2026-12-01 4.pdf"; [ "$(ls "$T/d")" = "PDFs" ] || { list; exit 1; }
+
+echo "== clear signs beat the AI, versions stay together, and dragging a file to another category teaches it"
+fresh; cd "$T/d"
+echo "the AI says Personal" | tee "CHEM 142 Worksheet 3.txt" "W-2 Wages 2025.txt" "Resume.txt" "Rocket Notes.txt" >/dev/null
+cd - >/dev/null; age; clean
+has "Documents/School/CHEM 142 Worksheet 3 2026-12-01.txt"; has "Documents/Money/W-2 Wages 2025 2026-12-01.txt"; has "Documents/Work/Resume 2026-12-01.txt"
+has "Documents/Personal/Rocket Notes 2026-12-01.txt"
+mkdir -p "$T/d/Documents/Projects"; mv "$T/d/Documents/Personal/Rocket Notes 2026-12-01.txt" "$T/d/Documents/Projects/"
+echo "more" > "$T/d/Rocket Notes (2).txt"; echo "even more" > "$T/d/Rocket Notes final.txt"; touch -t 202612010900 "$T/d/"Rocket*; clean
+has "Documents/Projects/Rocket Notes 2 2026-12-01.txt"; has "Documents/Projects/Rocket Notes Final 2026-12-01.txt"
+clean --redo | grep "already tidy"; clean --ask "organize the documents" | grep "already in the right place"
 
 echo "== downloads with the same empty name are read one by one"
 fresh; for i in 1 2 3 4; do echo "nothing special $i" > "$T/d/download ($i).txt"; done; echo "Chase statement" > "$T/d/download (3).txt"; age

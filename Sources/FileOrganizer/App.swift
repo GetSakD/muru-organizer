@@ -371,7 +371,7 @@ struct ReviewView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Review: \(org.plan.count) items into \(groups.count) folders").font(.title2.weight(.semibold))
                     if !org.asked.isEmpty { Text(org.asked).foregroundStyle(.tint) }
-                    Text("Click any name to change it. Untick anything you want left where it is.").foregroundStyle(.secondary)
+                    Text("Click a name to change it, or pick another category on the right and it learns from that. Untick anything you want left where it is.").foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button("All") { for i in org.plan.indices { org.plan[i].include = true } }
@@ -417,6 +417,7 @@ struct DestGroup: Identifiable {
 }
 
 struct ReviewRow: View {
+    @EnvironmentObject var org: Organizer
     @Binding var item: PlanItem
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -429,8 +430,19 @@ struct ReviewRow: View {
                 if !item.note.isEmpty {
                     Text(item.note).font(.caption).foregroundStyle(item.unsure ? .orange : .secondary)
                 }
+                if !item.why.isEmpty { Text("\(item.branch) because \(item.why)").font(.caption).foregroundStyle(.secondary).lineLimit(1) }
             }
             Spacer()
+            if item.canChoose {
+                Menu(item.branch.isEmpty ? "No category" : item.branch) {
+                    ForEach(Taxonomy.branches.map(\.name) + org.courses.map { Rules.cleanName($0, maxLength: 60) }, id: \.self) { b in
+                        Button(b) { org.choose(b, for: item.id) }
+                    }
+                    Divider()
+                    Button("No category") { org.choose("", for: item.id) }
+                }
+                .fixedSize().help("Change the category. It remembers this for similar files.")
+            }
             if item.unit.isFolder {
                 Text("whole folder").font(.caption.weight(.medium)).padding(.horizontal, 8).padding(.vertical, 3)
                     .background(.blue.opacity(0.15), in: Capsule())
@@ -754,7 +766,7 @@ struct SettingsView: View {
                 HStack {
                     VStack(alignment: .leading) {
                         Text("It remembers \(org.remembered) item\(org.remembered == 1 ? "" : "s")")
-                        Text("Each one keeps its name and category, even after an undo, so organizing again doesn't read it again. Files you edit are read again.")
+                        Text("Each one keeps its name and category, even after an undo, so organizing again doesn't read it again. Files you edit are read again. Categories and names you corrected are kept even if you press Forget All.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()

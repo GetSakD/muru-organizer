@@ -13,6 +13,10 @@ struct PlanItem: Identifiable {
     var note: String
     var type: String
     var unsure: Bool
+    var branch = ""              // its category, "" for none
+    var why = ""                 // the reason for its category
+    var canChoose = true         // false when a rule or a request already said where it goes
+    var chosen: String? = nil    // the category picked in this review
     var source: URL { unit.url }
     /// The new name, cleaned up and without the extension.
     var newStem: String {
@@ -163,13 +167,14 @@ final class Organizer: ObservableObject {
         asked = request?.summary(in: folder.lastPathComponent) ?? ""; askProblem = ""
         let courseList = courses, ruleList = rules + extraRules
         // someone asking for certain files means the sorted ones too
-        let again = redo || request.map { !$0.about.isEmpty || $0.into != nil } ?? false
+        let again = redo || request.map { !$0.about.isEmpty || $0.into != nil || !$0.types.isEmpty } ?? false
         current = "Looking through \(folder.lastPathComponent)…"
         let units = await Task.detached {
             Inventory.scan(folder, openFolders: open, redo: again).units.filter { request?.fits($0) ?? true }
                 .sorted { ($0.isFolder ? 0 : 1) < ($1.isFolder ? 0 : 1) }
         }.value
         found = units.count
+        memory.learnFromFinder(in: folder)
         var answers: [(OrgUnit, AIAnswer, Date)] = []
 
         // 1. anything it remembers is sorted right away: no reading, no AI
@@ -255,6 +260,7 @@ final class Organizer: ObservableObject {
         memory.save()
         remembered = memory.count
         if Task.isCancelled { phase = .idle; return }
+        answers = await settle(answers, courses: courseList, rules: ruleList)
         if let request, !request.about.isEmpty {
             guard let picked = await pick(request, from: answers, courses: courseList) else {
                 phase = Task.isCancelled ? .idle : .done("The AI couldn't tell which files you meant. Try again, or say it another way.")
@@ -267,6 +273,67 @@ final class Organizer: ObservableObject {
         if !plan.isEmpty { phase = .review; return }
         phase = .done(request == nil ? "Nothing to organize here. It's already tidy."
                       : answers.isEmpty ? "I didn't find any files like that. I looked for: \(asked)." : "Those files are already in the right place.")
+    }
+
+    /// Settles every category at once (see Sorter), so the same kind of file always goes to the same place.
+    private func settle(_ answers: [(OrgUnit, AIAnswer, Date)], courses: [String], rules: [String]) async -> [(OrgUnit, AIAnswer, Date)] {
+        /// A class counts as School here. nil: there is nothing to decide.
+        func item(_ a: AIAnswer, was: String, isFolder: Bool, hint: String, type: String) -> Sorter.Item? {
+            let pick = a.confidence < 0.35 ? "" : Planner.branchName(a.branch, courses: courses, rules: rules)
+            if a.chosen == nil {
+                if a.branch.isEmpty && a.confidence >= 0.35 { return nil }                 // an installer, a zip or a song
+                if CustomRules.mention(pick, in: rules) { return nil }                     // one of their rules put it there
+            }
+            let stem = isFolder ? was : Rules.baseStem(URL(fileURLWithPath: "/" + was))
+            let chosen = a.chosen.map { Planner.matchCourse($0, courses) != nil ? "School" : $0 }
+            return Sorter.Item(name: stem + " " + a.title, stem: stem, text: hint, type: type, pick: Planner.matchCourse(pick, courses) != nil ? "School" : pick, chosen: chosen)
+        }
+        var out = answers, index: [Int] = [], items: [Sorter.Item] = [], here = Set<String>()
+        for (i, (u, a, _)) in answers.enumerated() {
+            here.insert(u.url.path)
+            let e = memory.find(u.url, isFolder: u.isFolder)
+            out[i].1 = e?.named(a) ?? a
+            if let x = item(out[i].1, was: e?.was ?? u.url.lastPathComponent, isFolder: u.isFolder, hint: e?.hint ?? "", type: Taxonomy.typeName(for: u)) {
+                index.append(i); items.append(x)
+            }
+        }
+        let known = memory.all.filter { !here.contains($0.path) }.compactMap { e in
+            item(e.named(e.answer), was: e.was, isFolder: e.stamp.contains("folder-"), hint: e.hint, type: Taxonomy.typeName(for: OrgUnit(url: URL(fileURLWithPath: e.path), kind: .file)))
+        }
+        let list = items
+        let verdicts = await Task.detached { Sorter.sort(list, known: known) }.value
+        for (i, v) in zip(index, verdicts) where out[i].1.chosen == nil {
+            var a = out[i].1
+            // a class is a more exact School, so it stays
+            if v.branch != "School" || Planner.matchCourse(a.branch, courses) == nil { a.branch = v.branch }
+            a.why = v.why
+            // the AI had no idea, but the signs are clear and the file has a real name
+            if a.confidence < 0.35 && !v.branch.isEmpty && !(a.title.isEmpty && Rules.isJunk(Rules.baseStem(out[i].0.url))) { a.confidence = 0.5 }
+            out[i].1 = a
+        }
+        return out
+    }
+
+    /// What the person corrected before, for the AI. The newest names say the most, so long lists are cut.
+    private var lessons: [String] {
+        memory.all.filter { !($0.chosen ?? "").isEmpty }.suffix(12).map { "\"\($0.typed ?? $0.answer.title)\" goes in \($0.chosen!)" }
+    }
+
+    /// The person picked another category in the review. Other versions of the same file go along.
+    func choose(_ branch: String, for id: PlanItem.ID) {
+        guard let at = plan.firstIndex(where: { $0.id == id }) else { return }
+        func family(_ p: PlanItem) -> String? {
+            guard !p.unit.isFolder else { return nil }
+            let was = memory.find(p.source, isFolder: false)?.was ?? p.source.lastPathComponent
+            return Sorter.family(.init(name: "", stem: Rules.baseStem(URL(fileURLWithPath: "/" + was)), text: "", type: p.type, pick: ""))
+        }
+        let same = family(plan[at])
+        for i in plan.indices where i == at || (same != nil && plan[i].chosen == nil && plan[i].canChoose && family(plan[i]) == same) {
+            plan[i].destDir = Planner.folder(root, plan[i].type, branch)
+            plan[i].branch = branch
+            plan[i].why = i == at ? "you chose it" : "goes with the one you changed"
+            if i == at { plan[i].chosen = branch }
+        }
     }
 
     /// The files a request is about. nil if the AI can't say.
@@ -326,7 +393,7 @@ final class Organizer: ObservableObject {
         d += " It is already known to be: \(e.typed ?? e.answer.title)."
         if !e.answer.branch.isEmpty { d += " Last branch: \(e.answer.branch)." }
         if e.was != u.url.lastPathComponent { d += " First name: \(e.was)." }
-        if !e.hint.isEmpty { d += "\nFrom inside it: \(e.hint)" }
+        if !e.hint.isEmpty { d += "\nFrom inside it: \(e.hint.prefix(160))" }
         return Prepared(members: [u], date: date, text: d, image: nil, imageText: "")
     }
 
@@ -385,7 +452,7 @@ final class Organizer: ObservableObject {
             if !src.isEmpty { desc += " Downloaded from: \(src.prefix(150))." }
             let text = c.text.trimmingCharacters(in: .whitespacesAndNewlines)
             let site = URL(string: src.components(separatedBy: ", ")[0])?.host ?? ""
-            hint = String(Rx.replace("\\s+", in: site + " " + text.prefix(400), with: " ").trimmingCharacters(in: .whitespaces).prefix(160))
+            hint = String(Rx.replace("\\s+", in: site + " " + text.prefix(400), with: " ").trimmingCharacters(in: .whitespaces).prefix(300))
             if !text.isEmpty { desc += "\nContent: \(Rx.replace("\\s+", in: String(text.prefix(1200)), with: " "))" }
             image = c.image
             imageText = c.visual
@@ -406,7 +473,7 @@ final class Organizer: ObservableObject {
             if let img = p.image { images.append(img); d += "\n(Picture \(images.count) shows this item.)" }
             descs.append(d)
         }
-        let prompt = Prompt.buildBatch(items: descs, courses: courses, rules: rules)
+        let prompt = Prompt.buildBatch(items: descs, courses: courses, rules: rules, lessons: lessons)
         for attempt in 0..<2 {
             do {
                 let out = try await ai.ask(prompt + (attempt > 0 ? "\n\nReturn ONLY the JSON array." : ""), images: images)
@@ -419,7 +486,7 @@ final class Organizer: ObservableObject {
         var res: [Int: AIAnswer] = [:]
         for (i, p) in items.enumerated() {
             let one = Prompt.buildBatch(items: ["### Item 1\n\(p.text)" + (p.image != nil ? "\n(Picture 1 shows this item.)" : "")],
-                                        courses: courses, rules: rules)
+                                        courses: courses, rules: rules, lessons: lessons)
             if let out = try? await ai.ask(one, images: p.image.map { [$0] } ?? []), let a = Prompt.parseBatch(out)[0] { res[i] = a }
         }
         return res
@@ -442,6 +509,7 @@ final class Organizer: ObservableObject {
     func apply() {
         phase = .applying
         for p in plan where p.include && p.newName != p.suggested && !p.newStem.isEmpty { memory.rename(p.source, p.newStem) }
+        for p in plan { if let c = p.chosen { memory.choose(p.source, c) } }
         guard let (result, log) = try? Applier.run(plan: plan.filter { $0.include }, root: root, openLog: { try MoveLog(file: $0, in: Self.dataDir) }) else {
             phase = .done("Nothing was moved, because the undo record couldn't be saved. Check that your disk isn't full.")
             return
