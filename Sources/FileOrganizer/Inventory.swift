@@ -75,7 +75,9 @@ enum Inventory {
 
         for d in folders {
             let name = d.lastPathComponent
-            let ours = depth == 0 && FinderLook.isOurs(d)
+            // a "PDF" folder next to PDFs is opened up, so its files end up in PDFs
+            let doubled = Taxonomy.type(name).map { $0.name.lowercased() != name.lowercased() } ?? false
+            let ours = depth == 0 && !doubled && FinderLook.isOurs(d)
             if ours && !redo { continue }
             if (try? d.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true { continue }
             if ours || Taxonomy.isOldNumbered(name) {

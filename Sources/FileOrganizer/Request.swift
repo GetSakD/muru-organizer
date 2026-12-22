@@ -32,7 +32,7 @@ struct Request {
 
     // MARK: reading it
 
-    private static let places = "desktop|downloads?|documents|pictures|movies"
+    static let places = "desktop|downloads?|documents|pictures|movies"
     private static let typeWords: [(String, String)] = [
         ("screen ?shots?|screen captures?|screen recordings?", "Screenshots"),
         ("pdf(?:'?s)? files?|pdf'?s?|p\\.? ?d\\.? ?f\\.?'?s?", "PDFs"),

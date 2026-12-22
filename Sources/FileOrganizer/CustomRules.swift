@@ -8,6 +8,22 @@ enum CustomRules {
         String(Rx.replace("\\s+", in: s, with: " ").trimmingCharacters(in: .whitespaces).prefix(maxLength))
     }
 
+    /// True if a rule says to put things in this folder. "organize the PDF in my downloads" names a type and a place, not a folder to make.
+    static func asksFor(_ folder: String, in rules: [String]) -> Bool {
+        guard mention(folder, in: rules), !isPlace(folder) else { return false }
+        let name = NSRegularExpression.escapedPattern(for: folder)
+        let small = "(?:(?:a|an|the|my|its|their|own|new|folder|called|named)\\s+)*[\"“]?"
+        return rules.contains { Rx.has("(?i)\\b(?:in|into|inside|to|under|called|named|make|create)\\s+\(small)\(name)\\b|\\b\(name)[\"”]?\\s+folder\\b", $0) }
+    }
+
+    static func isPlace(_ s: String) -> Bool { Rx.has("(?i)^(\(Request.places))$", s) }
+
+    /// "organize the PDF in my downloads" is something to do once, not a rule for every cleanup.
+    static func soundsLikeOnce(_ s: String) -> Bool {
+        let r = Request(s)
+        return r.action == .organize && r.into == nil && r.place != nil && Rx.has("(?i)^\\W*(?:(?:can|could|you|please|just|hey|ok)\\s+)*(?:organi[sz]e|sort|clean|tidy)\\b", s)
+    }
+
     /// True if the person's rules mention this folder by name, so the AI can't make folders up.
     static func mention(_ folder: String, in rules: [String]) -> Bool {
         func words(_ s: String) -> String { " " + Rx.all("[\\p{L}\\p{N}]+", in: s.lowercased()).joined(separator: " ") + " " }

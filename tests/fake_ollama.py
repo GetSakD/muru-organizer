@@ -19,6 +19,8 @@ def answer(item, text, rules):
         a.update(branch="../Banana", folder="Banana")
     if "Taxes" in rules and "statement" in low:
         a.update(folder="Taxes")
+    if "organize the pdf" in rules and "statement" in low:
+        a.update(folder="PDF")                      # the real AI does this too
     if "leave zip" in rules and name.endswith(".zip"):
         a.update(leave_alone=True)
     return a

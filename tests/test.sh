@@ -86,6 +86,19 @@ clean --ask "organize my school stuff" | grep "ws.md"; hasnt "ws.md"; has "holid
 clean --ask "organize the zip files from today" | grep "I didn't find any"; clean --ask "organize unicorns" | grep "I didn't find any"
 clean --ask "organize everything except zips"; has "holiday.zip"; hasnt "IMG_1.jpg"
 
+echo "== one folder per type, even next to someone's own PDF folder"
+fresh; mkdir "$T/d/PDF"; echo "Chase statement" > "$T/d/PDF/scan1.pdf"; echo "Laplace transform" > "$T/d/PDF/ws.pdf"; echo "Chase statement" > "$T/d/scan2.pdf"; echo x > "$T/d/Final Guide.pdf.pdf"; age
+clean --rule "organize the pdf in my downloads" --ask "organize the pdf"
+has "PDFs/Money/Chase Bank Statement 2026-12-01.pdf"; has "PDFs/Money/Chase Bank Statement 2026-12-01 2.pdf"; has "PDFs/Personal/Final Guide 2026-12-01.pdf"
+[ "$(ls "$T/d")" = "PDFs" ] || { list; exit 1; }
+python3 - "$T/d/PDF" <<'PY'
+import os, subprocess, sys                          # what 3.3 left behind: a PDF folder marked as sorted
+d = sys.argv[1]; os.mkdir(d); open(d + "/scan3.pdf", "w").write("Chase statement")
+if sys.platform == "darwin": subprocess.run(["xattr", "-w", "com.fileorganizer.folder", "1", d], check=True)
+else: os.setxattr(d, "user.com.fileorganizer.folder", b"1")
+PY
+age; clean; has "PDFs/Money/Chase Bank Statement 2026-12-01 3.pdf"; [ "$(ls "$T/d")" = "PDFs" ] || { list; exit 1; }
+
 echo "== downloads with the same empty name are read one by one"
 fresh; for i in 1 2 3 4; do echo "nothing special $i" > "$T/d/download ($i).txt"; done; echo "Chase statement" > "$T/d/download (3).txt"; age
 clean

@@ -292,7 +292,11 @@ struct AskBox: View {
 struct RulesBox: View {
     @EnvironmentObject var org: Organizer
     @State private var text = ""
-    private func add() { org.addRule(text); text = "" }
+    @State private var once = false
+    private func add() {
+        once = CustomRules.soundsLikeOnce(text)
+        if !once { org.addRule(text); text = "" }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -305,6 +309,7 @@ struct RulesBox: View {
             }
             .font(.body.monospaced())
             .padding(10).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+            if once { Text("That sounds like something to do once. Type it in the box at the top instead.").font(.callout).foregroundStyle(.orange) }
             ForEach(org.rules, id: \.self) { r in
                 HStack(spacing: 8) {
                     Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)

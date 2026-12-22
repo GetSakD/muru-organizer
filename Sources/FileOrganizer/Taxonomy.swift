@@ -43,7 +43,11 @@ enum Taxonomy {
         Branch(name: "Projects", hint: "things the person is making: apps, videos, shoots, 3D prints, designs"),
     ]
 
-    static func type(_ name: String) -> TypeFolder? { types.first { $0.name.lowercased() == name.lowercased() } }
+    /// "PDF" and "pdfs" are both PDFs, so there is never a second folder for the same type.
+    static func type(_ name: String) -> TypeFolder? {
+        let n = name.lowercased()
+        return types.first { $0.name.lowercased() == n || $0.name.lowercased() == n + "s" }
+    }
 
     /// The top folder something belongs in.
     static func typeName(for unit: OrgUnit) -> String {

@@ -116,6 +116,12 @@ enum Rules {
         return t
     }
 
+    /// "Final Study Guide.pdf" -> "Final Study Guide"
+    static func withoutExt(_ title: String) -> String {
+        let ext = (title as NSString).pathExtension.lowercased()
+        return ext == "pdf" || documentExt.contains(ext) || imageExt.contains(ext) ? (title as NSString).deletingPathExtension : title
+    }
+
     static func titleCase(_ s: String) -> String {
         let small: Set<String> = ["a", "an", "and", "as", "at", "but", "by", "for", "in", "of", "on", "or", "the", "to", "vs", "with"]
         return s.split(separator: " ").enumerated().map { i, sub -> String in

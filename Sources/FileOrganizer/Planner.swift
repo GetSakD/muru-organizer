@@ -25,7 +25,7 @@ enum Planner {
         if let c = matchCourse(answer, courses) { return Rules.cleanName(c, maxLength: 60) }
         if let b = Taxonomy.branches.first(where: { normalize($0.name) == normalize(answer) }) { return b.name }
         let asked = Rules.cleanName(answer, maxLength: 60)
-        return CustomRules.mention(asked, in: rules) ? Rules.titleCase(asked) : ""
+        return CustomRules.mention(asked, in: rules) && Taxonomy.type(asked) == nil && !CustomRules.isPlace(asked) ? Rules.titleCase(asked) : ""
     }
 
     static func build(root: URL, answers: [(OrgUnit, AIAnswer, Date)], courses: [String], rules: [String], into: String? = nil) -> [PlanItem] {
@@ -35,7 +35,7 @@ enum Planner {
             let unsure = a.confidence < 0.35 && a.typed == nil
             var top = Taxonomy.typeName(for: u)
             let asked = Rules.cleanName(a.folder, maxLength: 60)
-            if CustomRules.mention(asked, in: rules) { top = Taxonomy.type(asked)?.name ?? Rules.titleCase(asked) }
+            if CustomRules.asksFor(asked, in: rules) { top = Taxonomy.type(asked)?.name ?? Rules.titleCase(asked) }
             let ownFolder = Taxonomy.type(top) == nil
             var branch = unsure ? "" : branchName(a.branch, courses: courses, rules: rules)
             // the AI said School, but the title names the class
@@ -49,9 +49,10 @@ enum Planner {
             if u.isFolder && (dest.path.lowercased() + "/").hasPrefix(u.url.path.lowercased() + "/") { continue }
 
             let origStem = u.isFolder ? Taxonomy.withoutNumber(u.url.lastPathComponent) : Rules.baseStem(u.url)
-            var title = Rules.titleCase(Rules.cleanName(a.title, maxLength: 80))
+            let clean = Rules.titleCase(Rules.withoutExt(Rules.cleanName(a.title, maxLength: 80)))
+            var title = clean
             if title.count < 3 || (!Rules.isJunk(origStem) && !Rules.keepsIdentity(original: origStem, title: title)) {
-                title = Rules.isJunk(origStem) && title.count >= 3 ? title : Rules.titleCase(Rules.cleanName(origStem))
+                title = Rules.isJunk(origStem) && title.count >= 3 ? title : Rules.titleCase(Rules.withoutExt(Rules.cleanName(origStem)))
             }
             if title.isEmpty { title = u.isFolder ? "Folder" : Rules.simpleTitle(for: u.url) }
 
@@ -62,7 +63,7 @@ enum Planner {
                 if note.isEmpty { note = "Whole \(u.kind.rawValue), moved as one piece. Nothing inside changes." }
             } else {
                 let ext = Rules.fullExt(u.url)
-                let sorted = Rules.finalFilename(title: Rules.titleCase(Rules.cleanName(a.title, maxLength: 80)), date: date, ext: "")
+                let sorted = Rules.finalFilename(title: clean, date: date, ext: "")
                 if let typed = a.typed { name = ext.isEmpty ? typed : "\(typed).\(ext)" }
                 // it already has the name it gets, or that name with the " 2" of a file that shares it
                 else if Rx.replace(" \\d+$", in: origStem, with: "") == sorted { name = u.url.lastPathComponent }
