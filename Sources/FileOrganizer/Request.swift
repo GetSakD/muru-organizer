@@ -18,7 +18,7 @@ struct Place: Identifiable, Hashable {
 /// Folder, file types and dates are read here, so files that don't fit are never opened. Whatever is left ("bank
 /// statements") is what the files should be about, and the AI picks those by what the app knows about each file.
 struct Request {
-    enum Action { case organize, storage, undo }
+    enum Action { case organize, storage, undo, find }
 
     var text: String
     var action = Action.organize
@@ -90,6 +90,7 @@ struct Request {
         switch action {
         case .undo: return "undo"
         case .storage: return "storage in \(place ?? "here")"
+        case .find: return "find: " + summary(in: place ?? "all folders")
         case .organize: break
         }
         if saysNothing { return "nothing" }
@@ -177,7 +178,7 @@ struct Request {
     }
 
     /// Words that say nothing about which files are meant.
-    private static let filler: Set<String> = Set("""
+    static let filler: Set<String> = Set("""
         a an the my me i im i'm all any every each everything anything of in on at from to into inside within under for and or with by that this these those
         there here it its is are was were be been have has had do does did can could would will you your u please pls hey hi ok okay so just only
         go ahead want wanna need like lets let's get got make sure organize organise orangize organized organizing sort sorted sorting tidy clean cleanup
@@ -217,6 +218,11 @@ struct Request {
 
         if Rx.has("(?i)^\\W*(?:please |can you |could you |would you )*(undo|put (it|them|everything|all of it) back)\\b", t) { action = .undo; return }
         if Rx.has("(?i)\\b(duplicates?|free (up )?(some )?(disk )?space|(huge|large|big|biggest|largest) files?|old installers?|storage)\\b", t) { action = .storage }
+
+        if action == .organize, let what = Self.lookingFor(t) {
+            action = .find
+            t = " " + what + " "
+        }
 
         // "make a folder called Robots and put the robot files in it" is "put the robot files in a folder called Robots"
         let make = "^\\s*(?:make|create|start|add)\\s+(?:me\\s+)?(?:a |one |the )?(?:new |single )?folder\\s+"
@@ -259,14 +265,14 @@ struct Request {
             return
         }
 
-        if let g = Rx.groups("(?i)\\b(?:in)?to (?:my |the )?(\(Self.places))\\b(?! folder (?:called|named))", in: t), Rx.has("(?i)\\b(put|move|send|file|transfer)\\b", t) {
+        if action == .organize, let g = Rx.groups("(?i)\\b(?:in)?to (?:my |the )?(\(Self.places))\\b(?! folder (?:called|named))", in: t), Rx.has("(?i)\\b(put|move|send|file|transfer)\\b", t) {
             elsewhere = g[1].capitalized
         }
 
         // where it goes: "in a folder called Taxes", "into my Taxes folder"
         let end = "(?=\\s*(?:[,.!?]|\\bfrom\\b|\\b(?:in|on)\\s+(?:my |the )?(?:\(Self.places))\\b|$))"
         if into == nil, let g = take("\\b(?:(?:in|into|to|inside|under)\\s+)?(?:a |the |my )?(?:new )?folder (?:called|named)\\s+[\"“]?(.+?)[\"”]?" + end) { into = clean(g[1]) }
-        let moving = Rx.has("(?i)\\b(put|move|file)\\b", text)
+        let moving = action != .find && Rx.has("(?i)\\b(put|move|file)\\b", text)
         if into == nil, let g = take("\\binto\\s+(?:a |the |my )?(?:new )?(?!(?:separate |different |their own )?(?:folders?|categor\\w*|groups?|types?|order|piles?)\\b)(.+?)(?:\\s+folder)?" + end) { into = clean(g[1]) }
         if into == nil, moving, let g = take("\\b(?:in|to|under)\\s+(?:a |the |my )?(?:new )?(?!(?:\(Self.places))\\b)([^,.]+?)\\s+folder\\b") { into = clean(g[1]) }
         if into?.isEmpty == true { into = nil }
@@ -321,6 +327,12 @@ struct Request {
             let real = words.indices.filter { !Self.filler.contains(words[$0].lowercased()) }
             about = words[real.first!...real.last!].joined(separator: " ")
         }
+        if action == .find {
+            (into, together, stay, keepNames, byDate, byTopic, cant) = (nil, false, false, false, nil, false, nil)
+            // "where should I start" has nothing to look for
+            if isEmpty || place != nil && kinds == nil && dates == nil && about.isEmpty && inName.isEmpty && nameStart.isEmpty { action = .organize }
+            return
+        }
         if together && into == nil { into = groupName ?? "All Files" }
         if stay { byDate = nil }
         if let i = into { together = true; stay = false; byDate = nil; into = Taxonomy.type(i)?.name ?? i }
@@ -361,6 +373,31 @@ struct Request {
             let since = g[1].lowercased() == "since"
             dates = first...(since ? now : min(next, now)); datesText = "\(since ? "since" : "from") \(g[2].capitalized) \(year)"
         }
+    }
+
+    /// "where's my passport?" -> "my passport". nil if they don't look for a file.
+    static func lookingFor(_ s: String) -> String? {
+        let t = Rx.replace("(?i)^\\W*(?:(?:hey|hi|ok|okay|so|um+|uh+|please|now|can you|could you|would you|will you|help me|i (?:need|want|have|'d like)(?: you)? to|i (?:can't|cannot|couldn't|can not))\\b[ ,]*)+(?=\\S)", in: s, with: "")
+            .trimmingCharacters(in: CharacterSet(charactersIn: " ?!.,\n"))
+        // "find my resumes and put them together" is something to organize, and "where do my photos go" is about the app
+        guard !Rx.has("(?i)\\b(?:and|then|to|so (?:that )?(?:i|you) can)\\s+(?:then\\s+|please\\s+)?(?:\(verbs))\\b", t),
+              !Rx.has("(?i)^(?:where|which|what)\\b.*\\b(?:should|would|will|going|does|do they|go|goes|you (?:put|move|sort))\\b|\\b(?:plan|history|settings|category|categories|version)$", t) else { return nil }
+        let the = "(?:(?:all|any|every|some)\\s+)?(?:of\\s+)?"
+        let patterns = [
+            "^where(?:'s|s| is| are| was| were| have| has)\\s+(.+?)(?:\\s+(?:gone|at|saved|stored|located|now))?$",
+            "^where\\s+(?:did|have|had|could|can)\\s+(?:i|we|you)\\s+(?:put|save|saved|store|stored|leave|left|find|download|downloaded)\\s+(.+)$",
+            "^(?:find|locate|look(?:ing)? for|look up|search(?: for)?|show(?: me)?|pull up|bring up|get me|give me|open)\\s+(?:up\\s+|me\\s+)?\(the)(.+)$",
+            "^(?:do|did) i (?:still )?(?:have|save|download)\\s+(?:a |an )?\(the)(.+)$",
+            "^(?:is|are) there\\s+(?:a |an )?\(the)(.+)$",
+            "^(?:which|what)\\s+(.+?)\\s+(?:do i have\\b|did i (?:save|download|make|get)\\b|are\\b|is\\b|have\\b|has\\b|mentions?\\b|talks?\\b|says?\\b)(.*)$",
+        ]
+        for p in patterns {
+            guard let g = Rx.groups("(?i)" + p, in: t) else { continue }
+            let what = Rx.replace("(?i)^\\s*(?:(?:a|the|my|any)\\s+)?(?:copy|scan|picture|photo|version) of\\s+(?=\\S)", in: g.dropFirst().joined(separator: " "), with: "")
+            // "show me how it works" and "find a place for these" aren't files
+            return Rx.has("(?i)^\\s*(?:how|why|what|who|(?:a |the )?(?:place|home|spot|folder|way) (?:for|to))\\b", what) ? nil : what
+        }
+        return nil
     }
 
     // MARK: using it

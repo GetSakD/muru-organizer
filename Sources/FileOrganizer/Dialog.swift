@@ -14,7 +14,7 @@ final class Dialog {
     struct Answer { var say: String; var over = false }
 
     /// What a plain "yes" would answer.
-    private enum Question { case none, apply, undo(String), place(String), start(Request), rule(String) }
+    private enum Question { case none, apply, undo(String), place(String), start(Request), rule(String), show(Lookup.Hit) }
 
     private(set) var lines: [Line] = []
     private var question = Question.none
@@ -26,7 +26,7 @@ final class Dialog {
     var waitsForYes: Bool {
         switch question {
         case .none, .place: return false
-        case .apply, .undo, .start, .rule: return true
+        case .apply, .undo, .start, .rule, .show: return true
         }
     }
 
@@ -139,6 +139,12 @@ final class Dialog {
                 return Answer(say: "Okay, that's a rule from now on. You can remove it in Settings.")
             }
             if Self.isNo(t) { return Answer(say: "Okay, I didn't add that rule.") }
+        case .show(let hit):
+            if Self.isYes(t) || Rx.has("(?i)^(?:open|show)\\b(?:\\s+(?:me|it|that|the|file|first|one|please))*$", t) {
+                org.reveal(hit.url)
+                return Answer(say: "Okay, here it is.")
+            }
+            if Self.isNo(t) { return Answer(say: "Okay. All of them are on the screen. Or tell me more about it.") }
         default: break
         }
 
@@ -165,6 +171,7 @@ final class Dialog {
         if reviewing, let s = await change(t) { return Answer(say: s) }
 
         let r = Request(t)
+        if r.action == .find { return Answer(say: reviewing ? "Let's finish this plan first. Say yes to apply it, or cancel to drop it." : await look(for: r)) }
         let isQuestion = Rx.has("(?i)^(?:what|why|how|when|which|who|where|did|is|are|was|were|does|do you)\\b", t)
         if r.action == .storage && !isQuestion || Rx.has("(?i)^(?:what|which|do i have|are there|is there).*\\b(?:duplicates?|taking up|(?:largest|biggest) files?)\\b", t) {
             return await start(r, .storage)
@@ -174,6 +181,21 @@ final class Dialog {
     }
 
     // MARK: doing it
+
+    private func look(for r: Request) async -> String {
+        org.section = .cleanUp
+        org.find(r)
+        await org.lookupDone()
+        guard let l = org.lookup else { return "Okay, I stopped." }
+        let what = r.about.isEmpty ? r.summary(in: r.place ?? "your folders") : r.about
+        guard let first = l.hits.first else { return "I couldn't find \(what). Try other words, or something that's written in it." }
+        question = .show(first)
+        let at = first.url.deletingLastPathComponent().path.replacingOccurrences(of: Rules.home.path + "/", with: "").split(separator: "/").suffix(3)
+        let one = "\(first.name), in \(at.joined(separator: ", "))"
+        if l.hits.count == 1 { return "I found \(one). Should I show it to you?" }
+        return l.isSure || r.about.isEmpty ? "I found \(l.hits.count). The best one is \(one). Should I show it to you?"
+            : "I'm not sure, but it could be \(one). \(l.hits.count - 1 == 1 ? "One more is" : "\(l.hits.count - 1) more are") on the screen. Should I show it to you?"
+    }
 
     private func apply() async -> String {
         let n = org.plan.filter(\.include).count
@@ -415,7 +437,7 @@ final class Dialog {
     private func think(_ said: String) async -> Answer {
         guard org.ai.isReady else { return Answer(say: "My AI is still getting ready, so I only understand simple requests. Try: organize the PDFs in Downloads.") }
         var facts = "Folders by file type: \(Taxonomy.types.map(\.name).joined(separator: ", ")). Categories inside them: \(Taxonomy.branches.map(\.name).joined(separator: ", ")).\n"
-        facts += "The app can sort files in a folder, find duplicates and huge files, undo a cleanup, and follow rules such as \"always put receipts in Money\".\n"
+        facts += "The app can sort files in a folder, find a file, find duplicates and huge files, undo a cleanup, and follow rules such as \"always put receipts in Money\".\n"
         facts += "It remembers \(org.remembered) files it has read. Last cleanup: \(lastCleanup())\n"
         var reviewing = false
         if case .review = org.phase {

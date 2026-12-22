@@ -43,6 +43,13 @@ enum Snapshot {
         org.toCheck = nil
         org.askProblem = "Tell me which files and which folder, for example: group the STL files in Downloads together."
         await take("7 problem", folder)
+        org.askProblem = ""
+        org.find(Request("find the stl files in \(sample.path)"))
+        await org.lookupDone()
+        await take("7 found", folder)
+        org.find(Request("where's my purple elephant contract in \(sample.path)"))
+        await org.lookupDone()
+        await take("7 not found", folder)
         await org.scan(folder: sample, request: Request("sort everything by month and keep the names"))
         for i in org.plan.indices.prefix(2) { org.plan[i].unsure = true; org.plan[i].canChoose = true; org.plan[i].note = "AI wasn't sure what this is. Rename it here or untick it." }
         await take("8 review", folder)

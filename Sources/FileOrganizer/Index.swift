@@ -30,6 +30,25 @@ enum Spotlight {
         return (MDItemCopyAttribute(item, "kMDItemIsScreenCapture" as CFString) as? NSNumber)?.intValue == 1
     }
 
+    /// Files on this Mac with these words in their name or in the text inside, for example ["lease"] or ["bank", "statement"].
+    /// Spotlight has read most files already, so this takes less than a second.
+    static func search(_ ways: [[String]], in folder: URL) -> [URL] {
+        let one = ways.filter { !$0.isEmpty }.map { way in
+            "(" + way.map { w in "(kMDItemFSName == \"*\(w)*\"cd || kMDItemTextContent == \"\(w)*\"cd)" }.joined(separator: " && ") + ")"
+        }
+        guard !one.isEmpty, let q = MDQueryCreate(nil, one.joined(separator: " || ") as CFString, nil, nil) else { return [] }
+        MDQuerySetSearchScope(q, [folder.path] as CFArray, 0)
+        MDQuerySetMaxCount(q, 1500)
+        guard MDQueryExecute(q, CFOptionFlags(kMDQuerySynchronous.rawValue)) else { return [] }
+        let hidden = [Rules.home.appendingPathComponent("Library").path + "/", "/node_modules/", "/.", "/site-packages/", "/DerivedData/", ".app/", ".photoslibrary/", "/Applications/File Organizer/"]
+        return (0..<MDQueryGetResultCount(q)).compactMap { i in
+            guard let raw = MDQueryGetResultAtIndex(q, i) else { return nil }
+            let item = Unmanaged<MDItem>.fromOpaque(raw).takeUnretainedValue()
+            guard let path = MDItemCopyAttribute(item, kMDItemPath) as? String, !hidden.contains(where: path.contains) else { return nil }
+            return URL(fileURLWithPath: path)
+        }
+    }
+
     /// Exact capture time (for grouping photos taken together).
     static func captureTime(_ u: URL) -> Date {
         if let item = MDItemCreateWithURL(nil, u as CFURL),
