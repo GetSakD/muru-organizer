@@ -1,7 +1,7 @@
 name: publish
 on:
   push:
-    branches: [main, file-organizer-app]
+    branches: [main]
 permissions:
   contents: write
 jobs:
