@@ -114,6 +114,11 @@ has "STL Files/bracket v2.stl"; has "STL Files/part_7.STL"; has "hinge.obj"; has
 clean --ask "put the stl and obj files in a folder called Prints and leave the rest alone"
 has "Prints/Bracket v2 2026-12-01.stl"; list | grep -q "^./Prints/Hinge.*obj$" || { list; exit 1; }; has "scan1.txt"
 
+echo "== sizes, the newest ones, and dates to leave out"
+fresh; for i in 1 2 3; do echo "Laplace $i" > "$T/d/ws$i.md"; done; age; touch -t 202611010900 "$T/d/ws1.md"; touch -t 202612050900 "$T/d/ws3.md"; head -c 2000000 /dev/zero > "$T/d/movie.dat"; touch -t 202612010900 "$T/d/movie.dat"
+clean --ask "put the 2 newest documents in a folder called New and keep the names"; has "ws1.md"; has "New/ws2.md"; has "New/ws3.md"; has "movie.dat"; "$BIN" --undo
+clean --ask "put everything bigger than 1 mb in a folder called Big and keep the names"; has "Big/movie.dat"; has "ws1.md"; "$BIN" --undo
+
 echo "== by month, only better names, and only the files that aren't in folders"
 fresh; mkdir "$T/d/keep"; echo x > "$T/d/IMG_1.jpg"; echo x > "$T/d/IMG_2.jpg"; echo x > "$T/d/keep/IMG_3.jpg"; age; touch -t 202511020900 "$T/d/IMG_2.jpg"
 clean --ask "sort the photos by month, keep the names, but leave the folders alone"; has "Photos/December 2026/IMG_1.jpg"; has "Photos/November 2025/IMG_2.jpg"; has "keep/IMG_3.jpg"; "$BIN" --undo

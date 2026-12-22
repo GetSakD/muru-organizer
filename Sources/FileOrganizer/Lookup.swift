@@ -100,12 +100,14 @@ struct Lookup {
             return best
         }
         .compactMap { $0 }
-        .map { ($0, Rules.fileDate($0.url)) }
+        .map { ($0, r.bigger != nil ? Double((try? $0.url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) : Rules.fileDate($0.url).timeIntervalSince1970 * (r.oldest ? -1 : 1)) }
         .sorted { a, b in
-            let (x, y) = ((a.0.score * 4).rounded(), (b.0.score * 4).rounded())
+            // the best fit first, and then the newest, or the biggest if that's what they asked for
+            let step = r.count == nil ? 4.0 : 0.5           // "my newest resume": any good fit, and then the date
+            let (x, y) = ((a.0.score * step).rounded(), (b.0.score * step).rounded())
             return x != y ? x > y : a.1 != b.1 ? a.1 > b.1 : a.0.id < b.0.id
         }
-        .prefix(60).map(\.0)
+        .prefix(min(r.count ?? 60, 60)).map(\.0)
     }
 
     /// Every file in these folders, for "show me the photos from last week", which has no words to search for.

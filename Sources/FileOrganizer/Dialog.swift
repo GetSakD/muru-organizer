@@ -282,6 +282,9 @@ final class Dialog {
         if new.place != nil { all.place = new.place }
         if new.to != nil { all.to = new.to; all.loose = nil }
         if new.dates != nil { all.dates = new.dates; all.datesText = new.datesText }
+        if new.notDates != nil { all.notDates = new.notDates; all.notDatesText = new.notDatesText }
+        if new.bigger != nil || new.smaller != nil { all.bigger = new.bigger; all.smaller = new.smaller }
+        if new.count != nil { all.count = new.count; all.oldest = new.oldest }
         // "not the PDFs either"
         all.notTypes = r.notTypes.union(new.notTypes).subtracting(new.types)
         all.notExts = r.notExts.union(new.notExts).subtracting(new.exts)
