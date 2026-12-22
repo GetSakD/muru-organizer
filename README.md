@@ -1,6 +1,6 @@
 # File Organizer
 
-A Mac app that sorts messy folders. It looks inside each file with an AI model that runs on your own Mac, gives the file a clear name, and puts it in a simple folder by type with one branch inside.
+An app for Mac and Windows that sorts messy folders. It looks inside each file with an AI model that runs on your own computer, gives the file a clear name, and puts it in a simple folder by type with one branch inside.
 
 ```
 Desktop/
@@ -15,11 +15,25 @@ A folder is only made when something goes in it.
 
 ## Install
 
+### On a Mac
+
 ```bash
 curl -fsSL https://raw.githubusercontent.com/GetSakD/muru-organizer/main/get.sh | bash
 ```
 
 Needs macOS 14 or newer and an Apple chip (M1 or newer). The first time it opens, it downloads its AI model (3 to 6 GB, depending on your Mac's memory). After that your files never leave your Mac.
+
+### On Windows
+
+Open PowerShell and paste:
+
+```powershell
+irm https://raw.githubusercontent.com/GetSakD/muru-organizer/main/get.ps1 | iex
+```
+
+Needs Windows 11, or Windows 10 version 22H2. No admin rights needed. Then press **Set Up the AI** in the app. It installs [Ollama](https://ollama.com), a free app that runs the AI on your PC, and downloads the AI model (3 to 7 GB, depending on your PC). After that your files never leave your PC. The AI is quick with a graphics card and slow without one.
+
+The Windows app isn't signed yet, so Windows may warn about it. If Smart App Control is on, it blocks every unsigned app. Leave it on: a signed version has to come first.
 
 ## Use
 
@@ -48,7 +62,7 @@ A new rule is applied from that memory too, so the files aren't opened again. Fi
 
 - It never deletes or overwrites your files.
 - Code projects, photo shoots, 3D models and apps move as one piece.
-- Files that changed in the last 5 minutes, unfinished downloads and files that are only in iCloud are left alone.
+- Files that changed in the last 5 minutes, unfinished downloads and files that are only in the cloud (iCloud or OneDrive) are left alone.
 
 ### Updates
 
@@ -63,6 +77,17 @@ app="$HOME/Applications/File Organizer.app/Contents/MacOS/FileOrganizer"
 "$app" --undo
 ```
 
+On Windows, `Out-Host` makes PowerShell wait for the answer:
+
+```powershell
+$app = "$env:LOCALAPPDATA\Programs\File Organizer\FileOrganizer.exe"
+& $app --preview $HOME\Downloads | Out-Host
+& $app --clean $HOME\Downloads --rule "leave zip files alone" | Out-Host
+& $app --undo | Out-Host
+```
+
 ## Build it yourself
 
 `./build.sh` with Xcode 26. To release: raise `CFBundleShortVersionString` in `Info.plist` and push to `main`. GitHub Actions builds it and publishes the download. Run `./tests/test.sh` on your Mac after a build to check the sorting.
+
+The Windows app is in `windows/`. `dotnet publish windows/src -c Release` with the .NET 10 SDK builds it. To release: raise `Version` in `windows/src/FileOrganizer.csproj` and push to `main`. GitHub Actions tests it on Windows and publishes it as `windows-v…`, separate from the Mac versions. [windows/TESTING.md](windows/TESTING.md) lists what to check on a real PC first.

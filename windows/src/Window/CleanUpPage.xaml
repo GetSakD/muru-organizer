@@ -1,0 +1,67 @@
+<UserControl x:Class="FileOrganizer.CleanUpPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:l="clr-namespace:FileOrganizer">
+    <Grid>
+        <!-- Start -->
+        <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False" Visibility="{Binding Phase, Converter={x:Static l:Ui.Equal}, ConverterParameter=Idle}">
+            <StackPanel VerticalAlignment="Center" Margin="40,24">
+                <Grid Width="78" Height="66" HorizontalAlignment="Center">
+                    <l:Symbol Icon="folder" Width="68" Height="68" Foreground="{DynamicResource Accent}" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="0,-4,0,0" />
+                    <Ellipse Width="34" Height="34" Fill="{DynamicResource Window}" HorizontalAlignment="Right" VerticalAlignment="Bottom" />
+                    <l:Symbol Icon="gear.fill" Width="28" Height="28" Foreground="{DynamicResource Accent}" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,3,3" />
+                </Grid>
+                <TextBlock Text="Organize a folder" FontSize="27" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,14,0,0" />
+                <TextBlock Style="{StaticResource Quiet}" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="640" LineHeight="18" Margin="0,16,0,0"
+                           Text="Files go into simple folders by type, like Photos, PDFs and Documents, with one branch inside, like School or Money.&#10;You review everything before it moves." />
+                <l:PlacePicker x:Name="Where" HorizontalAlignment="Center" Margin="0,18,0,0" />
+                <l:RulesBox Width="560" Margin="0,18,0,0" />
+                <StackPanel HorizontalAlignment="Center" Margin="0,18,0,0">
+                    <CheckBox IsChecked="{Binding OpenFolders}" Foreground="{DynamicResource Secondary}" Content="Open my folders and re-sort what's inside (projects, shoots, models and apps always stay whole)" />
+                    <CheckBox IsChecked="{Binding Redo}" Foreground="{DynamicResource Secondary}" Margin="0,8,0,0" Content="Also redo files that earlier cleanups already sorted" />
+                </StackPanel>
+                <Button x:Name="Go" Style="{StaticResource Main}" Tag="21" Height="42" Padding="34,0" FontSize="15" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,20,0,0" Click="Organize" IsDefault="True">
+                    <StackPanel Orientation="Horizontal">
+                        <l:Symbol Icon="wand" Width="19" Height="19" />
+                        <TextBlock x:Name="GoText" Margin="10,0,0,0" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+                <l:AIBadge Margin="0,20,0,0" />
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- Scanning -->
+        <StackPanel VerticalAlignment="Center" Margin="40" Visibility="{Binding Phase, Converter={x:Static l:Ui.Equal}, ConverterParameter=Scanning}">
+            <l:AIBadge />
+            <StackPanel Width="560" Margin="0,18,0,0">
+                <TextBlock Text="{Binding ProgressText}" FontWeight="SemiBold" AutomationProperties.LiveSetting="Polite" />
+                <ProgressBar Value="{Binding Progress, Mode=OneWay}" Margin="0,8" AutomationProperties.Name="Reading files" />
+                <TextBlock Text="{Binding Current}" Style="{StaticResource Caption}" Height="16" />
+            </StackPanel>
+            <TextBlock Style="{StaticResource Quiet}" HorizontalAlignment="Center" Margin="0,16" Text="Nothing moves until you press Apply."
+                       Visibility="{Binding ReviewFirst, Converter={x:Static l:Ui.Shown}}" />
+            <Button Content="Cancel" HorizontalAlignment="Center" Click="Cancel" IsCancel="True" />
+        </StackPanel>
+
+        <l:ReviewView x:Name="Review" Visibility="{Binding Phase, Converter={x:Static l:Ui.Equal}, ConverterParameter=Review}" />
+
+        <!-- Applying -->
+        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Visibility="{Binding Phase, Converter={x:Static l:Ui.Equal}, ConverterParameter=Applying}">
+            <Control Style="{StaticResource Spinner}" Width="28" Height="28" />
+            <TextBlock Style="{StaticResource Quiet}" Text="Moving files and coloring folders…" Margin="0,12,0,0" />
+        </StackPanel>
+
+        <!-- Done -->
+        <StackPanel VerticalAlignment="Center" Margin="40" Visibility="{Binding Phase, Converter={x:Static l:Ui.Equal}, ConverterParameter=Done}">
+            <l:Symbol x:Name="DoneIcon" Width="66" Height="66" HorizontalAlignment="Center" />
+            <TextBlock x:Name="DoneTitle" FontSize="18" FontWeight="SemiBold" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="640" HorizontalAlignment="Center" Margin="0,16,0,0" AutomationProperties.LiveSetting="Polite" />
+            <TextBlock x:Name="DoneMore" Style="{StaticResource Quiet}" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="640" LineHeight="19" HorizontalAlignment="Center" Margin="0,10,0,0" />
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,20,0,0">
+                <Button x:Name="UndoButton" Content="Undo" Click="Undo" Margin="0,0,8,0" />
+                <Button x:Name="WhatButton" Content="See Exactly What Changed" Click="What" Margin="0,0,8,0" />
+                <Button Style="{StaticResource Main}" Content="Browse the New Folders" Click="Browse" Margin="0,0,8,0" />
+                <Button Content="Done" Click="Close" IsCancel="True" />
+            </StackPanel>
+        </StackPanel>
+    </Grid>
+</UserControl>

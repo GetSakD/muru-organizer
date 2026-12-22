@@ -1,0 +1,65 @@
+<Window x:Class="FileOrganizer.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:l="clr-namespace:FileOrganizer"
+        Title="File Organizer" Icon="/icon.ico" Width="1100" Height="740" MinWidth="1000" MinHeight="640" WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource Window}" Foreground="{DynamicResource Text}" FontFamily="{StaticResource Sans}" FontSize="13"
+        UseLayoutRounding="True">
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="52" ResizeBorderThickness="6" GlassFrameThickness="0,0,0,1" CornerRadius="0" UseAeroCaptionButtons="False" />
+    </WindowChrome.WindowChrome>
+    <Grid x:Name="Root">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition />
+        </Grid.ColumnDefinitions>
+
+        <!-- Sidebar -->
+        <Border x:Name="Side" Width="206" Margin="8,8,0,8" CornerRadius="14" Background="{DynamicResource Sidebar}" BorderBrush="{DynamicResource SidebarEdge}" BorderThickness="1">
+            <DockPanel>
+                <DockPanel DockPanel.Dock="Top" Height="44" Margin="14,0,8,0">
+                    <Button DockPanel.Dock="Right" Style="{StaticResource Bare}" Click="ToggleSidebar" ToolTip="Hide the sidebar" AutomationProperties.Name="Hide the sidebar" WindowChrome.IsHitTestVisibleInChrome="True" VerticalAlignment="Center">
+                        <l:Symbol Icon="sidebar" Width="19" Height="19" />
+                    </Button>
+                    <Image Source="/icon.ico" Width="20" Height="20" HorizontalAlignment="Left" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality" />
+                </DockPanel>
+                <ListBox x:Name="Sections" Margin="8,4" SelectionChanged="SectionPicked" AutomationProperties.Name="Pages">
+                    <ListBox.ItemContainerStyle>
+                        <Style TargetType="ListBoxItem" BasedOn="{StaticResource PickRow}">
+                            <Setter Property="Margin" Value="0,0,0,1" />
+                            <Setter Property="AutomationProperties.Name" Value="{Binding Name}" />
+                        </Style>
+                    </ListBox.ItemContainerStyle>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <StackPanel Orientation="Horizontal">
+                                <l:Symbol Icon="{Binding Icon}" Width="17" Height="17" />
+                                <TextBlock Text="{Binding Name}" Margin="9,0,0,0" FontWeight="Medium" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </DockPanel>
+        </Border>
+
+        <!-- Page -->
+        <DockPanel Grid.Column="1">
+            <Grid DockPanel.Dock="Top" Height="52">
+                <StackPanel Orientation="Horizontal" Margin="20,0,150,0">
+                    <Button x:Name="ShowSide" Style="{StaticResource Bare}" Click="ToggleSidebar" ToolTip="Show the sidebar" AutomationProperties.Name="Show the sidebar" WindowChrome.IsHitTestVisibleInChrome="True" Visibility="Collapsed" Margin="-8,0,10,0">
+                        <l:Symbol Icon="sidebar" Width="19" Height="19" />
+                    </Button>
+                    <TextBlock x:Name="PageTitle" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top">
+                    <Button Style="{StaticResource WindowButton}" Content="&#xE921;" Click="Minimize" AutomationProperties.Name="Minimize" />
+                    <Button x:Name="MaxButton" Style="{StaticResource WindowButton}" Content="&#xE922;" Click="Maximize" AutomationProperties.Name="Maximize" />
+                    <Button Style="{StaticResource WindowButton}" Content="&#xE8BB;" Click="CloseWindow" Tag="Close" AutomationProperties.Name="Close" />
+                </StackPanel>
+                <Rectangle Height="1" Fill="{DynamicResource Line}" VerticalAlignment="Bottom" />
+            </Grid>
+            <l:UpdateBanner DockPanel.Dock="Top" />
+            <Grid x:Name="Pages" />
+        </DockPanel>
+    </Grid>
+</Window>

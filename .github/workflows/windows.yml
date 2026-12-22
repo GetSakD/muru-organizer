@@ -1,0 +1,105 @@
+name: windows
+on:
+  push:
+    paths: [windows/**, get.ps1, .github/workflows/windows.yml]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      - name: Build the app
+        run: |
+          dotnet publish windows/src -c Release -o dist/app
+          Compress-Archive dist/app/* dist/File-Organizer-Windows.zip
+          "{0:N0} MB" -f ((Get-Item dist/File-Organizer-Windows.zip).Length / 1MB)
+      - uses: actions/upload-artifact@v4
+        with: { name: File-Organizer-Windows, path: dist/File-Organizer-Windows.zip, compression-level: 0 }
+
+  versions:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      - name: Build made-up versions for the update tests
+        run: |
+          # 1.0.2 has a broken part, so its window can't open
+          foreach ($v in '1.0.0', '1.0.1', '1.0.2') {
+            dotnet publish windows/src -c Release -o "dist/$v" "-p:Version=$v" -p:PublishReadyToRun=false
+            if ($v -eq '1.0.2') { Set-Content "dist/$v/PresentationFramework.dll" 'broken' }
+            New-Item -ItemType Directory "releases/$v" | Out-Null
+            Compress-Archive "dist/$v/*" "releases/$v/File-Organizer-Windows.zip" -CompressionLevel Fastest
+          }
+      - uses: actions/upload-artifact@v4
+        with: { name: test-releases, path: releases, compression-level: 0, retention-days: 1 }
+
+  sorting:
+    needs: build
+    strategy: &both
+      fail-fast: false
+      matrix: { os: [windows-latest, windows-11-arm] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - &code
+        uses: actions/checkout@v4
+      - &app
+        uses: actions/download-artifact@v4
+        with: { name: File-Organizer-Windows, path: dist }
+      - &unpack
+        run: Expand-Archive dist/File-Organizer-Windows.zip dist/app
+      - run: ./windows/tests/test.ps1 -App dist/app
+
+  install:
+    needs: [build, versions]
+    strategy: *both
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - *code
+      - *app
+      - *unpack
+      - uses: actions/download-artifact@v4
+        with: { name: test-releases, path: releases }
+      - run: ./windows/tests/test.ps1 -App dist/app -Releases releases
+
+  window:
+    needs: build
+    strategy: *both
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - *code
+      - *app
+      - *unpack
+      - run: ./windows/tests/window.ps1 -App dist/app -Pictures pictures
+        shell: powershell
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "pictures-${{ matrix.os }}", path: pictures }
+
+  publish:
+    if: github.ref == 'refs/heads/main'
+    needs: [sorting, install, window]
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: File-Organizer-Windows }
+      - name: Publish when the version is new
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = ([xml](Get-Content windows/src/FileOrganizer.csproj)).Project.PropertyGroup.Version
+          gh release view "windows-v$v" *> $null
+          if ($LASTEXITCODE -eq 0) { "windows-v$v is already out"; exit 0 }
+          # never the "latest" release: the Mac app updates from that one
+          gh release create "windows-v$v" File-Organizer-Windows.zip --latest=false --target $env:GITHUB_SHA --title "File Organizer for Windows $v" --notes "Install it with the command in the README."

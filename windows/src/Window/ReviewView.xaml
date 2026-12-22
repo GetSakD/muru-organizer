@@ -1,0 +1,57 @@
+<UserControl x:Class="FileOrganizer.ReviewView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:l="clr-namespace:FileOrganizer">
+    <DockPanel>
+        <DockPanel DockPanel.Dock="Top" Margin="20,14,20,12">
+            <Button DockPanel.Dock="Right" Content="None" Click="None" Margin="8,0,0,0" VerticalAlignment="Center" />
+            <Button DockPanel.Dock="Right" Content="All" Click="All" VerticalAlignment="Center" />
+            <StackPanel>
+                <TextBlock x:Name="Heading" Style="{StaticResource Title}" />
+                <TextBlock Style="{StaticResource Quiet}" Margin="0,3,0,0" Text="Click any name to change it. Untick anything you want left where it is." />
+            </StackPanel>
+        </DockPanel>
+        <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="20,12">
+            <DockPanel>
+                <Button DockPanel.Dock="Left" Content="Cancel" Click="Cancel" IsCancel="True" VerticalAlignment="Center" />
+                <Button x:Name="ApplyButton" DockPanel.Dock="Right" Style="{StaticResource Main}" Tag="15" Height="30" Padding="20,0" Click="Apply" IsDefault="True" />
+                <TextBlock Style="{StaticResource Quiet}" FontSize="12" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,14,0" Text="Nothing is deleted. Undo anytime in History." />
+            </DockPanel>
+        </Border>
+        <ListBox x:Name="Rows" Padding="10,0" AlternationCount="2" ItemContainerStyle="{StaticResource PlainRow}" KeyboardNavigation.TabNavigation="Continue" AutomationProperties.Name="Planned changes">
+            <ListBox.Resources>
+                <DataTemplate DataType="{x:Type l:FolderHeader}">
+                    <StackPanel Orientation="Horizontal" Margin="0,6,0,2">
+                        <l:Symbol Icon="folder" Width="18" Height="18" l:Ui.ColorName="{Binding Color}" />
+                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" Margin="8,0" VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding Count}" Style="{StaticResource Quiet}" VerticalAlignment="Center" />
+                        <Border Background="{DynamicResource NewFolder}" CornerRadius="8" Padding="7,1" Margin="8,0" VerticalAlignment="Center" Visibility="{Binding IsNew, Converter={x:Static l:Ui.Shown}}">
+                            <TextBlock Text="new folder" FontSize="11" />
+                        </Border>
+                    </StackPanel>
+                </DataTemplate>
+                <DataTemplate DataType="{x:Type l:PlanItem}">
+                    <DockPanel x:Name="Row">
+                        <CheckBox IsChecked="{Binding Include, UpdateSourceTrigger=PropertyChanged}" VerticalAlignment="Center" AutomationProperties.Name="{Binding NewName}" />
+                        <Image l:FileIcon.Path="{Binding Source}" Width="32" Height="32" Margin="12,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality" />
+                        <Button DockPanel.Dock="Right" Style="{StaticResource Bare}" Click="Find" ToolTip="Show in File Explorer" AutomationProperties.Name="Show in File Explorer" VerticalAlignment="Center">
+                            <l:Symbol Icon="search" Width="16" Height="16" />
+                        </Button>
+                        <Border DockPanel.Dock="Right" Background="{DynamicResource WholeFolder}" CornerRadius="10" Padding="8,3" Margin="8,0" VerticalAlignment="Center" Visibility="{Binding Unit.IsFolder, Converter={x:Static l:Ui.Shown}}">
+                            <TextBlock Text="whole folder" FontSize="11" FontWeight="Medium" />
+                        </Border>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="{Binding Was}" Style="{StaticResource Caption}" ToolTip="{Binding Source}" />
+                            <TextBox Text="{Binding NewName, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource PlainText}" FontWeight="Medium" Margin="-2,2,0,0" MaxLength="200" KeyDown="NameKey" AutomationProperties.Name="New name" />
+                            <TextBlock x:Name="Note" Text="{Binding Note}" Style="{StaticResource Caption}" Margin="0,2,0,0" Visibility="{Binding Note, Converter={x:Static l:Ui.HasText}}" />
+                        </StackPanel>
+                    </DockPanel>
+                    <DataTemplate.Triggers>
+                        <DataTrigger Binding="{Binding Unsure}" Value="True"><Setter TargetName="Note" Property="Foreground" Value="{DynamicResource Orange}" /></DataTrigger>
+                        <DataTrigger Binding="{Binding Include}" Value="False"><Setter TargetName="Row" Property="Opacity" Value="0.5" /></DataTrigger>
+                    </DataTemplate.Triggers>
+                </DataTemplate>
+            </ListBox.Resources>
+        </ListBox>
+    </DockPanel>
+</UserControl>

@@ -1,0 +1,89 @@
+<UserControl x:Class="FileOrganizer.SettingsPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:l="clr-namespace:FileOrganizer">
+    <UserControl.Resources>
+        <Style x:Key="CardBox" TargetType="Border">
+            <Setter Property="Background" Value="{DynamicResource Card}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource CardEdge}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="10" />
+            <Setter Property="Padding" Value="14,12" />
+        </Style>
+        <Style x:Key="Head" TargetType="TextBlock">
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Margin" Value="4,20,0,8" />
+        </Style>
+        <Style x:Key="Split" TargetType="Rectangle">
+            <Setter Property="Height" Value="1" />
+            <Setter Property="Fill" Value="{DynamicResource CardEdge}" />
+            <Setter Property="Margin" Value="0,11" />
+        </Style>
+    </UserControl.Resources>
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+        <StackPanel MaxWidth="680" Margin="24,0,24,28">
+            <TextBlock Style="{StaticResource Head}" Text="Updates" />
+            <Border Style="{StaticResource CardBox}">
+                <StackPanel>
+                    <DockPanel DataContext="{Binding Updater}">
+                        <Button x:Name="CheckButton" DockPanel.Dock="Right" Content="Check for Updates" Click="Check" VerticalAlignment="Center" />
+                        <StackPanel>
+                            <TextBlock x:Name="VersionText" />
+                            <TextBlock Text="{Binding Message}" Style="{StaticResource Caption}" Margin="0,3,0,0" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </DockPanel>
+                    <Rectangle Style="{StaticResource Split}" />
+                    <CheckBox Style="{StaticResource Switch}" IsChecked="{Binding Updater.Automatic}" Content="Look for a new version every 7 days" />
+                </StackPanel>
+            </Border>
+
+            <TextBlock Style="{StaticResource Head}" Text="Your rules" />
+            <Border Style="{StaticResource CardBox}"><l:RulesBox /></Border>
+
+            <TextBlock Style="{StaticResource Head}" Text="AI (runs on this PC)" />
+            <Border Style="{StaticResource CardBox}">
+                <StackPanel>
+                    <l:AIBadge HorizontalAlignment="Left" />
+                    <Rectangle Style="{StaticResource Split}" />
+                    <DockPanel>
+                        <ComboBox x:Name="Models" DockPanel.Dock="Right" Width="260" DisplayMemberPath="Text" SelectionChanged="ModelPicked" AutomationProperties.Name="Model" />
+                        <TextBlock Text="Model" VerticalAlignment="Center" />
+                    </DockPanel>
+                    <TextBlock x:Name="PCText" Style="{StaticResource Caption}" Margin="0,8,0,0" TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
+
+            <TextBlock Style="{StaticResource Head}" Text="Cleaning" />
+            <Border Style="{StaticResource CardBox}">
+                <StackPanel DataContext="{Binding Org}">
+                    <CheckBox Style="{StaticResource Switch}" IsChecked="{Binding ReviewFirst}" Content="Show the review before moving anything" />
+                    <Rectangle Style="{StaticResource Split}" />
+                    <CheckBox Style="{StaticResource Switch}" IsChecked="{Binding OpenFolders}" Content="Open my folders and re-sort what's inside" />
+                </StackPanel>
+            </Border>
+
+            <TextBlock Style="{StaticResource Head}" Text="Your classes (one per line)" />
+            <TextBox Text="{Binding Org.CoursesText, UpdateSourceTrigger=LostFocus}" AcceptsReturn="True" MinHeight="110" Padding="10,8" Background="{DynamicResource Card}" BorderBrush="{DynamicResource CardEdge}"
+                     FontFamily="{StaticResource Mono}" AutomationProperties.Name="Your classes, one per line" />
+            <TextBlock Style="{StaticResource Caption}" Margin="4,8,0,0" TextWrapping="Wrap" Text="Each class gets its own branch, for example PDFs › CSS 142 Computer Programming. Add new classes each term." />
+
+            <TextBlock Style="{StaticResource Head}" Text="The folders" />
+            <Border Style="{StaticResource CardBox}">
+                <StackPanel>
+                    <ItemsControl x:Name="Types" Focusable="False">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                    <l:Symbol Icon="{Binding Icon}" l:Ui.ColorName="{Binding Color}" Width="18" Height="18" />
+                                    <TextBlock Text="{Binding Name}" Margin="10,0,8,0" VerticalAlignment="Center" />
+                                    <TextBlock Text="{Binding Hint}" Style="{StaticResource Caption}" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <TextBlock x:Name="BranchesText" Style="{StaticResource Caption}" TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

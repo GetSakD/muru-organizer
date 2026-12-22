@@ -1,0 +1,29 @@
+<UserControl x:Class="FileOrganizer.RulesBox"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:l="clr-namespace:FileOrganizer">
+    <StackPanel>
+        <TextBlock Style="{StaticResource Quiet}" FontSize="12" Text="Tell it how you want things sorted" />
+        <Border CornerRadius="9" Background="{DynamicResource Soft}" Padding="12,9" Margin="0,6,0,0">
+            <DockPanel>
+                <TextBlock Text="&gt;" FontFamily="{StaticResource Mono}" FontWeight="Bold" Foreground="{DynamicResource Accent}" VerticalAlignment="Center" />
+                <Button x:Name="AddButton" DockPanel.Dock="Right" Content="Add" Click="Add" IsEnabled="False" FontFamily="{StaticResource Mono}" />
+                <TextBox x:Name="Field" Style="{StaticResource PlainText}" FontFamily="{StaticResource Mono}" Margin="8,0" VerticalAlignment="Center" MaxLength="300"
+                         Tag="put receipts in a folder called Taxes" TextChanged="Typed" KeyDown="Pressed" AutomationProperties.Name="Tell it how you want things sorted" />
+            </DockPanel>
+        </Border>
+        <ItemsControl ItemsSource="{Binding CustomRuleList}" Focusable="False">
+            <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                    <DockPanel Margin="12,7,6,0">
+                        <l:Symbol Icon="check" Width="16" Height="16" Foreground="{DynamicResource Green}" />
+                        <Button DockPanel.Dock="Right" Style="{StaticResource Bare}" Height="20" Click="Remove" ToolTip="Remove this rule" AutomationProperties.Name="{Binding StringFormat='Remove rule: {0}'}">
+                            <l:Symbol Icon="remove" Width="16" Height="16" />
+                        </Button>
+                        <TextBlock Text="{Binding}" FontSize="12" Margin="8,0" TextWrapping="Wrap" VerticalAlignment="Center" />
+                    </DockPanel>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+    </StackPanel>
+</UserControl>
