@@ -86,7 +86,7 @@ struct ContentView: View {
             }
         }
         .task {
-            await Snapshot.run(talk)
+            await Snapshot.run(talk, org)
             Task { await talk.warmUp() }
             while !Task.isCancelled {
                 await updater.tick(busy: org.isBusy)
@@ -312,12 +312,18 @@ struct CheckCard: View {
     private func bind<T>(_ path: WritableKeyPath<Request, T>) -> Binding<T> {
         Binding(get: { r[keyPath: path] }, set: { org.toCheck?[keyPath: path] = $0 })
     }
-    private var together: Binding<Bool> {
-        Binding(get: { r.into != nil }, set: { org.toCheck?.into = $0 ? r.groupName ?? "Together" : nil })
+    private enum Goal { case together, byTopic, byMonth, byYear, stay }
+    private var goal: Binding<Goal> {
+        Binding(get: { r.stay ? .stay : r.into != nil ? .together : r.byDate == .month ? .byMonth : r.byDate == .year ? .byYear : .byTopic }, set: {
+            org.toCheck?.into = $0 == .together ? r.groupName ?? "All Files" : nil
+            org.toCheck?.stay = $0 == .stay
+            org.toCheck?.byDate = $0 == .byMonth ? .month : $0 == .byYear ? .year : nil
+            if $0 == .stay { org.toCheck?.keepNames = false }       // or there would be nothing to do
+        })
     }
     private var what: String {
         var one = r
-        (one.into, one.keepNames, one.about) = (nil, false, "")
+        (one.into, one.keepNames, one.stay, one.byDate, one.about) = (nil, false, false, nil, "")
         return one.summary(in: org.place.name)
     }
     private var count: String {
@@ -334,15 +340,19 @@ struct CheckCard: View {
             Text("Did I get this right?").font(.headline)
             VStack(alignment: .leading, spacing: 2) {
                 Text(what).font(.title3.weight(.medium))
+                if let cant = r.cant { Text(cant).font(.callout).foregroundStyle(.orange) }
                 Text(count).font(.callout).foregroundStyle(found?.isEmpty == true ? .orange : .secondary).lineLimit(2)
             }
             HStack { Text("Which folder?"); PlacePicker(place: $org.place) }
             if hasTopic {
                 HStack { Text("Only files about"); TextField("anything", text: bind(\.about)).textFieldStyle(.roundedBorder) }
             }
-            Picker("Where should they go?", selection: together) {
-                Text("Together in one folder").tag(true)
-                Text("Sorted by topic").tag(false)
+            Picker("Where should they go?", selection: goal) {
+                Text("Together in one folder").tag(Goal.together)
+                Text("Sorted by topic").tag(Goal.byTopic)
+                Text("Sorted by month").tag(Goal.byMonth)
+                Text("Sorted by year").tag(Goal.byYear)
+                Text("Nowhere, only give them better names").tag(Goal.stay)
             }
             .pickerStyle(.radioGroup)
             if r.into != nil {
@@ -351,7 +361,7 @@ struct CheckCard: View {
                     TextField("Folder name", text: Binding(get: { r.into ?? "" }, set: { org.toCheck?.into = $0 })).textFieldStyle(.roundedBorder).labelsHidden()
                 }
             }
-            Toggle("Give them clearer names", isOn: Binding(get: { !r.keepNames }, set: { org.toCheck?.keepNames = !$0 })).toggleStyle(.checkbox)
+            if !r.stay { Toggle("Give them clearer names", isOn: Binding(get: { !r.keepNames }, set: { org.toCheck?.keepNames = !$0 })).toggleStyle(.checkbox) }
             HStack {
                 Text("Everything else stays where it is.").font(.callout).foregroundStyle(.secondary)
                 Spacer()

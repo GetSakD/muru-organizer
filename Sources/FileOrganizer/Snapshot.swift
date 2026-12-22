@@ -1,7 +1,7 @@
 import SwiftUI
 import AppKit
 
-/// A check for layout mistakes: opens the window without the AI, shows a conversation, and saves a picture of the window at each step.
+/// A check for layout mistakes: opens the window without the AI, goes through its screens with made-up files, and saves a picture of each.
 ///   FileOrganizer --snapshot FOLDER
 @MainActor
 enum Snapshot {
@@ -11,10 +11,11 @@ enum Snapshot {
         return URL(fileURLWithPath: a[i + 1], isDirectory: true)
     }()
 
-    static func run(_ talk: Talk) async {
+    static func run(_ talk: Talk, _ org: Organizer) async {
         guard let folder else { return }
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         await take("1 before", folder)
+        await screens(org, folder)
         talk.demo(.thinking, [])
         await take("2 started", folder)
         talk.demo(.speaking, ["Hi! What should I organize?"])
@@ -23,6 +24,29 @@ enum Snapshot {
                                "52 files go to School, 17 to Personal and 5 to Work. I wasn't sure about 3 of them. Should I go ahead?"])
         await take("4 longer", folder)
         exit(0)
+    }
+
+    private static func screens(_ org: Organizer, _ folder: URL) async {
+        let sample = folder.appendingPathComponent("Sample")
+        try? FileManager.default.createDirectory(at: sample, withIntermediateDirectories: true)
+        for n in ["bracket v2.stl", "hinge_final.stl", "phone stand.stl", "Water Bill.pdf", "IMG_2041.jpg", "IMG_2042.jpg", "notes.txt"] {
+            try? Data(n.utf8).write(to: sample.appendingPathComponent(n))
+        }
+        org.place = Place(sample)
+        org.check(Request("stl files and group them all together nothing else leave everything else untouched"))
+        await take("5 check", folder)
+        org.toCheck = nil
+        org.check(Request("sort the photos about the beach by person"))
+        await take("6 check with more", folder)
+        org.toCheck = nil
+        org.askProblem = "Tell me which files and which folder, for example: group the STL files in Downloads together."
+        await take("7 problem", folder)
+        await org.scan(folder: sample, request: Request("sort everything by month and keep the names"))
+        for i in org.plan.indices.prefix(2) { org.plan[i].unsure = true; org.plan[i].canChoose = true; org.plan[i].note = "AI wasn't sure what this is. Rename it here or untick it." }
+        await take("8 review", folder)
+        org.reset()
+        for s in SidebarItem.allCases.dropFirst() { org.section = s; await take("9 " + s.rawValue, folder) }
+        org.section = .cleanUp
     }
 
     private static func take(_ name: String, _ folder: URL) async {

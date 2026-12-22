@@ -157,7 +157,11 @@ final class Organizer: ObservableObject {
     /// Shows what was understood first, so a mistake costs a click and not a long scan.
     func check(_ r: Request) {
         askProblem = ""
-        guard r.elsewhere == nil else { ask(r); return }
+        if r.saysNothing {
+            askProblem = "Tell me which files and which folder, for example: group the STL files in Downloads together."
+            return
+        }
+        guard r.elsewhere == nil, r.cant == nil || !r.isEmpty else { ask(r); return }
         let current = place.url
         Task {
             guard let folder = await Task.detached(operation: { r.folder(current: current) }).value else { ask(r); return }
@@ -170,13 +174,14 @@ final class Organizer: ObservableObject {
 
     /// The files that fit a request, before the AI has a look. Takes a moment, not minutes.
     nonisolated static func fitting(_ r: Request, in folder: URL, openFolders: Bool) async -> [URL] {
-        await Task.detached { Inventory.scan(folder, openFolders: openFolders, redo: true).units.filter(r.fits).map(\.url) }.value
+        await Task.detached { r.pick(from: Inventory.scan(folder, openFolders: openFolders, redo: true).units, in: folder).map(\.url) }.value
     }
 
     /// Does what someone typed. Always shows the review, because words can be misunderstood.
     func ask(_ r: Request) {
         let current = place.url
         askProblem = ""
+        if let cant = r.cant, r.isEmpty { askProblem = cant; return }
         if let to = r.elsewhere {
             askProblem = "I can only sort files inside the folder they're in, so I can't move them to \(to) yet."
             return
@@ -273,10 +278,11 @@ final class Organizer: ObservableObject {
         asked = request?.summary(in: folder.lastPathComponent) ?? ""; askProblem = ""
         let courseList = courses, ruleList = rules + extraRules
         // someone asking for certain files means the sorted ones too
-        let again = redo || request.map { !$0.about.isEmpty || $0.into != nil || !$0.types.isEmpty || !$0.exts.isEmpty } ?? false
+        let again = redo || request.map { !$0.about.isEmpty || $0.into != nil || !$0.types.isEmpty || !$0.exts.isEmpty || $0.stay || !$0.inName.isEmpty || !$0.nameStart.isEmpty } ?? false
         current = "Looking through \(folder.lastPathComponent)…"
         let units = await Task.detached {
-            Inventory.scan(folder, openFolders: open, redo: again).units.filter { request?.fits($0) ?? true }
+            let units = Inventory.scan(folder, openFolders: open, redo: again).units
+            return (request?.pick(from: units, in: folder) ?? units)
                 .sorted { ($0.isFolder ? 0 : 1) < ($1.isFolder ? 0 : 1) }
         }.value
         found = units.count
@@ -284,8 +290,8 @@ final class Organizer: ObservableObject {
         // "the ones about my old job" needs to know what's inside
         let inside = request.map { !$0.about.isEmpty && $0.category == nil } ?? false
         // "put the STL files together" with the names they have: there is nothing to find out
-        let simple = request.map { $0.into != nil && $0.keepNames && $0.about.isEmpty } ?? false && ruleList.isEmpty
-        var answers = simple ? units.map { ($0, AIAnswer(confidence: 1), Date()) }
+        let simple = request.map { ($0.into != nil || $0.byDate != nil) && $0.keepNames && $0.about.isEmpty } ?? false && ruleList.isEmpty
+        var answers = simple ? units.map { ($0, AIAnswer(confidence: 1), Self.date(of: $0)) }
             : await answer(units, in: folder, courses: courseList, rules: ruleList, inside: inside)
         remembered = memory.count
         if Task.isCancelled { phase = .idle; return }
@@ -298,7 +304,7 @@ final class Organizer: ObservableObject {
             answers = picked
         }
         let final = answers
-        plan = await Task.detached { Planner.build(root: folder, answers: final, courses: courseList, rules: ruleList, into: request?.into, keepNames: request?.keepNames ?? false) }.value
+        plan = await Task.detached { Planner.build(root: folder, answers: final, courses: courseList, rules: ruleList, into: request?.into, keepNames: request?.keepNames ?? false, stay: request?.stay ?? false, byDate: request?.byDate) }.value
         progress = 1; current = ""
         if !plan.isEmpty { phase = .review; return }
         phase = .done(request == nil ? "Nothing to organize here. It's already tidy."

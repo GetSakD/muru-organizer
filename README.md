@@ -34,6 +34,8 @@ organize the PDFs in Downloads from last week
 put bank statements in a folder called Taxes
 organize everything on my desktop except screenshots
 group all my STL files together, leave everything else
+sort the photos in Downloads by month
+give my screenshots better names
 ```
 
 Before it starts, it shows what it understood and how many files that is, and asks what you didn't say: which folder, together or sorted by topic, and whether to give them clearer names. If it can't tell what a file is, it asks you in the review.

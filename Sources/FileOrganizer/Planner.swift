@@ -34,7 +34,9 @@ enum Planner {
         return branch.isEmpty || normalize(branch) == normalize(top) ? d : d.appendingPathComponent(branch)
     }
 
-    static func build(root: URL, answers: [(OrgUnit, AIAnswer, Date)], courses: [String], rules: [String], into: String? = nil, keepNames: Bool = false) -> [PlanItem] {
+    static func build(root: URL, answers: [(OrgUnit, AIAnswer, Date)], courses: [String], rules: [String], into: String? = nil, keepNames: Bool = false, stay: Bool = false, byDate: Request.Period? = nil) -> [PlanItem] {
+        let period = DateFormatter()
+        period.locale = Locale(identifier: "en_US"); period.dateFormat = byDate == .year ? "yyyy" : "MMMM yyyy"
         var items: [PlanItem] = []
         for (u, a, date) in answers {
             if !rules.isEmpty && a.leaveAlone { continue }
@@ -50,7 +52,9 @@ enum Planner {
             // a folder the person asked for stays flat, unless their rules name what goes inside it
             if ownFolder && !CustomRules.mention(branch, in: rules) { branch = "" }
             if let into { top = Taxonomy.type(into)?.name ?? Rules.titleCase(into); branch = "" }       // they said where it goes
-            let dest = folder(root, top, branch)
+            if byDate != nil { branch = period.string(from: date) }
+            let dest = stay ? u.url.deletingLastPathComponent() : folder(root, top, branch)
+            if stay && u.isFolder { continue }
             // a folder can't move into itself (someone's own "Photos" folder that is one big shoot)
             if u.isFolder && (dest.path.lowercased() + "/").hasPrefix(u.url.path.lowercased() + "/") { continue }
 
@@ -81,9 +85,9 @@ enum Planner {
                 else { name = Rules.finalFilename(title: title, date: date, ext: ext) }
                 if !u.companions.isEmpty { note = "+ \(u.companions.count) companion file\(u.companions.count == 1 ? "" : "s") move with it" }
             }
-            if keepNames && into != nil { unsure = false }          // nothing was guessed
+            if keepNames && (into != nil || byDate != nil) || stay { unsure = false; note = "" }          // nothing was guessed
             let item = PlanItem(unit: u, newName: name, suggested: name, destDir: dest, include: true, note: note, type: top, unsure: unsure, branch: branch,
-                                why: branch.isEmpty ? "" : a.chosen != nil ? "you chose it" : a.why ?? "", canChoose: into == nil && !ownFolder)
+                                why: branch.isEmpty || byDate != nil ? "" : a.chosen != nil ? "you chose it" : a.why ?? "", canChoose: into == nil && !ownFolder && !stay && byDate == nil)
             if item.changes { items.append(item) }
         }
         return items.sorted { $0.destDir.path.localizedStandardCompare($1.destDir.path) == .orderedAscending }

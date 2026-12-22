@@ -8,13 +8,14 @@ import Foundation
 ///   FileOrganizer --prepare [--ollama MODEL]   gets new files ready in folders that were organized before; moves nothing
 ///   FileOrganizer --talk [--ollama MODEL]      a conversation, typed instead of spoken
 ///   FileOrganizer --voice-check                it listens to its own voice and prints what it heard
+///   FileOrganizer --explain                    how it reads each request typed in; does nothing
 ///   FileOrganizer --undo
 ///   FileOrganizer --update
 @main
 enum Main {
     static func main() {
         let args = Array(CommandLine.arguments.dropFirst())
-        guard let first = args.first, ["--preview", "--clean", "--undo", "--update", "--storage", "--prepare", "--talk", "--voice-check"].contains(first) else { FileOrganizerApp.main(); return }
+        guard let first = args.first, ["--preview", "--clean", "--undo", "--update", "--storage", "--prepare", "--talk", "--voice-check", "--explain"].contains(first) else { FileOrganizerApp.main(); return }
         Task { @MainActor in
             await terminal(args)
             exit(0)
@@ -29,6 +30,10 @@ enum Main {
             await updater.check()
             print(updater.message)
             if case .available = updater.state { await updater.install(); print(updater.message) }
+            return
+        }
+        if args[0] == "--explain" {
+            while let line = readLine() { print(line, CustomRules.fromWords(line).map { "a rule: " + $0 } ?? Request(line).reading, separator: "  =>  ") }
             return
         }
         if args[0] == "--voice-check" { await Speech().check(); return }

@@ -169,7 +169,7 @@ final class Dialog {
         if r.action == .storage && !isQuestion || Rx.has("(?i)^(?:what|which|do i have|are there|is there).*\\b(?:duplicates?|taking up|(?:largest|biggest) files?)\\b", t) {
             return await start(r, .storage)
         }
-        if !isQuestion, Rx.has("(?i)\\b(?:organi[sz]e|orangize|sort|tidy|clean|put|move)\\b", t) { return await start(r) }
+        if !isQuestion, Rx.has("(?i)\\b(?:\(Request.verbs))\\b", t) { return await start(r) }
         return await think(said)
     }
 
@@ -206,16 +206,16 @@ final class Dialog {
 
     /// "organize the photos" + "the one on my desktop" -> one request
     private static func request(_ what: String, in place: String) -> Request? {
-        if Request(place).place != nil, !Rx.has("(?i)\\b(?:organi[sz]e|sort|clean|tidy|put|move)\\b", place) { return Request(what + " " + (Rx.has("(?i)^(?:in|on|from|inside)\\b", place) ? place : "in my " + Rx.replace("(?i)^(?:my|the) ", in: place, with: ""))) }
+        if Request(place).place != nil, !Rx.has("(?i)\\b(?:\(Request.verbs))\\b", place) { return Request(what + " " + (Rx.has("(?i)^(?:in|on|from|inside)\\b", place) ? place : "in my " + Rx.replace("(?i)^(?:my|the) ", in: place, with: ""))) }
         let name = Rx.replace("(?i)^(?:it's |they're )?(?:(?:in|on|from|inside|the|my|one|called|named|folder)\\s+)*|\\s+folder$", in: place, with: "")
-        guard !name.isEmpty, name.split(separator: " ").count <= 4, !Rx.has("(?i)\\b(?:organi[sz]e|sort|clean|tidy|put|move)\\b", place) else { return nil }
+        guard !name.isEmpty, name.split(separator: " ").count <= 4, !Rx.has("(?i)\\b(?:\(Request.verbs))\\b", place) else { return nil }
         return Request(what + " in my \(name) folder")
     }
 
     /// "no, the photos" or "on my desktop" -> the request it asked about, with that changed. nil if it's about something else.
     private static func corrected(_ r: Request, by said: String) -> Request? {
         let t = Rx.replace("(?i)^(?:(?:no|nope|nah|not that|yes|yeah|wait|sorry|actually|but|i (?:said|meant|want)|it's|make it|just|only)\\b[ ,.]*)+", in: said, with: "")
-        if Rx.has("(?i)\\b(?:organi[sz]e|sort|clean|tidy|put|move)\\b", t) { return Request(t) }
+        if Rx.has("(?i)\\b(?:\(Request.verbs))\\b", t) { return Request(t) }
         let new = Request(t)
         guard new.action == r.action, !new.isEmpty, t.split(separator: " ").count <= 12 else { return nil }
         var all = r
@@ -232,7 +232,9 @@ final class Dialog {
             all.about = new.about.isEmpty && more ? r.about : new.about
             if r.into == r.groupName { all.into = new.into ?? all.groupName }        // the name was made up from the kind of files
         }
-        if new.byTopic { all.into = nil } else if new.together { all.into = new.into ?? all.groupName }
+        if new.byDate != nil { all.byDate = new.byDate; all.into = nil } else if new.byTopic { all.into = nil; all.byDate = nil } else if new.together { all.into = new.kinds == nil && new.about.isEmpty && new.into == "All Files" ? all.groupName ?? new.into : new.into }
+        if new.stay { all.stay = true; all.into = nil }
+        if all.into != nil { all.byDate = nil }
         all.text = "organize " + (all.place.map { all.summary(in: $0) } ?? Rx.replace(" in $", in: all.summary(in: ""), with: ""))
         return all
     }
@@ -241,7 +243,7 @@ final class Dialog {
     private func start(_ r: Request, _ action: Request.Action = .organize) async -> Answer {
         var r = r
         r.action = action
-        if r.elsewhere != nil { return await organize(r) }          // it can't do that, and says so
+        if r.elsewhere != nil || r.cant != nil && r.isEmpty { return await organize(r) }          // it can't do that, and says so
         if action == .organize, r.place == nil, lastPlace == nil {
             question = .place(r.text)
             return Answer(say: "Which folder should I look in? Desktop, Downloads, or another one?")
@@ -249,14 +251,14 @@ final class Dialog {
         question = .start(r)
         if action == .storage { return Answer(say: "You want me to look for duplicates and huge files in \(spaceFolder(r).name == "Everything" ? "your whole home folder" : spaceFolder(r).name). Is that right?") }
         let what = r.summary(in: r.place ?? lastPlace.map { Place($0).name } ?? org.place.name)
-        let sorted = r.into == nil && !r.byTopic && r.kinds != nil ? " They'd be sorted by topic, unless you say together." : ""
+        let sorted = r.cant != nil ? " " + r.cant! : r.into == nil && !r.byTopic && !r.stay && r.byDate == nil && r.kinds != nil ? " They'd be sorted by topic, unless you say together." : ""
         return Answer(say: "You want me to organize \(what.hasPrefix("Everything") ? "e" + what.dropFirst() : "the " + what).\(sorted) Is that right?")
     }
 
     private func organize(_ r: Request) async -> Answer {
         org.section = .cleanUp
         if r.place == nil, let lastPlace { org.place = Place(lastPlace) }
-        if r.elsewhere == nil {
+        if r.elsewhere == nil && (r.cant == nil || !r.isEmpty) {
             await tell("Okay, I'm looking. Nothing moves yet.")
         }
         if Task.isCancelled { return Answer(say: "Okay, I stopped.") }       // End was pressed while it was talking

@@ -83,6 +83,9 @@ clean --rule "put bank statements in a folder called Money Stuff"; "$BIN" --undo
 sed -i.bak "s/\"[0-9a-f]\{12\}\":{/\"000000000000\":{/g" "$HOME/Applications/File Organizer/Data/memory.json"      # as if every answer came from other rules
 clean; [ -z "$(asked)" ] || { echo "it asked the AI again"; exit 1; }
 
+echo "== it understands requests"
+cut -d= -f1 tests/requests.txt | sed 's/ *$//' | "$BIN" --explain > "$T/read"; diff tests/requests.txt "$T/read"; echo "ok: $(wc -l < tests/requests.txt) requests"
+
 echo "== a typed request only touches what it asks for"
 fresh; mkdir "$T/d/Trip"; echo "Chase statement" > "$T/d/scan1.txt"; echo "Laplace transform" > "$T/d/ws.md"; echo x > "$T/d/holiday.zip"; echo x > "$T/d/IMG_1.jpg"
 echo "Chase statement" > "$T/d/Trip/a1.txt"; echo x > "$T/d/Trip/IMG_2.jpg"; age
@@ -100,6 +103,12 @@ has "STL Files/bracket v2.stl"; has "STL Files/part_7.STL"; has "hinge.obj"; has
 "$BIN" --undo; has "bracket v2.stl"; has "old/part_7.STL"
 clean --ask "put the stl and obj files in a folder called Prints and leave the rest alone"
 has "Prints/Bracket v2 2026-12-01.stl"; list | grep -q "^./Prints/Hinge.*obj$" || { list; exit 1; }; has "scan1.txt"
+
+echo "== by month, only better names, and only the files that aren't in folders"
+fresh; mkdir "$T/d/keep"; echo x > "$T/d/IMG_1.jpg"; echo x > "$T/d/IMG_2.jpg"; echo x > "$T/d/keep/IMG_3.jpg"; age; touch -t 202511020900 "$T/d/IMG_2.jpg"
+clean --ask "sort the photos by month, keep the names, but leave the folders alone"; has "Photos/December 2026/IMG_1.jpg"; has "Photos/November 2025/IMG_2.jpg"; has "keep/IMG_3.jpg"; "$BIN" --undo
+clean --ask "sort the photos by year"; list | grep -q "^./Photos/2025/" || { list; exit 1; }; "$BIN" --undo
+clean --ask "give the photos better names"; has "Clear Title 2026-12-01.jpg"; has "Clear Title 2025-11-02.jpg"; has "keep/Clear Title 2026-12-01.jpg"; hasnt "Photos"
 
 echo "== one folder per type, even next to someone's own PDF folder"
 fresh; mkdir "$T/d/PDF"; echo "Chase statement" > "$T/d/PDF/scan1.pdf"; echo "Laplace transform" > "$T/d/PDF/ws.pdf"; echo "Chase statement" > "$T/d/scan2.pdf"; echo x > "$T/d/Final Guide.docx.pdf"; echo "Chase statement" > "$T/d/3f2b9c1a-77d0-4e1b-9f00-aa12bbccdd56.pdf"; age
