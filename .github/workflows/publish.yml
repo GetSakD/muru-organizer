@@ -6,17 +6,31 @@ permissions:
   contents: write
 jobs:
   publish:
-    runs-on: macos-26
+    # GitHub is often short of Macs, so it asks for two kinds. The first one that is done publishes.
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-26, macos-15]
+    runs-on: ${{ matrix.mac }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache@v4
         with:
           path: .xcbuild
-          key: build-${{ runner.os }}-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
-          restore-keys: build-${{ runner.os }}-${{ hashFiles('Package.resolved') }}-
-      - run: ./build.sh
+          key: build-${{ matrix.mac }}-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
+          restore-keys: build-${{ matrix.mac }}-${{ hashFiles('Package.resolved') }}-
+      - if: matrix.mac == 'macos-15'
+        run: sudo xcode-select -s /Applications/Xcode_26.3.app
+      - name: Is it out already?
+        id: out
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release view "v$(plutil -extract CFBundleShortVersionString raw Info.plist)" >/dev/null 2>&1 && echo "already=yes" >> "$GITHUB_OUTPUT" || true
+      - if: steps.out.outputs.already != 'yes'
+        run: ./build.sh
       - name: Publish when the version is new
+        if: steps.out.outputs.already != 'yes'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
