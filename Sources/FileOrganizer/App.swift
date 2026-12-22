@@ -339,7 +339,7 @@ struct CheckCard: View {
         guard let found else { return "Counting the files…" }
         if found.isEmpty { return waiting == nil ? "I can't find any. Is it another folder?" : "Nothing I can sort right now." }
         let names = found.prefix(3).map(\.lastPathComponent).joined(separator: ", ")
-        return r.about.isEmpty ? "\(found.count) found: \(names)\(found.count > 3 ? "…" : "")" : "I'll look through \(found.count) and pick the ones you mean."
+        return !r.needsPick ? "\(found.count) found: \(names)\(found.count > 3 ? "…" : "")" : "I'll look through \(found.count) and pick the ones you mean."
     }
     /// Counts again when the folder or the kind of files changes, not while a name is typed.
     private var counted: String { org.place.id + what + (r.to ?? "") }

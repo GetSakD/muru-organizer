@@ -19,6 +19,7 @@ struct PlanItem: Identifiable {
     var why = ""                 // the reason for its category
     var canChoose = true         // false when a rule or a request already said where it goes
     var chosen: String? = nil    // the category picked in this review
+    var given = false            // they said this name in their request
     var source: URL { unit.url }
     /// The new name, cleaned up and without the extension.
     var newStem: String {
@@ -327,7 +328,7 @@ final class Organizer: ObservableObject {
         asked = request?.summary(in: folder.lastPathComponent) ?? ""; askProblem = ""
         let courseList = courses, ruleList = rules + extraRules
         // someone asking for certain files means the sorted ones too
-        let again = redo || request.map { !$0.about.isEmpty || $0.into != nil || !$0.types.isEmpty || !$0.exts.isEmpty || $0.stay || $0.to != nil || !$0.inName.isEmpty || !$0.nameStart.isEmpty } ?? false
+        let again = redo || request.map { $0.needsPick || !$0.fileNames.isEmpty || $0.into != nil || !$0.types.isEmpty || !$0.exts.isEmpty || $0.stay || $0.to != nil || !$0.inName.isEmpty || !$0.nameStart.isEmpty } ?? false
         current = "Looking through \(folder.lastPathComponent)…"
         let units = await Task.detached {
             (request?.scan(folder, openFolders: open, redo: again) ?? Inventory.scan(folder, openFolders: open, redo: again)).units
@@ -337,15 +338,22 @@ final class Organizer: ObservableObject {
         memory.learnFromFinder(in: folder)
         lessons = memory.corrected.suffix(12).map { "\"\($0.typed ?? $0.answer.title)\" goes in \($0.chosen!)" }
         // "the ones about my old job" needs to know what's inside
-        let inside = request.map { !$0.about.isEmpty && $0.category == nil } ?? false
+        let inside = request.map { !$0.about.isEmpty && $0.category == nil || !$0.notAbout.isEmpty && $0.notCategory == nil } ?? false
         // "put the STL files together" with the names they have: there is nothing to find out
-        let simple = request.map { ($0.into != nil || $0.byDate != nil || $0.loose == true) && $0.keepNames && $0.about.isEmpty } ?? false && ruleList.isEmpty
+        let simple = request?.newName != nil || request.map { ($0.into != nil || $0.byDate != nil || $0.loose == true) && $0.keepNames && !$0.needsPick } ?? false && ruleList.isEmpty
         var answers = simple ? units.map { ($0, AIAnswer(confidence: 1), Self.date(of: $0)) }
             : await answer(units, in: folder, courses: courseList, rules: ruleList, inside: inside)
         remembered = memory.count
         if Task.isCancelled { phase = .idle; return }
         if !simple { answers = await settle(answers, courses: courseList, rules: ruleList) }
-        if let request, !request.about.isEmpty {
+        if let request, let name = request.newName {
+            if answers.count > 1 {
+                phase = .done("\(answers.count) files have “\(request.fileName)” in their name. Tell me the whole name of the one you mean.")
+                return
+            }
+            for i in answers.indices { answers[i].1.typed = name }
+        }
+        if let request, request.needsPick {
             guard let picked = await pick(request, from: answers, courses: courseList) else {
                 phase = Task.isCancelled ? .idle : .done("The AI couldn't tell which files you meant. Try again, or say it another way.")
                 return
@@ -356,6 +364,7 @@ final class Organizer: ObservableObject {
         target = request?.to.map { URL(fileURLWithPath: $0) } ?? folder
         let to = target, loose = request?.loose ?? false
         plan = await Task.detached { Planner.build(root: to, answers: final, courses: courseList, rules: ruleList, into: request?.into, keepNames: request?.keepNames ?? false, stay: request?.stay ?? false, byDate: request?.byDate, loose: loose) }.value
+        if request?.newName != nil { for i in plan.indices { plan[i].given = true } }
         progress = 1; current = ""
         if !plan.isEmpty { phase = .review; return }
         phase = .done(request == nil ? "Nothing to organize here. It's already tidy."
@@ -626,6 +635,15 @@ final class Organizer: ObservableObject {
     /// The files a request is about. nil if the AI can't say.
     private func pick(_ r: Request, from answers: [(OrgUnit, AIAnswer, Date)], courses: [String]) async -> [(OrgUnit, AIAnswer, Date)]? {
         func branch(_ a: AIAnswer) -> String { Planner.branchName(a.branch, courses: courses, rules: []) }
+        if !r.notAbout.isEmpty {
+            // first what they want, and then everything out of it that they don't
+            var want = r, not = r
+            want.notAbout = ""
+            (not.about, not.notAbout, not.text) = (r.notAbout, "", "the files about \(r.notAbout)")
+            guard let all = want.about.isEmpty ? answers : await pick(want, from: answers, courses: courses), let out = await pick(not, from: all, courses: courses) else { return nil }
+            let gone = Set(out.map(\.0.id))
+            return all.filter { !gone.contains($0.0.id) }
+        }
         // "my school stuff" is just a category, so there is nothing to ask
         if let b = r.category {
             return answers.filter { let x = branch($0.1); return x == b || (b == "School" && Planner.matchCourse(x, courses) != nil) }
@@ -892,7 +910,7 @@ final class Organizer: ObservableObject {
         progress = 0
         await stopPreparing()
         ready.removeAll { $0.place.url.path == root.path || $0.place.url.path == target.path }
-        for p in plan where p.include && p.newName != p.suggested && !p.newStem.isEmpty { memory.rename(p.source, p.newStem) }
+        for p in plan where p.include && (p.given || p.newName != p.suggested) && !p.newStem.isEmpty { memory.rename(p.source, p.newStem) }
         for p in plan { if let c = p.chosen { memory.choose(p.source, c) } }
         let (list, folder, to, dir) = (plan.filter(\.include), root, target, Self.dataDir)
         let step = max(list.count / 100, 1)

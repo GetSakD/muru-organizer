@@ -100,6 +100,7 @@ enum Main {
         if let request {
             guard request.action == .organize, let named = request.folder(current: folder) else { print("I can't do that here."); exit(2) }
             folder = named
+            if let cant = request.cant, request.isEmpty { print(cant); return }
             do { aimed = try request.aimed(from: folder) } catch Request.Trouble.text(let why) { print(why); exit(2) } catch {}
         }
         await org.scan(folder: folder, extraRules: extra, request: aimed)

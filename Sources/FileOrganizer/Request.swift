@@ -32,6 +32,10 @@ struct Request {
     var notDates: ClosedRange<Date>?        // "but keep the ones from 2025 where they are"
     var notDatesText = ""
     var about = ""                          // empty: everything that fits the rest
+    var notAbout = ""                       // "but not the ones about work"
+    var fileNames: [String] = []            // files by their whole names, like report.pdf
+    var fileName: String { Dialog.list(fileNames) }
+    var newName: String?                    // the name it should get: "rename IMG_2041.jpg to Beach Day"
     var into: String?                       // the folder it should go in
     var to: String?                         // the other place the files should move to, like Documents
     var whole: String?                      // a folder that moves in one piece: "move my Robotics folder to Documents"
@@ -39,6 +43,7 @@ struct Request {
     var together = false                    // all in one folder
     var byTopic = false                     // in folders by category
     var keepNames = false
+    var rename = false                      // "move them to Documents and rename them"
     var stay = false                        // only better names, nothing moves
     enum Period: String { case month, year }
     var byDate: Period?                     // in folders by month or year
@@ -54,8 +59,11 @@ struct Request {
     var isEmpty: Bool {
         place == nil && to == nil && whole == nil && types.isEmpty && notTypes.isEmpty && exts.isEmpty && notExts.isEmpty && dates == nil && about.isEmpty && into == nil
             && !together && !byTopic && !keepNames && !stay && !looseOnly && byDate == nil && inName.isEmpty && nameStart.isEmpty
-            && bigger == nil && smaller == nil && count == nil && notDates == nil
+            && bigger == nil && smaller == nil && count == nil && notDates == nil && notAbout.isEmpty && fileNames.isEmpty
     }
+
+    /// True if someone has to know what the files are about, so the AI picks them.
+    var needsPick: Bool { !about.isEmpty || !notAbout.isEmpty }
 
     /// "STL files", "PDFs and Photos". nil if it can be any kind.
     var kinds: String? { Self.name(exts, types) }
@@ -75,16 +83,20 @@ struct Request {
     }
 
     /// "my school stuff" is just a category.
-    var category: String? { Taxonomy.branches.first { Planner.normalize($0.name) == Planner.normalize(about) }?.name }
+    var category: String? { Self.category(about) }
+    var notCategory: String? { Self.category(notAbout) }
+    private static func category(_ s: String) -> String? { Taxonomy.branches.first { Planner.normalize($0.name) == Planner.normalize(s) }?.name }
 
     /// Shown on screen, so a misunderstanding is easy to spot.
     func summary(in folder: String) -> String {
         if let whole { return "The folder \(Self.placeName(whole))" + (to.map { ", moved to \(Self.placeName($0))" } ?? "") }
+        if !fileNames.isEmpty { return "The file\(fileNames.count == 1 ? "" : "s") \(Dialog.list(fileNames.map { "“\($0)”" })) in \(folder)" + (newName.map { ", renamed to “\($0)”" } ?? "") + (to.map { ", moved to \(Self.placeName($0))" } ?? "") + (into.map { ", into a folder called \($0)" } ?? "") }
         var s = kinds ?? "Everything"
         if let not = Self.name(notExts, notTypes) { s += " except " + not }
         if !inName.isEmpty { s += " with “\(inName)” in the name" }
         if !nameStart.isEmpty { s += " whose name starts with “\(nameStart)”" }
         if !about.isEmpty { s += " about “\(about)”" }
+        if !notAbout.isEmpty { s += ", except what is about “\(notAbout)”," }
         if let bigger { s += " of \(Self.size(bigger)) or more" }
         if let smaller { s += " under \(Self.size(smaller))" }
         s += " in \(folder)"
@@ -96,7 +108,7 @@ struct Request {
         if stay { s += ", only better names" }
         if let byDate { s += ", sorted by \(byDate.rawValue)" }
         if let into { s += ", into a folder called \(into)" }
-        if keepNames { s += ", with the names they have" }
+        if keepNames { s += ", with the names they have" } else if rename { s += ", with better names" }
         return s
     }
 
@@ -231,15 +243,71 @@ struct Request {
             return g
         }
         func clean(_ s: String) -> String { Rules.cleanName(s, maxLength: 60) }
+        /// Changes the first match into other words. `$1` is its first group.
+        func turn(_ pattern: String, into new: String) {
+            let ns = t as NSString
+            guard let m = Rx.re("(?i)" + pattern).firstMatch(in: t, range: NSRange(location: 0, length: ns.length)) else { return }
+            t = ns.replacingCharacters(in: m.range, with: Rx.re("(?i)" + pattern).replacementString(for: m, in: t, offset: 0, template: new))
+        }
 
         // "please" and "thanks" would end up in the name of a folder
         while take("^\\s*(?:hey|hi|hello|yo|ok|okay|please|pls|plz|thanks|thank you)\\b[ ,.!]*(?=\\S)|[ ,.!]*\\b(?:please|pls|plz|thanks|thank you|thx)[ .!]*$") != nil {}
         t = " " + t.trimmingCharacters(in: .whitespaces) + " "
 
+        // one file by its name: "rename IMG_2041.jpg to Beach Day", "put report final v2.docx in Documents"
+        let oneFile = "[\"“]?((?:(?!\\b(?:and|in|from|to|with|all|every|except)\\b)[^,/\"”])*[^\\s,/\"”]\\.(?:pdf|zip|doc|\(Self.list(Self.knownExts))))[\"”]?(?=\\s|$)"
+        let named = "\\s+(?:my |the |this )?(?:(?:file|document|photo|picture)\\s+)?(?:(?:called|named)\\s+)?"
+        if let g = Rx.groups("(?i)^\\W*(?:rename|name|call|change the name of)" + named + "(?:" + oneFile + "|[\"“]([^\"”]+)[\"”])\\s+(?:to|as|into)\\s+[\"“]?(.+?)[\"”]?[\\s.!]*$", in: t) {
+            fileNames = [g[1].isEmpty ? g[2] : g[1]]
+            let ext = (fileNames[0] as NSString).pathExtension
+            newName = clean(ext.isEmpty ? g[3] : Rx.replace("(?i)\\.\(NSRegularExpression.escapedPattern(for: ext))$", in: g[3], with: ""))
+            if newName!.isEmpty { newName = nil }
+            stay = true
+            return
+        }
+        if let g = Rx.groups("(?i)^\\W*(?:name|call)" + named + oneFile + "\\s+(?!(?:to|as|into)\\b)[\"“]?(\\S.*?)[\"”]?[\\s.!]*$", in: t) {
+            (fileNames, newName, stay) = ([g[1]], clean(g[2]), true)
+            return
+        }
+        let several = Rx.all("(?i)[^\\s,/\"“”]+\\.(?:pdf|zip|doc|\(Self.list(Self.knownExts)))(?=[\\s,\"”]|$)", in: t)
+        if several.count > 1 {
+            fileNames = several
+            for f in several { if let at = t.range(of: f) { t.replaceSubrange(at, with: "file") } }
+            while Rx.has("(?i)\\bfile\\W+(?:and )?file\\b", t) { turn("\\bfile\\W+(?:and )?file\\b", into: "file") }
+        } else if let g = Rx.groups("(?i)^\\W*(?:put|move|send|file|transfer|bring|take|copy|organi[sz]e|sort)" + named + oneFile, in: t), !Rx.has("(?i)^(?:node|next|vue|react|three)\\.js$", g[1]), let at = t.range(of: g[1]) {
+            fileNames = [g[1]]
+            t.replaceSubrange(at, with: "file")
+        }
+
         // how people type: "pics n vids", "pdfs thats old", "so they make sense"
         t = Rx.replace("(?i)(?<=\\w) (?:n|&|'n'?) (?=\\w)", in: t, with: " and ")
         t = Rx.replace("(?i)\\b(?:that'?s|thats|that are|which are|that is|which is)\\s+(?=older|newer|bigger|larger|smaller|over|under|from|about|in\\b|on\\b)", in: t, with: "")
         t = Rx.replace("(?i)[ ,]+so (?:that )?(?:they|it|i|we|the names?)\\b(?: \\w+){0,4} (?:sense|clear|clearer|better|nice|neat|tidy|find (?:them|it|things|stuff|everything))[ .!]*$", in: t, with: " ")
+
+        // the other way around: "leave everything alone except PDFs", "touch only the PDFs", "everything but the PDFs", "don't organize the photos"
+        let alone = "(?:alone|untouched|as (?:it|they) (?:is|are)|as is|unchanged|where (?:it is|they are)|in place)"
+        turn("^\\W*(?:(?:leave|keep)\\s+(?:everything|all(?: (?:of it|(?:the |my )?files))?|anything)(?:\\s+\(alone))?|(?:don't|dont|do not|never)\\s+(?:touch|move|organi[sz]e|sort|change)\\s+(?:anything|everything|any (?:of it|files?))|nothing)\\s+(?:except|but|besides|other than|apart from)\\s+(?:for\\s+)?(?=\\S)", into: " organize ")
+        turn("^\\W*(?:(?:only|just)\\s+touch|touch\\s+(?:only|just|nothing but))\\s+(?=\\S)", into: " organize ")
+        turn("\\b((?:everything|anything|all(?: (?:of|the|my|files|it))*)(?:\\s+(?:in|on|from)\\s+(?:my |the )?\\w+(?: folder)?)?),?\\s+but\\s+(?:not\\s+)?(?!(?:leave|keep|skip|ignore|don't|dont|do|not|without|put|move|only|just|with|for each|group|sort|rename|make|also|first|in|on|by|give|i|it|they|we|you|please)\\b)(?=\\S)", into: "$1 except ")
+        turn("^\\W*(?:don't|dont|do not|never)\\s+(?:organi[sz]e|sort|touch|move|include|clean(?: up)?|tidy(?: up)?)\\s+(?!(?:it|them|this|that|any(?:thing)?|everything)\\b)(?=\\S)", into: " organize everything except ")
+        turn("(?:[,;]|\\b(?:and|but)\\b|\\s)\\s*\\b(?:skip|skipping|ignore|ignoring|exclude|excluding|leave out|leaving out|not including|not counting|minus)\\s+(?=\\S)(?!(?:(?:the|all|any|my|other)\\s+)*(?:rest|others?|(?:sub)?folders?|(?:files|ones?|those|anything|everything|stuff|things)(?!\\s+(?:about|for|from|on|with|related|that|in)\\b))\\b)", into: " except ")
+        turn("^\\W*(?:let'?s\\s+)?(?:start|begin)\\s+with\\s+(?=\\S)", into: " organize ")
+        turn("(?:[,;]|\\b(?:and|but)\\b)\\s*(?:(?:don't|dont|do not|never|not)\\s+(?:move|touch|organi[sz]e|sort|include|change)|leave|keep)\\s+(?!(?:(?:the|all|any|my|other|their|its)\\s+)*(?:rest|others?|(?:sub)?folders?|(?:\\w+ )?names?|it|them|this|that|\\w*thing)\\b)(?=\\S)((?:(?!\\b(?:from|in|since|before|older|newer|made|saved)\\b).)+?)(?:\\s+\(alone)|\\s+there|\\s+out)?\\s*[.!]?\\s*$", into: " except $1 ")
+        // "my desktop is a mess, fix it"
+        turn("\\b(?:is|are|looks?|has become|got)\\s+(?:(?:such|a|an|really|so|very|too|total|totally|complete|completely|huge|big|all|always|just)\\s+)*(?:mess|messy|disaster|chaos|chaotic|nightmare|cluttered|disorgani[sz]ed|unorgani[sz]ed|untidy|full)\\b", into: " ")
+        turn("[ ,]+(?:(?:can you|could you|please|and|so)\\s+)*(?:fix|sort|clean|organi[sz]e|tidy)\\s+(?:it|this|that)(?:\\s+(?:up|out|for me))*[ .!?]*$", into: " ")
+        turn("^\\W*fix\\s+(?!.*\\bnames?\\b)(?=\\S)", into: " organize ")
+
+        if Rx.has("(?i)^\\W*(?:(?:don't|dont|do not|never)\\s+(?:do|move|organi[sz]e|touch|sort|change)\\s+(?:anything|everything|it|them|this|that|my files|the files)|stop(?: it)?|do nothing|nothing|cancel|start over|(?:leave|keep)\\s+(?!.*\\b(?:and|but|then|except)\\b).+?\\s+\(alone))[\\s.!]*$", t) {
+            cant = "OK. Nothing moves until you say so."
+            return
+        }
+
+        // things it doesn't do
+        if let g = Rx.groups("(?i)^\\W*(hide|compress|zip|unzip|convert|encrypt|lock|share|e-?mail|upload|back ?up|print|edit|translate|play|crop|resize|shrink|tag|colou?r)\\s+(?!(?:and|or)\\b)", in: t), !Rx.has("(?i)^\\W*zip\\s+(?:files?|folders?|archives?|in|from|on)\\b", t) {
+            cant = "I can't \(g[1].lowercased()) files. I can sort them, give them better names, move them to another folder and find them."
+            return
+        }
 
         // names someone chose stay as they typed them
         if let g = Rx.groups("(?i)^(.*?)(\\b(?:called|named|into)\\b.*|[\"“].*)$", in: t) { t = Self.spell(g[1]) + g[2] } else { t = Self.spell(t) }
@@ -277,10 +345,18 @@ struct Request {
         if let g = take("(?:\\b(?:that|which|whose names?)\\s+)?\\b(?:start(?:s|ing)?|begin(?:s|ning)?)\\s+with\\s+(?:the word\\s+)?(?:[\"“'](.+?)[\"”']|(\\S+))") { nameStart = g[1].isEmpty ? g[2] : g[1] }
         if Rx.has("(?i)\\b(?:rename|(?:bad|ugly|messy|weird|random|unclear) names?|(?:better|clearer|nicer|good|proper|new|clean) names?|(?:fix|clean up|change|improve) (?:the |their |my )*(?:file ?)?names?)\\b", t), !Rx.has("(?i)\\b(?:organi[sz]e|sort|put|move|group)\\b", t) {
             _ = take("\\b(?:rename|give|(?:fix|clean up|change|improve) (?:the |their |my )*(?:file ?)?names?(?: of| for)?)\\b")
+            _ = take("\\bto (?:something|be) (?:\\w+ )?(?:better|clearer|nicer|useful|sensible|readable|good|clear)\\b")
             _ = take("\\b(?:with |have |a |some )*(?:bad|ugly|messy|weird|random|unclear|better|clearer|nicer|good|proper|new|clean) names?\\b")
             stay = true
         }
         if let g = take("(?:\\b(?:in|into)\\s+(?:separate\\s+)?folders\\s+)?\\b(?:by|for each|per|in order of)\\s+(?:the\\s+|their\\s+)?(months?|dates?|years?|time|when\\b.*)(?=\\W|$)") { byDate = g[1].lowercased().hasPrefix("year") ? .year : .month }
+        // "a folder for each class", "group school files and work files separately"
+        if let g = take("\\b(?:(?:make|create|start)\\s+(?:me\\s+)?)?(?:(?:in|into|with)\\s+)?(?:(?:a|an|one|its own|their own|separate|different|new)\\s+)*folders?\\s+(?:for|per)\\s+(?:each|every|all (?:of )?(?:the|my))\\s+(?:different\\s+)?(class(?:es)?|courses?|subjects?|topics?|categor\\w+|projects?|kinds?|types?|persons?|people|artists?|clients?|customers?)\\b(?:\\s+(?:for|with)\\s+(?=\\S))?") {
+            byTopic = true
+            if Rx.has("(?i)^(?:person|people|artist|client|customer)", g[1]) { cant = "I can't make a folder for each \(Rx.replace("(?i)s$", in: g[1].lowercased(), with: "").replacingOccurrences(of: "people", with: "person")) yet, so I'd sort them by topic." }
+        }
+        if take("\\bseparately\\b") != nil { byTopic = true }
+        if take("\\b(?:alphabetically|in alphabetical order|(?:from )?a(?: to |-)z)\\b") != nil { cant = "Finder can already list files by name, so I'd sort them by topic."; byTopic = true }
         if let g = take("\\bby\\s+(?:the\\s+)?(days?|weeks?|persons?|people|who\\b.*|sizes?|names?|colou?rs?|places?|locations?|artists?|albums?|authors?|genres?|senders?|importance|alphabet\\w*)\\b") {
             cant = "I can't sort by \(g[1].lowercased()) yet, so I'd sort them by topic."
         }
@@ -290,6 +366,10 @@ struct Request {
             _ = take("\\bby (?:topics?|categor\\w+|subjects?|class(?:es)?|courses?|projects?|what they(?:'re| are) about)\\b")
         }
         if let g = take("\\b(?:in|into|to|inside)\\s+(?:one|1|a single|the same)\\s+(?:new |big )?folder (?:called|named)\\s+[\"“]?(.+?)[\"”]?(?=\\s*(?:[,.!?]|\\bfrom\\b|\\b(?:in|on)\\s+(?:my |the )?(?:\(Self.places))\\b|$))") { into = clean(g[1]) }
+        // "… in one folder and name it Homework"
+        if into == nil, Rx.has("(?i)\\bfolder\\b|\\btogether\\b", t), let g = take("[ ,]*\\b(?:and|then)\\s+(?:then\\s+)?(?:name|call)\\s+(?:it|that|this|the folder)\\s+[\"“]?(.+?)[\"”]?(?=\\s*(?:[,.!?]|\\bfrom\\b|\\b(?:in|on)\\s+(?:my |the )?(?:\(Self.places))\\b|$))") { into = clean(g[1]) }
+        if fileNames.count == 1, let g = take("[ ,]*\\b(?:and|then)\\s+(?:then\\s+)?(?:(?:name|call)\\s+(?:it|that|this)|rename\\s+(?:it|that|this)\\s+(?:to|as))\\s+[\"“]?(.+?)[\"”]?[\\s.!]*$") { newName = clean(g[1]); rename = true }
+        else if into == nil, take("[ ,]*\\b(?:and|then)\\s+(?:then\\s+)?(?:name|call)\\s+(?:it|that|this|them|these)\\s+.+$") != nil { cant = "You can type any name you like in the plan, before anything moves." }
         while take("\\b(?:all )?(?:together|(?:in|into|to|inside) (?:one|1|a single|the same|a separate|its own|their own)(?: single| big)? (?:folder|place|group|pile))\\b(?! (?:called|named))|\\bin one\\b") != nil { together = !byTopic }
         // "find my resumes and put them…" says nothing more about which files
         _ = take("\\b(?:and|then)\\s+(?:then\\s+)?(?:put|move|group|gather|collect|place|store|keep)\\s+(?:all\\s+)?(?:of\\s+)?(?:them|those|these|it|everything)\\b(?:\\s+all)?")
@@ -331,6 +411,8 @@ struct Request {
                 place = g[3].isEmpty ? nil : known(g[3])
                 return
             }
+            if to != nil, Rx.has("(?i)^\\s*copy\\b", t) { cant = "I move files, I don't make copies." }
+            if to != nil { _ = take("\\b(?:and|then)\\s+(?:then\\s+)?rename\\s+(?:it|them|those|these|all of them)\\b").map { _ in rename = true } }
             if to != nil { _ = take("^\\s*(?:send|transfer|bring|copy|take)\\b") }
             if to != nil { _ = take("\\b(?:and|then)\\s+(?:organi[sz]e|sort)\\s+(?:it|them|those)(?:\\s+there)?\\b").map { _ in loose = false } }
         }
@@ -389,13 +471,20 @@ struct Request {
             dates = Date.distantPast...(Calendar.current.date(byAdding: .month, value: -6, to: now) ?? now); datesText = "older than 6 months"
         }
 
+        // "files I downloaded" are in Downloads
+        if action == .organize, place == nil, !Rx.has("(?i)\\b(?:here|this folder)\\b", t), take("\\b(?:that |which )?i(?:'ve| have)?\\s+(?:just\\s+|recently\\s+)?downloaded\\b(?:\\s+recently)?") != nil { place = "Downloads" }
+
         // "everything except screenshots"
         if let g = take("\\b(?:except|but not|not|other than|besides|apart from|without|don't touch|leave)\\b(?: for)?(.+)$") {
             var rest = g[1]
             while let e = Rx.groups("(?i)" + Self.extPattern, in: rest), let at = rest.range(of: e[0]) { notExts.formUnion(Self.ext(e)); rest.replaceSubrange(at, with: " ") }
             for (words, _, group) in Self.programs where Rx.has("(?i)\\b(?:\(words))\\b", rest) { notExts.formUnion(group); rest = Rx.replace("(?i)\\b(?:\(words))\\b", in: rest, with: " ") }
             for (words, type) in Self.typeWords where Rx.has("(?i)\\b(?:\(words))\\b", rest) { notTypes.insert(type) }
-            if notTypes.isEmpty && notExts.isEmpty { t += g[0] }        // it was about something else, so the AI decides
+            if notTypes.isEmpty && notExts.isEmpty {                    // it was about something else, so the AI decides
+                let sure = Rx.has("(?i)^(?:except|but not|other than|besides|apart from)", g[0]) || Rx.has("(?i)^\\s*(?:for\\s+)?(?:the\\s+|any\\s+)*(?:ones?|files?|those|anything|everything|stuff|things)\\b", g[1])
+                let what = Self.meaning(Rx.replace("(?i)^\\s*(?:for\\s+)?(?:(?:the|any|my|all)\\s+)*(?:ones?|those)\\b", in: g[1], with: " "))
+                if sure && !what.isEmpty { notAbout = what } else { t += g[0] }
+            }
         }
         for (words, _, group) in Self.programs.reversed() { while take("\\b(?:\(words))\\b") != nil { exts.formUnion(group) } }
         while let g = take(Self.extPattern) { exts.formUnion(Self.ext(g)) }
@@ -407,13 +496,11 @@ struct Request {
             while take("\\b(?:\(words))\\b") != nil { types.insert(type) }
         }
 
-        let words = t.components(separatedBy: CharacterSet(charactersIn: " ,.!?;:\"“”()")).filter { !$0.isEmpty }
-        if words.contains(where: { !Self.filler.contains($0.lowercased()) }) {
-            // drop the filler at both ends, but keep what's between: "that lab with the robot"
-            let real = words.indices.filter { !Self.filler.contains(words[$0].lowercased()) }
-            about = words[real.first!...real.last!].joined(separator: " ")
-        }
+        about = Self.meaning(t)
+        if !fileNames.isEmpty { (types, exts, about, notAbout, count) = ([], [], "", "", nil) }
         if action == .find {
+            if !fileNames.isEmpty { about = fileNames.joined(separator: " ") }
+            (fileNames, notAbout) = ([], "")
             (to, into, together, stay, keepNames, byDate, byTopic, cant) = (nil, nil, false, false, false, nil, false, nil)
             // "where should I start" has nothing to look for
             if isEmpty || place != nil && kinds == nil && dates == nil && about.isEmpty && inName.isEmpty && nameStart.isEmpty && bigger == nil && smaller == nil && count == nil { action = .organize }
@@ -423,6 +510,14 @@ struct Request {
         if stay { byDate = nil }
         if let i = into { together = true; stay = false; byDate = nil; into = Taxonomy.type(i)?.name ?? i }
         if onlyThat && together { keepNames = true }
+    }
+
+    /// The words that say what files are about. Drops the filler at both ends, but keeps what's between: "that lab with the robot".
+    private static func meaning(_ s: String) -> String {
+        let s = Rx.replace("(?i)(?<=\\w)\\s+(?:files?|stuff|things)(?=\\s+(?:and|or)\\s)", in: s, with: "")
+        let words = s.components(separatedBy: CharacterSet(charactersIn: " ,.!?;:\"“”()")).filter { !$0.isEmpty }
+        let real = words.indices.filter { !filler.contains(words[$0].lowercased()) }
+        return real.isEmpty ? "" : words[real.first!...real.last!].joined(separator: " ")
     }
 
     private mutating func readDates(_ take: (String) -> [String]?, now: Date) {
@@ -491,7 +586,7 @@ struct Request {
         if let g = Rx.groups("(?i)^what(?:'?s| is) new\\b(.*)$", in: t) { return "files" + (g[1].isEmpty ? " from this week" : g[1]) }
         // "find my resumes and put them together" is something to organize, and "where do my photos go" is about the app
         guard !Rx.has("(?i)\\b(?:and|then|to|so (?:that )?(?:i|you) can)\\s+(?:then\\s+|please\\s+)?(?:\(verbs))\\b", t),
-              !Rx.has("(?i)^(?:where|which|what)\\b.*\\b(?:should|would|will|going|does|do they|go|goes|you (?:put|move|sort))\\b|\\b(?:plan|history|settings|category|categories|version)$", t) else { return nil }
+              !Rx.has("(?i)^(?:where|which|what)(?:\\s+\\w+)?\\s+(?:should|would|will|does)\\b|^(?:where|which|what)\\s+do\\s+(?!i\\b)|^(?:where|which|what)\\b.*(?:\\b(?:will|should|would|do|does|are|is)\\b.*\\b(?:go|goes|going|end up)$|\\byou (?:put|move|sort)\\b)|\\b(?:plan|history|settings|category|categories|version)$", t) else { return nil }
         let the = "(?:(?:all|any|every|some)\\s+)?(?:of\\s+)?"
         let patterns = [
             "^where(?:'s|s| is| are| was| were| have| has)\\s+(.+?)(?:\\s+(?:gone|at|saved|stored|located|now))?$",
@@ -515,7 +610,7 @@ struct Request {
     /// Words that ask for something to be sorted.
     static let verbs = "organi[sz]e|orangize|sort|tidy|clean|put|move|group|rename|gather|collect|combine|separate|delete|trash|(?:make|create) (?:me )?(?:a |one )?(?:new )?folder"
 
-    var isQuestion: Bool { action == .organize && Rx.has("(?i)^\\W*(?:what|why|how|who|when|where|did|does|are|is)\\b", text) }
+    var isQuestion: Bool { action == .organize && Rx.has("(?i)^\\W*(?:what|which|why|how|who|when|where|did|does|are|is)\\b", text) }
 
     /// Nothing to go on, like "hello" or "what can you do".
     var saysNothing: Bool { isQuestion || action == .organize && cant == nil && isEmpty && !Rx.has("(?i)\\b(?:\(Self.verbs)|everything|all)\\b", text) }
@@ -526,7 +621,11 @@ struct Request {
     /// The items that fit, before the AI has a look.
     func pick(from units: [OrgUnit], in folder: URL) -> [OrgUnit] {
         let all = units.filter { fits($0) && (!looseOnly || !$0.isFolder && $0.url.deletingLastPathComponent().path == folder.path) }
-        guard let count, all.count > count, about.isEmpty else { return all }
+        if !fileNames.isEmpty {
+            let exact = all.filter { [$0.url.lastPathComponent, $0.url.deletingPathExtension().lastPathComponent].contains { n in fileNames.contains { $0.caseInsensitiveCompare(n) == .orderedSame } } }
+            return exact.isEmpty || fileNames.count > 1 ? all : exact
+        }
+        guard let count, all.count > count, !needsPick else { return all }
         let dated = zip(all, all.parallel { Rules.fileDate($0.url) }).sorted { oldest ? $0.1 < $1.1 : $0.1 > $1.1 }
         return dated.prefix(count).map(\.0)
     }
@@ -537,6 +636,7 @@ struct Request {
         if notExts.contains(ext) { return false }
         let name = u.url.lastPathComponent
         if !inName.isEmpty && name.range(of: inName, options: [.caseInsensitive, .diacriticInsensitive]) == nil { return false }
+        if !fileNames.isEmpty && !fileNames.contains(where: { Planner.normalize(name).contains(Planner.normalize($0)) }) { return false }
         if !nameStart.isEmpty && name.range(of: nameStart, options: [.caseInsensitive, .diacriticInsensitive, .anchored]) == nil { return false }
         if !exts.isEmpty && !exts.contains(ext) && !types.contains(Taxonomy.typeName(for: u)) { return false }
         if exts.isEmpty && !types.isEmpty || !notTypes.isEmpty {
@@ -589,7 +689,7 @@ struct Request {
             // a place that was organized before stays that way
             let tidy = ((try? FileManager.default.contentsOfDirectory(at: goal, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []).contains(where: FinderLook.isOurs)
             r.loose = into == nil && byDate == nil && !byTopic && !tidy
-            if r.loose! { r.keepNames = true }
+            if r.loose! && !r.rename { r.keepNames = true }
         }
         return r
     }

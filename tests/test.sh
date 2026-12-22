@@ -218,12 +218,20 @@ if [ "$(id -u)" != 0 ]; then
     "$BIN" --undo; has "scan1.txt"
 fi
 
+echo "== one file by its name, and the ones to leave out"
+fresh; echo x > "$T/d/IMG_2041.jpg"; echo x > "$T/d/IMG_20411.jpg"; echo "Chase statement" > "$T/d/scan1.txt"; echo "Laplace transform" > "$T/d/ws.md"; age; : > "$ASKED"
+clean --ask "rename IMG_2041.jpg to Beach Day"; has "Beach Day.jpg"; has "IMG_20411.jpg"; has "scan1.txt"
+[ -z "$(asked)" ] || { echo "it asked the AI for a name it was given"; exit 1; }
+clean --ask "dont touch anything"; has "scan1.txt"; has "Beach Day.jpg"
+clean --ask "organize everything except the ones about laplace"; has "ws.md"; hasnt "scan1.txt"
+"$BIN" --undo; clean --ask "leave everything alone except the photos"; has "scan1.txt"; has "ws.md"; hasnt "IMG_20411.jpg"
+
 echo "== better names can differ in capitals only"
 fresh; echo "x" > "$T/d/garden party 2026-12-01.txt"; age; clean --ask "give my files better names"; "$BIN" --undo; has "garden party 2026-12-01.txt"
 
 echo "== storage finds copies, old installers and huge files, and leaves projects alone"
 fresh; cd "$T/d"; mkdir -p site Films
-head -c 300000 /dev/urandom > report.pdf; cp report.pdf "report copy.pdf"; cp report.pdf "report (1).pdf"
+{ head -c 299999 /dev/urandom; printf 'a'; } > report.pdf; cp report.pdf "report copy.pdf"; cp report.pdf "report (1).pdf"
 head -c 300000 /dev/urandom > other.pdf                                                 # same size, not a copy
 { head -c 299999 report.pdf; printf 'z'; } > almost.pdf                                  # differs at the very end
 echo small > a.txt; cp a.txt b.txt; echo '{}' > site/package.json; cp report.pdf site/logo.pdf; ln report.pdf link.pdf

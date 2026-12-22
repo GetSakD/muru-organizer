@@ -215,7 +215,7 @@ final class Dialog {
         let (found, why) = await Organizer.fitting(r, in: folder, openFolders: org.openFolders)
         guard !found.isEmpty else { return Answer(say: (why ?? "I can't find any files like that in \(Place(folder).name).") + " What should I look for instead?") }
         let names = Self.list(found.prefix(3).map { Rules.withoutExt($0.lastPathComponent) })
-        return Answer(say: "\(files(found.count)) in \(Place(folder).name)\(found.count > 3 ? ", for example" : ":") \(names). \(r.about.isEmpty ? "" : "I'll pick the ones you mean. ")I'll show you a plan first, and nothing moves before you say yes. Should I look?")
+        return Answer(say: "\(files(found.count)) in \(Place(folder).name)\(found.count > 3 ? ", for example" : ":") \(names). \(r.needsPick ? "I'll pick the ones you mean. " : "")I'll show you a plan first, and nothing moves before you say yes. Should I look?")
     }
 
     // MARK: doing it
@@ -283,6 +283,7 @@ final class Dialog {
         if new.to != nil { all.to = new.to; all.loose = nil }
         if new.dates != nil { all.dates = new.dates; all.datesText = new.datesText }
         if new.notDates != nil { all.notDates = new.notDates; all.notDatesText = new.notDatesText }
+        if !new.notAbout.isEmpty { all.notAbout = new.notAbout }
         if new.bigger != nil || new.smaller != nil { all.bigger = new.bigger; all.smaller = new.smaller }
         if new.count != nil { all.count = new.count; all.oldest = new.oldest }
         // "not the PDFs either"
