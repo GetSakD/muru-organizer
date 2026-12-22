@@ -138,7 +138,7 @@ final class Organizer: ObservableObject {
     func startScan(folder: URL) {
         scanTask = Task {
             await scan(folder: folder)
-            if case .review = phase, !reviewFirst { apply() }
+            if case .review = phase, !reviewFirst { await apply() }
         }
     }
 
@@ -185,11 +185,14 @@ final class Organizer: ObservableObject {
         // 1. anything it remembers is sorted right away: no reading, no AI
         let key = Memory.digest((ruleList + ["|"] + courseList).joined(separator: "\n"))
         let standIn = ai.kind == .apple || ai.kind == .ollama
+        // "the ones about my old job" needs to know what's inside
+        let inside = request.map { !$0.about.isEmpty && $0.category == nil } ?? false
+        let dates = await Task.detached { units.parallel(Self.date) }.value
         var todo: [OrgUnit] = [], resort: [(OrgUnit, Memory.Entry)] = []
-        for u in units {
-            let date = Self.date(of: u)
+        for (u, date) in zip(units, dates) {
             var entry = memory.find(u.url, isFolder: u.isFolder)
             if entry?.backup == true && !standIn { entry = nil }       // Qwen can do better now
+            if inside && entry?.unopened == true { entry = nil }
             if let a = entry?.answer(for: key) {
                 answers.append((u, a, date))
             } else if let quick = Self.quickAnswer(u, rules: ruleList) {
@@ -200,9 +203,55 @@ final class Organizer: ObservableObject {
         known = units.count - todo.count
         var done = answers.count
         progress = Double(done) / Double(max(units.count, 1))
-        if !todo.isEmpty || !resort.isEmpty {
+        ScanLog.start(folder: folder, items: units.count, model: ai.choice.label)
+
+        // 2. files with a good name are sorted by it, without opening them. A clear sign ("invoice", "worksheet") settles it
+        //    right away; the AI gets the other names, 25 at a time, and the ones it isn't sure about are opened after all
+        var named: [Named] = [], ask: [Named] = []
+        if !inside {
+            let all = todo
+            named = await Task.detached { all.parallel(Named.init).compactMap { $0 } }.value
+            let ids = Set(named.map(\.unit.id))
+            todo.removeAll { ids.contains($0.id) }
+        }
+        func keep(_ n: Named, _ branch: String, confidence: Double, folder: String = "", leaveAlone: Bool = false) {
+            let a = AIAnswer(title: n.title, branch: branch, folder: folder, leaveAlone: leaveAlone, confidence: confidence)
+            memory.store(n.unit.url, isFolder: false, a, rules: key, hint: n.site, backup: ai.kind != .qwen && ai.ollamaOnly == nil && confidence < 1, unopened: true)
+            answers.append((n.unit, a, Self.date(of: n.unit)))
+            done += 1
+        }
+        if ruleList.isEmpty {
+            for n in named { if let b = n.branch { keep(n, b, confidence: 1) } else { ask.append(n) } }
+        } else { ask = named }                  // a rule can be about any file, so the AI sees every name
+        let clear = named.count - ask.count
+        progress = Double(done) / Double(max(units.count, 1))
+
+        if !todo.isEmpty || !resort.isEmpty || !ask.isEmpty {
             current = "Getting the AI ready…"
             await ai.ready()
+        }
+        let groups = Dictionary(grouping: ask, by: \.pattern).values.sorted { $0[0].unit.url.path < $1[0].unit.url.path }
+        let size = ruleList.isEmpty ? Names.batchSize : 12
+        var byName = 0
+        for start in stride(from: 0, to: groups.count, by: size) {
+            if Task.isCancelled { break }
+            let part = Array(groups[start..<min(start + size, groups.count)])
+            current = "Sorting by name: " + part.prefix(3).map(\.[0].title).joined(separator: ", ") + "…"
+            let t0 = Date()
+            var got: [Int: AIAnswer]
+            if ruleList.isEmpty {
+                got = await askNames(part.map(\.[0].line), courses: courseList).mapValues { AIAnswer(branch: $0, confidence: 0.8) }
+            } else {
+                got = await askBatch(part.map { Self.unopened($0[0], root: folder) }, courses: courseList, rules: ruleList)
+                got = got.filter { $0.value.confidence >= 0.5 || $0.value.leaveAlone }
+            }
+            for (i, group) in part.enumerated() {
+                if let a = got[i] { for n in group { keep(n, a.branch, confidence: a.confidence, folder: a.folder, leaveAlone: a.leaveAlone) }; byName += group.count }
+                else { todo += group.map(\.unit) }
+            }
+            ScanLog.batch("names \(start / size + 1)", size: part.reduce(0) { $0 + $1.count }, seconds: Date().timeIntervalSince(t0), images: 0, waited: 0, speed: ai.lastSpeed)
+            memory.save(soon: true)
+            progress = Double(done) / Double(max(units.count, 1))
         }
         let backup = ai.kind != .qwen && ai.ollamaOnly == nil
         // the rules or classes changed: ask again about what it remembers, without opening the files
@@ -225,27 +274,29 @@ final class Organizer: ObservableObject {
             done += part.count
             progress = Double(done) / Double(max(units.count, 1))
         }
-        // 2. look-alike photos and numbered series become one set each
+        // 3. the rest is opened. Look-alike photos and numbered series become one set each
         current = "Grouping look-alike files…"
         let todoList = todo
         let work = await Task.detached { Clusterer.group(todoList) }.value
-        // 3. batches: up to 6 documents or 3 pictures per AI request; the next batch is read while the AI works
+        // batches: up to 6 documents or 3 pictures per AI request; the next two batches are read while the AI works
         let batches = Self.makeBatches(work)
-        ScanLog.start(folder: folder, items: units.count, batches: batches.count, model: ai.choice.label)
-        ScanLog.note("\(known) remembered or known by type (\(resort.count) asked again for new rules), \(todo.count) to read, \(work.count) after grouping look-alikes")
-        var nextPrep: Task<[Prepared], Never>? = batches.first.map { b in Task { await Self.prepareAll(b, root: folder) } }
+        ScanLog.note("\(known) remembered or known by type (\(resort.count) asked again for new rules), \(clear) clear from the name, "
+            + "\(byName) sorted by the AI from the name (\(groups.count) different names), \(todo.count) opened, \(work.count) after grouping look-alikes, \(batches.count) batches")
+        var ahead: [Task<[Prepared], Never>] = []
+        defer { ahead.forEach { $0.cancel() } }
         for (bi, batch) in batches.enumerated() {
             if Task.isCancelled { break }
-            let prepared = await nextPrep?.value ?? []
-            if bi + 1 < batches.count {
-                let nb = batches[bi + 1]
-                nextPrep = Task { await Self.prepareAll(nb, root: folder) }
+            let start = Date()
+            while ahead.count < 3 && bi + ahead.count < batches.count {
+                let b = batches[bi + ahead.count]
+                ahead.append(Task { await Self.prepareAll(b, root: folder) })
             }
+            let prepared = await ahead.removeFirst().value
             current = batch.map { $0[0].url.lastPathComponent + ($0.count > 1 ? " (+\($0.count - 1) like it)" : "") }.joined(separator: ", ")
             let t0 = Date()
             let got = await askBatch(prepared, courses: courseList, rules: ruleList)
-            ScanLog.batch(bi, size: batch.reduce(0) { $0 + $1.count }, seconds: Date().timeIntervalSince(t0),
-                          images: prepared.filter { $0.image != nil }.count)
+            ScanLog.batch("batch \(bi + 1)", size: batch.reduce(0) { $0 + $1.count }, seconds: Date().timeIntervalSince(t0),
+                          images: prepared.filter { $0.image != nil }.count, waited: t0.timeIntervalSince(start), speed: ai.lastSpeed)
             for (k, p) in prepared.enumerated() {
                 let base = got[k] ?? AIAnswer()      // no answer: confidence 0, so it is flagged in the review and asked again next time
                 for (mi, m) in p.members.enumerated() {
@@ -273,7 +324,8 @@ final class Organizer: ObservableObject {
             }
             answers = picked
         }
-        plan = Planner.build(root: folder, answers: answers, courses: courseList, rules: ruleList, into: request?.into)
+        let final = answers
+        plan = await Task.detached { Planner.build(root: folder, answers: final, courses: courseList, rules: ruleList, into: request?.into) }.value
         progress = 1; current = ""
         if !plan.isEmpty { phase = .review; return }
         phase = .done(request == nil ? "Nothing to organize here. It's already tidy."
@@ -283,7 +335,7 @@ final class Organizer: ObservableObject {
     /// Settles every category at once (see Sorter), so the same kind of file always goes to the same place.
     private func settle(_ answers: [(OrgUnit, AIAnswer, Date)], courses: [String], rules: [String]) async -> [(OrgUnit, AIAnswer, Date)] {
         /// A class counts as School here. nil: there is nothing to decide.
-        func item(_ a: AIAnswer, was: String, isFolder: Bool, hint: String, type: String) -> Sorter.Item? {
+        @Sendable func item(_ a: AIAnswer, was: String, isFolder: Bool, hint: String, type: String) -> Sorter.Item? {
             let pick = a.confidence < 0.35 ? "" : Planner.branchName(a.branch, courses: courses, rules: rules)
             if a.chosen == nil {
                 if a.branch.isEmpty && ["Apps", "Zips", "Music"].contains(type) { return nil }      // the type says enough
@@ -294,16 +346,21 @@ final class Organizer: ObservableObject {
             return Sorter.Item(name: stem + " " + a.title, stem: stem, text: hint, type: type, pick: Planner.matchCourse(pick, courses) != nil ? "School" : pick, chosen: chosen)
         }
         var out = answers, index: [Int] = [], items: [Sorter.Item] = [], here = Set<String>()
+        let found = answers.map { memory.find($0.0.url, isFolder: $0.0.isFolder) }
+        for (u, _, _) in answers { here.insert(u.url.path) }
+        let others = memory.all.filter { !here.contains($0.path) }
+        // asking macOS about thousands of files takes a moment, so the window doesn't wait for it
+        let (types, known) = await Task.detached {
+            (answers.parallel { Taxonomy.typeName(for: $0.0) }, others.parallel { e in
+                item(e.named(e.answer), was: e.was, isFolder: e.stamp.contains("folder-"), hint: e.hint, type: Taxonomy.typeName(for: OrgUnit(url: URL(fileURLWithPath: e.path), kind: .file)))
+            }.compactMap { $0 })
+        }.value
         for (i, (u, a, _)) in answers.enumerated() {
-            here.insert(u.url.path)
-            let e = memory.find(u.url, isFolder: u.isFolder)
+            let e = found[i]
             out[i].1 = e?.named(a) ?? a
-            if let x = item(out[i].1, was: e?.was ?? u.url.lastPathComponent, isFolder: u.isFolder, hint: e?.hint ?? "", type: Taxonomy.typeName(for: u)) {
+            if let x = item(out[i].1, was: e?.was ?? u.url.lastPathComponent, isFolder: u.isFolder, hint: e?.hint ?? "", type: types[i]) {
                 index.append(i); items.append(x)
             }
-        }
-        let known = memory.all.filter { !here.contains($0.path) }.compactMap { e in
-            item(e.named(e.answer), was: e.was, isFolder: e.stamp.contains("folder-"), hint: e.hint, type: Taxonomy.typeName(for: OrgUnit(url: URL(fileURLWithPath: e.path), kind: .file)))
         }
         let list = items
         let verdicts = await Task.detached { Sorter.sort(list, known: known) }.value
@@ -345,7 +402,7 @@ final class Organizer: ObservableObject {
     private func pick(_ r: Request, from answers: [(OrgUnit, AIAnswer, Date)], courses: [String]) async -> [(OrgUnit, AIAnswer, Date)]? {
         func branch(_ a: AIAnswer) -> String { Planner.branchName(a.branch, courses: courses, rules: []) }
         // "my school stuff" is just a category, so there is nothing to ask
-        if let b = Taxonomy.branches.first(where: { Planner.normalize($0.name) == Planner.normalize(r.about) })?.name {
+        if let b = r.category {
             return answers.filter { let x = branch($0.1); return x == b || (b == "School" && Planner.matchCourse(x, courses) != nil) }
         }
         guard !answers.isEmpty else { return [] }
@@ -399,6 +456,38 @@ final class Organizer: ObservableObject {
         let image: CGImage?
         let imageText: String
         var hint = ""            // the few words that are remembered
+    }
+
+    /// A new file with a good name.
+    struct Named {
+        let unit: OrgUnit
+        let title: String
+        let site: String            // where it was downloaded from
+        let branch: String?         // nil if the name alone doesn't settle it
+        let line: String            // what the AI gets
+        let pattern: String
+
+        /// nil if its name says too little, so it has to be opened.
+        init?(_ u: OrgUnit) {
+            let stem = Rules.baseStem(u.url)
+            guard u.kind == .file, Names.isClear(stem) else { return nil }
+            unit = u
+            title = Names.title(stem)
+            site = URL(string: Rules.downloadedFrom(u.url).components(separatedBy: ", ")[0])?.host ?? ""
+            let type = Taxonomy.typeName(for: u)
+            branch = Sorter.clear(.init(name: Names.plain(stem), stem: stem, text: site, type: type, pick: ""))?.branch
+            line = "\(type): \(title) (from the folder \(u.url.deletingLastPathComponent().lastPathComponent)\(site.isEmpty ? "" : ", downloaded from \(site)"))"
+            pattern = Names.pattern(line)
+        }
+    }
+
+    /// What the AI gets about a file with a good name when there are rules.
+    nonisolated static func unopened(_ n: Named, root: URL) -> Prepared {
+        let u = n.unit, date = Self.date(of: u)
+        var d = "A FILE. Name: \(u.url.lastPathComponent). Now at: \(u.url.path.replacingOccurrences(of: root.path + "/", with: "")). Type: \(Rules.kind(u.url)). Date: \(Rules.dayString(date))."
+        if !n.site.isEmpty { d += " Downloaded from: \(n.site)." }
+        d += "\n(It wasn't opened. If the name isn't enough to tell what it is, use a confidence below 0.5.)"
+        return Prepared(members: [u], date: date, text: d, image: nil, imageText: "")
     }
 
     /// What the AI gets about a file the app already knows. Nothing is opened.
@@ -479,6 +568,14 @@ final class Organizer: ObservableObject {
         return Prepared(members: members, date: date, text: desc, image: image, imageText: imageText, hint: hint)
     }
 
+    /// The category for each name the AI is sure about.
+    private func askNames(_ lines: [String], courses: [String]) async -> [Int: String] {
+        guard let s = try? await ai.ask(Names.prompt(lines, courses: courses, lessons: lessons), images: [],
+                                        instructions: Names.instructions, maxTokens: 40 + 16 * lines.count) else { return [:] }
+        ScanLog.raw(s)
+        return Names.parse(s, count: lines.count, courses: courses)
+    }
+
     /// One AI request for the whole batch; falls back to one item at a time if the answer can't be read.
     private func askBatch(_ items: [Prepared], courses: [String], rules: [String]) async -> [Int: AIAnswer] {
         guard !items.isEmpty else { return [:] }
@@ -522,11 +619,20 @@ final class Organizer: ObservableObject {
 
     // MARK: - Apply (the only step that changes files)
 
-    func apply() {
+    /// The files move in the background, so the window keeps working.
+    func apply() async {
         phase = .applying
+        progress = 0
         for p in plan where p.include && p.newName != p.suggested && !p.newStem.isEmpty { memory.rename(p.source, p.newStem) }
         for p in plan { if let c = p.chosen { memory.choose(p.source, c) } }
-        guard let (result, log) = try? Applier.run(plan: plan.filter { $0.include }, root: root, openLog: { try MoveLog(file: $0, in: Self.dataDir) }) else {
+        let (list, folder, dir) = (plan.filter(\.include), root, Self.dataDir)
+        let step = max(list.count / 100, 1)
+        let moved = await Task.detached {
+            try? Applier.run(plan: list, root: folder, openLog: { try MoveLog(file: $0, in: dir) }, tell: { n in
+                if n % step == 0 { Task { @MainActor in self.progress = Double(n) / Double(list.count) } }
+            })
+        }.value
+        guard let (result, log) = moved else {
             phase = .done("Nothing was moved, because the undo record couldn't be saved. Check that your disk isn't full.")
             return
         }
@@ -624,13 +730,14 @@ enum ScanLog {
         if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(Data((s + "\n").utf8)); try? h.close() }
     }
 
-    static func start(folder: URL, items: Int, batches: Int, model: String) {
+    static func start(folder: URL, items: Int, model: String) {
         started = Date()
-        write("=== \(Date()) \(folder.path): \(items) items in \(batches) batches, \(model)", reset: true)
+        write("=== \(Date()) \(folder.path): \(items) items, \(model)", reset: true)
     }
-    static func batch(_ i: Int, size: Int, seconds: Double, images: Int) {
-        write(String(format: "batch %d: %d items (%d pictures) in %.1fs = %.1fs/item, total %.0fs", i + 1, size, images, seconds,
-                     seconds / Double(max(size, 1)), Date().timeIntervalSince(started)))
+    /// `waited` is how long the AI had nothing to do because the files were still being read.
+    static func batch(_ name: String, size: Int, seconds: Double, images: Int, waited: Double, speed: String) {
+        write(String(format: "%@: %d items (%d pictures) in %.1fs = %.2fs/item, waited %.1fs for reading, total %.0fs. %@", name, size, images, seconds,
+                     seconds / Double(max(size, 1)), waited, Date().timeIntervalSince(started), speed))
     }
     static func note(_ s: String) { write("   " + s) }
     static func raw(_ s: String) { write("   AI: " + String(s.prefix(600)).replacingOccurrences(of: "\n", with: " ")) }

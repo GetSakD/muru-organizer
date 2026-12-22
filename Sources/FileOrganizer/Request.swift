@@ -33,6 +33,9 @@ struct Request {
 
     var isEmpty: Bool { place == nil && types.isEmpty && notTypes.isEmpty && dates == nil && about.isEmpty && into == nil }
 
+    /// "my school stuff" is just a category.
+    var category: String? { Taxonomy.branches.first { Planner.normalize($0.name) == Planner.normalize(about) }?.name }
+
     /// Shown on screen, so a misunderstanding is easy to spot.
     func summary(in folder: String) -> String {
         var s = types.isEmpty ? "Everything" : types.sorted().joined(separator: " and ")

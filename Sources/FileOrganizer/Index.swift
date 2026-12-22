@@ -61,23 +61,26 @@ enum Clusterer {
         let byFolder = Dictionary(grouping: images, by: { $0.url.deletingLastPathComponent().path })
         var out: [[OrgUnit]] = []
         for (_, list) in byFolder {
-            let timed = list.map { ($0, Spotlight.captureTime($0.url)) }.sorted { $0.1 < $1.1 }
+            // looking at the pictures takes the time, so that happens on every core
+            let timed = list.parallel { ($0, Spotlight.captureTime($0.url), featurePrint($0.url)) }.sorted { $0.1 < $1.1 }
             var current: [OrgUnit] = []
             var lastTime = Date.distantPast
-            var lastPrint: VNFeaturePrintObservation?
-            for (u, t) in timed {
-                let fp = featurePrint(u.url)
+            var prints: [VNFeaturePrintObservation] = []         // of the last few, because people switch between two views
+            for (u, t, fp) in timed {
                 var same = !current.isEmpty && t.timeIntervalSince(lastTime) < 20 * 60 && current.count < 60
-                if same, let a = fp, let b = lastPrint {
-                    var d: Float = 0
-                    if (try? a.computeDistance(&d, to: b)) != nil { same = d < 0.65 }
+                if same, let fp, !prints.isEmpty {
+                    same = prints.contains { p in
+                        var d: Float = 0
+                        return (try? fp.computeDistance(&d, to: p)) != nil && d < 0.65
+                    }
                 }
                 if same { current.append(u) } else {
+                    prints = []
                     if !current.isEmpty { out.append(current) }
                     current = [u]
                 }
                 lastTime = t
-                lastPrint = fp ?? lastPrint
+                if let fp { prints = (prints + [fp]).suffix(4) }
             }
             if !current.isEmpty { out.append(current) }
         }

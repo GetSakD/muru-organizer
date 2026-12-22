@@ -134,7 +134,7 @@ enum Applier {
     struct Result { var record: RunRecord; var moved = 0; var failed = 0 }
 
     /// Moves nothing if the undo log can't be written. Call `log.finish()` once the record is saved.
-    static func run(plan: [PlanItem], root: URL, openLog: (String) throws -> MoveLog) throws -> (Result, MoveLog) {
+    static func run(plan: [PlanItem], root: URL, openLog: (String) throws -> MoveLog, tell: (Int) -> Void = { _ in }) throws -> (Result, MoveLog) {
         let fm = FileManager.default
         var rec = RunRecord(file: "\(Int(Date().timeIntervalSince1970)).json", date: Date(), folder: root.path,
                             moves: [], createdFolders: [], undone: false)
@@ -142,7 +142,8 @@ enum Applier {
         var res = Result(record: rec)
         var touchedParents = Set<String>()
 
-        for item in plan {
+        for (n, item) in plan.enumerated() {
+            tell(n)
             let src = item.source
             guard fm.fileExists(atPath: src.path) else { res.failed += 1; continue }
             // keep the original extension no matter what was typed

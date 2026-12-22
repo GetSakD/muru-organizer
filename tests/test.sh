@@ -101,14 +101,24 @@ age; clean; has "PDFs/Money/Chase Bank Statement 2026-12-01 4.pdf"; [ "$(ls "$T/
 
 echo "== clear signs beat the AI, versions stay together, and dragging a file to another category teaches it"
 fresh; cd "$T/d"
-echo "the AI says Personal" | tee "CHEM 142 Worksheet 3.txt" "W-2 Wages 2025.txt" "Resume.txt" "Rocket Notes.txt" >/dev/null
+echo "the AI says Personal" | tee "CHEM 142 Worksheet 3.txt" "W-2 Wages 2025.txt" "Resume Summer Camp.txt" "Rocket Notes.txt" >/dev/null
 cd - >/dev/null; age; clean
-has "Documents/School/CHEM 142 Worksheet 3 2026-12-01.txt"; has "Documents/Money/W-2 Wages 2025 2026-12-01.txt"; has "Documents/Work/Resume 2026-12-01.txt"
+has "Documents/School/CHEM 142 Worksheet 3 2026-12-01.txt"; has "Documents/Money/W-2 Wages 2025 2026-12-01.txt"; has "Documents/Work/Resume Summer Camp 2026-12-01.txt"
 has "Documents/Personal/Rocket Notes 2026-12-01.txt"
 mkdir -p "$T/d/Documents/Projects"; mv "$T/d/Documents/Personal/Rocket Notes 2026-12-01.txt" "$T/d/Documents/Projects/"
 echo "more" > "$T/d/Rocket Notes (2).txt"; echo "even more" > "$T/d/Rocket Notes final.txt"; touch -t 202612010900 "$T/d/"Rocket*; clean
-has "Documents/Projects/Rocket Notes 2 2026-12-01.txt"; has "Documents/Projects/Rocket Notes Final 2026-12-01.txt"
+has "Documents/Projects/Rocket Notes 2026-12-01 2.txt"; has "Documents/Projects/Rocket Notes Final 2026-12-01.txt"
 clean --redo | grep "already tidy"; clean --ask "organize the documents" | grep "already in the right place"
+
+echo "== a file with a good name isn't opened, unless the name isn't enough"
+fresh; cd "$T/d"
+echo "Chase statement" | tee "Biology Lecture Notes.txt" "Garden Party Guests.txt" "Secret Plan Alpha.txt" "Water Bill March 4821734.txt" "scan0001.txt" >/dev/null
+for i in 1 2 3 4; do echo "Chase statement $i" > "Garden Walk $i.txt"; done
+cd - >/dev/null; age; : > "$ASKED"; clean
+has "Documents/School/Biology Lecture Notes 2026-12-01.txt"; has "Documents/Personal/Garden Party Guests 2026-12-01.txt"; has "Documents/Personal/Garden Walk 3 2026-12-01.txt"
+has "Documents/Money/Secret Plan Alpha 2026-12-01.txt"
+got="$(asked)"; [ "$got" = "Secret Plan Alpha.txt,Water Bill March 4821734.txt,name of Documents: Garden Party Guests,name of Documents: Garden Walk 1,name of Documents: Secret Plan Alpha,scan0001.txt" ] || { echo "asked about: $got"; exit 1; }
+"$BIN" --undo; clean --ask "put bank statements in a folder called Taxes" >/dev/null; asked | grep -q "Garden Party Guests.txt" || { echo "it didn't look inside"; exit 1; }
 
 echo "== downloads with the same empty name are read one by one"
 fresh; for i in 1 2 3 4; do echo "nothing special $i" > "$T/d/download ($i).txt"; done; echo "Chase statement" > "$T/d/download (3).txt"; age

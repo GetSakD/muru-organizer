@@ -158,10 +158,11 @@ enum Rules {
         return "\(t) \(dayString(date))" + (ext.isEmpty ? "" : ".\(ext)")
     }
 
-    static func dayString(_ d: Date) -> String {
+    private static let day: DateFormatter = {
         let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; f.locale = Locale(identifier: "en_US_POSIX")
-        return f.string(from: d)
-    }
+        return f
+    }()
+    static func dayString(_ d: Date) -> String { day.string(from: d) }
 
     // MARK: kinds
 
@@ -246,6 +247,20 @@ enum Rules {
             n += 1
         }
         return target
+    }
+}
+
+// MARK: - every core at once
+
+extension Array {
+    /// Like `map`, but spread over all processor cores. For work that takes long enough per item to be worth it.
+    func parallel<T>(_ work: (Element) -> T) -> [T] {
+        var out = [T?](repeating: nil, count: count)
+        out.withUnsafeMutableBufferPointer { buffer in
+            nonisolated(unsafe) let to = buffer, work = work
+            DispatchQueue.concurrentPerform(iterations: count) { to[$0] = work(self[$0]) }
+        }
+        return out.map { $0! }
     }
 }
 

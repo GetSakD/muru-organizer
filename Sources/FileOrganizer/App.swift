@@ -143,7 +143,7 @@ struct CleanUpView: View {
             case .idle: start
             case .scanning: scanning
             case .review: ReviewView(rootName: org.place.name)
-            case .applying: ProgressView("Moving files and coloring folders…").frame(maxWidth: .infinity, maxHeight: .infinity)
+            case .applying: ProgressView("Moving files and coloring folders…", value: org.progress).frame(maxWidth: 360).frame(maxWidth: .infinity, maxHeight: .infinity)
             case .done(let msg): done(msg)
             }
         }
@@ -373,7 +373,7 @@ struct ReviewView: View {
                 Button("Cancel", role: .cancel) { org.reset() }
                 Spacer()
                 Text("Nothing is deleted. Undo anytime in History.").foregroundStyle(.secondary).font(.callout)
-                Button { org.apply() } label: { Text("Apply \(count) Change\(count == 1 ? "" : "s")").padding(.horizontal, 10) }
+                Button { Task { await org.apply() } } label: { Text("Apply \(count) Change\(count == 1 ? "" : "s")").padding(.horizontal, 10) }
                     .buttonStyle(.borderedProminent).controlSize(.large).disabled(count == 0).keyboardShortcut(.defaultAction)
             }
             .padding()

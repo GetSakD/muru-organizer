@@ -82,7 +82,7 @@ enum Main {
         for p in org.plan {
             print("\(p.source.path.dropFirst(folder.path.count + 1))  ->  \(p.destDir.path.dropFirst(folder.path.count + 1))/\(p.newName)\(p.unsure ? "  (not sure)" : "")")
         }
-        if args[0] == "--clean", !org.plan.isEmpty { org.apply() }
+        if args[0] == "--clean", !org.plan.isEmpty { await org.apply() }
         if case .done(let msg) = org.phase { print(msg) }
     }
 }

@@ -118,7 +118,7 @@ final class Dialog {
         if case .review = org.phase { reviewing = true }
 
         switch asked {
-        case .apply where reviewing && Self.isYes(t): return Answer(say: apply())
+        case .apply where reviewing && Self.isYes(t): return Answer(say: await apply())
         case .undo(let file) where Self.isYes(t):
             guard let run = org.record(file), !run.undone else { return Answer(say: "That's already back where it was.") }
             let r = org.undo(run)
@@ -142,7 +142,7 @@ final class Dialog {
         }
 
         if reviewing {
-            if Self.isApply(t) { return Answer(say: apply()) }
+            if Self.isApply(t) { return Answer(say: await apply()) }
             if Rx.has("(?i)\\b(cancel|never ?mind|forget it|drop (?:it|that|the plan))\\b", t), Self.isNo(t) {
                 org.reset()
                 return Answer(say: "Okay, I dropped the plan. Nothing was moved.")
@@ -175,10 +175,10 @@ final class Dialog {
 
     // MARK: doing it
 
-    private func apply() -> String {
+    private func apply() async -> String {
         let n = org.plan.filter(\.include).count
         guard n > 0 else { return "Everything in the plan is unticked, so there is nothing to move." }
-        org.apply()
+        await org.apply()
         if case .done(let msg) = org.phase { return msg + (org.lastRun != nil ? " Say undo if you want it all back." : "") }
         return "Done."
     }

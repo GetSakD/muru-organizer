@@ -46,6 +46,7 @@ final class AIEngine: ObservableObject {
     @Published private(set) var downloadProgress: Double?     // 0…1 while the model downloads
     @Published var choice = QwenChoice.saved()
 
+    private(set) var lastSpeed = ""         // how long the last answer took, for the scan log
     private var container: ModelContainer?
     private var loading = false
 
@@ -104,6 +105,7 @@ final class AIEngine: ObservableObject {
 
     /// Ask the AI. Pictures go to Qwen directly; other engines only get the text.
     func ask(_ prompt: String, images: [CGImage], instructions: String = Prompt.instructions, maxTokens: Int? = nil) async throws -> String {
+        lastSpeed = ""
         switch kind {
         case .qwen:
             guard let container else { throw err("Model not loaded") }
@@ -114,8 +116,13 @@ final class AIEngine: ObservableObject {
                 processing: .init(resize: CGSize(width: 448, height: 448)),
                 additionalContext: ["enable_thinking": false]
             )
-            let out = try await session.respond(to: prompt, images: images.map { UserInput.Image.ciImage(CIImage(cgImage: $0)) },
-                                                videos: [], audios: [])
+            var out = ""
+            for try await g in session.streamDetails(to: prompt, images: images.map { UserInput.Image.ciImage(CIImage(cgImage: $0)) }, videos: [], audios: []) {
+                if let s = g.chunk { out += s }
+                if let i = g.info {
+                    lastSpeed = String(format: "read %d tokens in %.1fs, wrote %d in %.1fs", i.promptTokenCount, i.promptTime, i.generationTokenCount, i.generateTime)
+                }
+            }
             return Self.stripThinking(out)
         case .apple:
             #if canImport(FoundationModels)
@@ -209,9 +216,8 @@ enum Prompt {
 
     nonisolated(unsafe) static var lastBatchSize = 1
 
-    /// `lessons` are categories the person corrected: "Rent Receipt May goes in Personal".
-    static func buildBatch(items: [String], courses: [String], rules: [String], lessons: [String] = []) -> String {
-        lastBatchSize = items.count
+    /// The categories and what goes in each. `lessons` are categories the person corrected: "Rent Receipt May goes in Personal".
+    static func categories(courses: [String], lessons: [String]) -> String {
         var p = "Branches (name: what goes there):\n" + Taxonomy.branches.map { "- \($0.name): \($0.hint)" }.joined(separator: "\n")
         if !courses.isEmpty {
             p += "\n" + courses.map { "- \($0): only things from this exact class. Work from any other class goes in School" }.joined(separator: "\n")
@@ -220,28 +226,44 @@ enum Prompt {
         if !lessons.isEmpty {
             p += "\n\nThe person corrected these before, so sort similar items the same way:\n" + lessons.map { "- \($0)" }.joined(separator: "\n")
         }
+        return p
+    }
+
+    static func buildBatch(items: [String], courses: [String], rules: [String], lessons: [String] = []) -> String {
+        lastBatchSize = items.count
+        var p = categories(courses: courses, lessons: lessons)
         if !rules.isEmpty {
             p += "\n\nThe person's own rules. They win over everything above, but only for items they are about:\n"
             p += rules.map { "- \($0)" }.joined(separator: "\n")
         }
         p += "\n\nItems to organize:\n\n" + items.joined(separator: "\n\n")
-        let extra = rules.isEmpty ? "" : ", \"folder\": \"folder name if one of the person's own rules asks for one for this item, else empty\", \"leave_alone\": false"
-        p += """
+        // every word the AI writes takes time, so the names of the fields are only spelled out when there are rules
+        if rules.isEmpty {
+            return p + """
+
+
+            Reply with ONLY a JSON array, one short list per item, in order: number, clear title (2 to 7 words, no date, no extension), one branch from the list, confidence from 0 to 1:
+            [[1, "clear title", "branch", 0.9]]
+            """
+        }
+        return p + """
 
 
         Reply with ONLY a JSON array, one object per item, in order:
-        [{"item": 1, "title": "clear title, 2 to 7 words, no date, no extension", "branch": "one branch from the list"\(extra), "confidence": 0.9}]
+        [{"item": 1, "title": "clear title, 2 to 7 words, no date, no extension", "branch": "one branch from the list", "folder": "folder name if one of the person's own rules asks for one for this item, else empty", "leave_alone": false, "confidence": 0.9}]
+        Set leave_alone to true only if one of the person's own rules says not to touch that item.
         """
-        if !rules.isEmpty { p += "\nSet leave_alone to true only if one of the person's own rules says not to touch that item." }
-        return p
     }
 
-    /// Parses `[{"item": 1, ...}, ...]` (or a single object) into answers keyed by 0-based item index.
+    /// Parses `[[1, "title", "branch", 0.9], ...]`, `[{"item": 1, ...}, ...]` or a single object into answers keyed by 0-based item index.
     static func parseBatch(_ text: String) -> [Int: AIAnswer] {
         var objs: [[String: Any]] = []
         if let s = text.firstIndex(of: "["), let e = text.lastIndex(of: "]"), s < e,
-           let arr = try? JSONSerialization.jsonObject(with: Data(text[s...e].utf8)) as? [[String: Any]] {
-            objs = arr
+           let arr = try? JSONSerialization.jsonObject(with: Data(text[s...e].utf8)) as? [Any] {
+            let lists = arr.first is [Any] ? arr : arr.first is [String: Any] ? [] : [arr]          // one item may come without the outer brackets
+            objs = arr.compactMap { $0 as? [String: Any] } + lists.compactMap { $0 as? [Any] }.filter { $0.count >= 3 }.map { l in
+                ["item": l[0], "title": l[1], "branch": l[2], "confidence": l.count > 3 ? l[3] : 0.5]
+            }
         } else if let s = text.firstIndex(of: "{"), let e = text.lastIndex(of: "}"), s < e,
                   let o = try? JSONSerialization.jsonObject(with: Data(text[s...e].utf8)) as? [String: Any] {
             objs = [o]

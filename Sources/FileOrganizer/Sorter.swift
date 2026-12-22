@@ -56,6 +56,7 @@ enum Sorter {
              "affidavit", "immigrant", "naturalization", "consulate", "embassy"),
         sign("Personal", 4, "proof of delivery", "shipping label", "delivery confirmation", "boarding pass", "itinerary", "(?:blood|lab) (?:tests?|results)", "car title", "hotel reservation", "infraction", "municipal court",
              "traffic (?:ticket|citation)", "lease", "prescription", "vaccin(?:e|ation)", "immuni[sz]ation", "medical records?", "id card", "vehicle registration", "carpool"),
+        sign("Personal", 3, "application (?:receipt|confirmation)"),
         sign("Personal", 2, "birthday", "bday", "wedding", "family", "graduation", "anniversary", "vacation", "wallpaper", "signature", "nutrition", "recipe", "visa", "patient", "flight", "trip"),
         sign("Projects", 4, "pitch deck", "wire ?frames?", "mock ?ups?", "prototype", "app (?:icon|plan)", "logo", "3d (?:prints?|printable|models?|design)", "stl", "gcode", "keychain",
              "read ?me", "(?:cover|interior) draft", "colou?r ?grade", "photo ?shoot", "portrait shoot", "costume shoot", "storyboard", "business plan", "landing page"),
@@ -114,6 +115,13 @@ enum Sorter {
         return v
     }
 
+    /// The category when the name and the site alone leave no doubt, so nobody has to be asked.
+    static func clear(_ item: Item) -> Verdict? {
+        let v = ownVotes(item)
+        guard let b = v.best, b.lead >= sure else { return nil }
+        return Verdict(branch: b.branch, why: v.why[b.branch]!.1)
+    }
+
     // MARK: 4. similar files
 
     /// Words that say something about a file. Words that half of the files share are left out later.
@@ -141,7 +149,7 @@ enum Sorter {
     /// One verdict per item. `known` are files from other folders that help to compare.
     static func sort(_ items: [Item], known: [Item] = []) -> [Verdict] {
         let all = items + known
-        var votes = all.map(ownVotes)
+        var votes = all.parallel(ownVotes)
         func first(_ i: Int) -> (branch: String, trust: Double)? {
             if let c = all[i].chosen { return names.contains(c) ? (c, 3) : nil }
             return votes[i].best.map { ($0.branch, $0.lead >= sure ? 1 : 0.4) }
@@ -150,7 +158,7 @@ enum Sorter {
         let clear = votes.map { ($0.best?.lead ?? 0) >= sure }        // no need to look at other files
 
         // the 8 most similar files vote too
-        let bags = all.map(words)
+        let bags = all.parallel(words)
         var files: [String: [Int]] = [:]
         for (i, b) in bags.enumerated() where start[i] != nil { for w in b { files[w, default: []].append(i) } }
         let most = max(8, all.count / 6)

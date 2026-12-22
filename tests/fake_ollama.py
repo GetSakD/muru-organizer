@@ -53,12 +53,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
             hits = [int(n) for n, line in re.findall(r"^(\d+)\. (.+)$", prompt, re.M) if all(w.rstrip("s") in line.lower() for w in about)]
             self.send({"response": f"Sure! {hits}"})
             return
+        if "\nFiles:\n" in prompt:                    # only names: nothing was opened
+            names = re.findall(r"^(\d+)\. (.+?) \(from the folder", prompt.partition("\nFiles:\n")[2], re.M)
+            with open(os.environ["ASKED"], "a") as f:
+                f.write("".join(f"name of {n}\n" for _, n in names))
+            self.send({"response": "\n".join(f"{i} " + ("?" if "Secret" in n else "Personal") for i, n in names)})
+            return
         rules, _, rest = prompt.partition("Items to organize:")
         rules = rules.partition("own rules.")[2]
         with open(os.environ["ASKED"], "a") as f:
             f.write("".join(n + "\n" for n in re.findall(r"Name: (.+?)\. Now at", rest)))
         items = re.split(r"### Item (\d+)\n", rest)[1:]
-        self.send({"response": json.dumps([answer(int(n), t, rules) for n, t in zip(items[::2], items[1::2])])})
+        out = [answer(int(n), t, rules) for n, t in zip(items[::2], items[1::2])]
+        if '"item"' not in prompt:                     # without rules it wants short lists
+            out = [[a["item"], a["title"], a["branch"], a["confidence"]] for a in out]
+        self.send({"response": json.dumps(out)})
 
     def log_message(self, *args):
         pass

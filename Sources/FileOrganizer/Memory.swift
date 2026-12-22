@@ -16,6 +16,7 @@ final class Memory {
         var backup: Bool                    // answered by a stand-in AI because Qwen wasn't ready
         var typed: String? = nil            // a name the person typed in the review
         var chosen: String? = nil           // a category the person chose in the review
+        var unopened: Bool? = nil           // sorted by its name alone, so nothing is known about what's inside
         var answer: AIAnswer                // the newest answer
         var sorted: [String: AIAnswer]      // answers by the rules and classes they were given for
 
@@ -56,7 +57,7 @@ final class Memory {
         return nil
     }
 
-    func store(_ u: URL, isFolder: Bool, _ a: AIAnswer, rules: String, hint: String = "", backup: Bool = false) {
+    func store(_ u: URL, isFolder: Bool, _ a: AIAnswer, rules: String, hint: String = "", backup: Bool = false, unopened: Bool? = nil) {
         let stamp = Self.stamp(u, isFolder: isFolder)
         if let id = byPath[u.path], var e = entries[id], e.stamp == stamp {
             if e.sorted.count > 10 { e.sorted = [:] }      // rules that were tried once and dropped
@@ -64,9 +65,10 @@ final class Memory {
             e.sorted[rules] = a
             e.backup = backup
             if !hint.isEmpty { e.hint = hint }
+            e.unopened = unopened
             entries[id] = e
         } else {
-            var new = Entry(path: u.path, stamp: stamp, was: u.lastPathComponent, hint: hint, backup: backup, answer: a, sorted: [rules: a])
+            var new = Entry(path: u.path, stamp: stamp, was: u.lastPathComponent, hint: hint, backup: backup, unopened: unopened, answer: a, sorted: [rules: a])
             if let old = byPath[u.path], let e = entries.removeValue(forKey: old), e.stamp == Self.forgotten + stamp {
                 (new.was, new.typed, new.chosen) = (e.was, e.typed, e.chosen)
             }
