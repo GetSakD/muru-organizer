@@ -726,6 +726,8 @@ struct RunDetailView: View {
 
 struct SettingsView: View {
     @EnvironmentObject var org: Organizer
+    /// Only people who listed classes in an older version still see them. Read once, so emptying the box doesn't hide it mid-edit.
+    @State private var hadClasses = !(UserDefaults.standard.string(forKey: "courses") ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     @EnvironmentObject var ai: AIEngine
     @EnvironmentObject var updater: Updater
 
@@ -773,10 +775,12 @@ struct SettingsView: View {
                 Text("While the app is open and your Mac is plugged in with the lid open, it looks for new files in folders you organized before and works out their names and categories. Nothing moves until you say so.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Section {
-                TextEditor(text: $org.coursesText).font(.body.monospaced()).frame(minHeight: 110)
-            } header: { Text("Your classes (one per line)") } footer: {
-                Text("Each class gets its own branch, for example PDFs › CSS 142 Computer Programming. Add new classes each term.")
+            if hadClasses {
+                Section {
+                    TextEditor(text: $org.coursesText).font(.body.monospaced()).frame(minHeight: 110)
+                } header: { Text("Your classes (one per line)") } footer: {
+                    Text("Each class gets its own folder.")
+                }
             }
             Section("The folders") {
                 ForEach(Taxonomy.types) { t in
@@ -786,7 +790,7 @@ struct SettingsView: View {
                         Text(t.hint).font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                Text("Inside each one: " + Taxonomy.branches.map(\.name).joined(separator: ", ") + ", or one of your classes. A folder is only made when something goes in it.")
+                Text("Inside each one: " + Taxonomy.branches.map(\.name).joined(separator: ", ") + ". A folder is only made when something goes in it.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }

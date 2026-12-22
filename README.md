@@ -62,7 +62,7 @@ always put receipts in a folder called Taxes
 never touch zip files
 ```
 
-You can see and remove your rules in **Settings**. The AI reads them, so check the plan after adding one. You can also list your classes, and each one gets its own branch.
+You can see and remove your rules in **Settings**. The AI reads them, so check the plan after adding one.
 
 ### How it picks a category
 
