@@ -1,4 +1,5 @@
 import Foundation
+import IOKit.ps
 import AppKit
 import SwiftUI
 
@@ -132,7 +133,10 @@ final class Organizer: ObservableObject {
         memory = Memory(history: runs)
         history = runs
         remembered = memory.count
-        if prepareAI { Task { await ai.prepare() } }
+        if prepareAI {
+            Task { await ai.prepare() }
+            Task { await watchForNewFiles() }       // also while the window is closed
+        }
     }
 
     // MARK: - Scan
@@ -162,6 +166,69 @@ final class Organizer: ObservableObject {
         }
     }
 
+    // MARK: - Getting new files ready
+
+    /// New files are named and sorted in memory while the app is open, so a cleanup of them is quick. This never moves anything.
+    @Published var prepareAhead = UserDefaults.standard.object(forKey: "prepareAhead") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(prepareAhead, forKey: "prepareAhead")
+            if !prepareAhead { preparing?.cancel(); ready = [] }
+        }
+    }
+    struct Ready: Identifiable { let place: Place; let count: Int; var id: String { place.id } }
+    @Published private(set) var ready: [Ready] = []
+    private var preparing: Task<Void, Never>?
+    private var lastUsed = Date()
+
+    /// Looks for new files a minute after the app opens and then every 10 minutes.
+    func watchForNewFiles() async {
+        try? await Task.sleep(for: .seconds(60))
+        while !Task.isCancelled {
+            if prepareAhead && !isBusy && ai.kind == .qwen && Self.hasPowerToSpare && Date().timeIntervalSince(lastUsed) > 60 {
+                let t = Task { await prepareNewFiles() }
+                preparing = t
+                await t.value
+            }
+            try? await Task.sleep(for: .seconds(600))
+        }
+    }
+
+    /// The person is doing something, so the AI is theirs.
+    func stopPreparing() async {
+        lastUsed = Date()
+        preparing?.cancel()
+        await preparing?.value
+    }
+
+    /// Only folders that were organized before: macOS already lets the app in there, and the person wants them tidy.
+    private var tidyFolders: [URL] {
+        let all = Set(history.filter { !$0.undone }.prefix(20).map(\.folder)).filter { FileManager.default.fileExists(atPath: $0) }
+        return all.filter { f in !all.contains { f != $0 && f.hasPrefix($0 + "/") } }.sorted().map { URL(fileURLWithPath: $0) }
+    }
+
+    func prepareNewFiles() async {
+        var list: [Ready] = []
+        let open = openFolders, courseList = courses, ruleList = rules
+        for folder in tidyFolders {
+            let units = await Task.detached(priority: .background) { Inventory.scan(folder, openFolders: open).units }.value
+            if Task.isCancelled { return }
+            let got = await settle(await answer(units, in: folder, courses: courseList, rules: ruleList, inside: false, background: true), courses: courseList, rules: ruleList)
+            let n = await Task.detached { Planner.build(root: folder, answers: got, courses: courseList, rules: ruleList).count }.value
+            if Task.isCancelled { return }
+            if n > 0 { list.append(Ready(place: Place(folder), count: n)) }
+        }
+        ready = list
+        remembered = memory.count
+    }
+
+    /// Plugged in, cool, and not saving power.
+    nonisolated static var hasPowerToSpare: Bool {
+        let info = ProcessInfo.processInfo
+        guard !info.isLowPowerModeEnabled, info.thermalState == .nominal || info.thermalState == .fair else { return false }
+        guard let power = IOPSCopyPowerSourcesInfo()?.takeRetainedValue() else { return true }
+        return IOPSGetProvidingPowerSourceType(power)?.takeUnretainedValue() as String? != "Battery Power"
+    }
+
     /// Waits for the scan that is running.
     func scanDone() async { await scanTask?.value }
 
@@ -170,6 +237,7 @@ final class Organizer: ObservableObject {
         root = folder
         plan = []; progress = 0; found = 0; known = 0; byName = 0; minutesLeft = nil; current = ""
         phase = .scanning
+        await stopPreparing()
         let open = openFolders
         asked = request?.summary(in: folder.lastPathComponent) ?? ""; askProblem = ""
         let courseList = courses, ruleList = rules + extraRules
@@ -182,13 +250,40 @@ final class Organizer: ObservableObject {
         }.value
         found = units.count
         memory.learnFromFinder(in: folder)
+        // "the ones about my old job" needs to know what's inside
+        let inside = request.map { !$0.about.isEmpty && $0.category == nil } ?? false
+        var answers = await answer(units, in: folder, courses: courseList, rules: ruleList, inside: inside)
+        remembered = memory.count
+        if Task.isCancelled { phase = .idle; return }
+        answers = await settle(answers, courses: courseList, rules: ruleList)
+        if let request, !request.about.isEmpty {
+            guard let picked = await pick(request, from: answers, courses: courseList) else {
+                phase = Task.isCancelled ? .idle : .done("The AI couldn't tell which files you meant. Try again, or say it another way.")
+                return
+            }
+            answers = picked
+        }
+        let final = answers
+        plan = await Task.detached { Planner.build(root: folder, answers: final, courses: courseList, rules: ruleList, into: request?.into) }.value
+        progress = 1; current = ""
+        if !plan.isEmpty { phase = .review; return }
+        phase = .done(request == nil ? "Nothing to organize here. It's already tidy."
+                      : answers.isEmpty ? "I didn't find any files like that. I looked for: \(asked)." : "Those files are already in the right place.")
+    }
+
+    /// An answer for every item: remembered, from the name, or from looking inside. It remembers each one right away, so a
+    /// scan that is stopped loses nothing. In the background it shows nothing on screen.
+    private func answer(_ units: [OrgUnit], in folder: URL, courses courseList: [String], rules ruleList: [String], inside: Bool,
+                        background: Bool = false) async -> [(OrgUnit, AIAnswer, Date)] {
+        func show(_ change: () -> Void) { if !background { change() } }
+        var stopped: Bool { Task.isCancelled || (background && !Self.hasPowerToSpare) }
+        ScanLog.on = !background
+        defer { ScanLog.on = true }
         var answers: [(OrgUnit, AIAnswer, Date)] = []
 
         // 1. anything it remembers is sorted right away: no reading, no AI
         let key = Memory.digest((ruleList + ["|"] + courseList).joined(separator: "\n"))
         let standIn = ai.kind == .apple || ai.kind == .ollama
-        // "the ones about my old job" needs to know what's inside
-        let inside = request.map { !$0.about.isEmpty && $0.category == nil } ?? false
         let dates = await Task.detached { units.parallel(Self.date) }.value
         var todo: [OrgUnit] = [], resort: [(OrgUnit, Memory.Entry)] = []
         for (u, date) in zip(units, dates) {
@@ -202,9 +297,10 @@ final class Organizer: ObservableObject {
                 answers.append((u, entry?.named(quick) ?? quick, date))
             } else if let entry { resort.append((u, entry)) } else { todo.append(u) }
         }
-        known = units.count - todo.count
+        let knew = units.count - todo.count
+        show { known = knew }
         var done = answers.count
-        progress = Double(done) / Double(max(units.count, 1))
+        show { progress = Double(done) / Double(max(units.count, 1)) }
         ScanLog.start(folder: folder, items: units.count, model: ai.choice.label)
 
         // 2. files with a good name are sorted by it, without opening them. A clear sign ("invoice", "worksheet") settles it
@@ -216,29 +312,31 @@ final class Organizer: ObservableObject {
             let ids = Set(named.map(\.unit.id))
             todo.removeAll { ids.contains($0.id) }
         }
+        var unopened = 0
         func keep(_ n: Named, _ branch: String, confidence: Double, folder: String = "", leaveAlone: Bool = false) {
             let a = AIAnswer(title: n.title, branch: branch, folder: folder, leaveAlone: leaveAlone, confidence: confidence)
             memory.store(n.unit.url, isFolder: false, a, rules: key, hint: n.site, backup: ai.kind != .qwen && ai.ollamaOnly == nil && confidence < 1, unopened: true)
             answers.append((n.unit, a, Self.date(of: n.unit)))
             done += 1
-            byName += 1
+            unopened += 1
+            show { byName = unopened }
         }
         if ruleList.isEmpty {
             for n in named { if let b = n.branch { keep(n, b, confidence: 1) } else { ask.append(n) } }
         } else { ask = named }                  // a rule can be about any file, so the AI sees every name
         let clear = named.count - ask.count
-        progress = Double(done) / Double(max(units.count, 1))
+        show { progress = Double(done) / Double(max(units.count, 1)) }
 
         if !todo.isEmpty || !resort.isEmpty || !ask.isEmpty {
-            current = "Getting the AI ready…"
+            show { current = "Getting the AI ready…" }
             await ai.ready()
         }
         let groups = Dictionary(grouping: ask, by: \.pattern).values.sorted { $0[0].unit.url.path < $1[0].unit.url.path }
         let size = ruleList.isEmpty ? Names.batchSize : 12
         for start in stride(from: 0, to: groups.count, by: size) {
-            if Task.isCancelled { break }
+            if stopped { break }
             let part = Array(groups[start..<min(start + size, groups.count)])
-            current = "Sorting by name: " + part.prefix(3).map(\.[0].title).joined(separator: ", ") + "…"
+            show { current = "Sorting by name: " + part.prefix(3).map(\.[0].title).joined(separator: ", ") + "…" }
             let t0 = Date()
             var got: [Int: AIAnswer]
             if ruleList.isEmpty {
@@ -253,14 +351,14 @@ final class Organizer: ObservableObject {
             }
             ScanLog.batch("names \(start / size + 1)", size: part.reduce(0) { $0 + $1.count }, seconds: Date().timeIntervalSince(t0), images: 0, waited: 0, speed: ai.lastSpeed)
             memory.save(soon: true)
-            progress = Double(done) / Double(max(units.count, 1))
+            show { progress = Double(done) / Double(max(units.count, 1)) }
         }
         let backup = ai.kind != .qwen && ai.ollamaOnly == nil
         // the rules or classes changed: ask again about what it remembers, without opening the files
         for start in stride(from: 0, to: resort.count, by: 12) {
-            if Task.isCancelled { break }
+            if stopped { break }
             let part = Array(resort[start..<min(start + 12, resort.count)])
-            current = "Applying your rules to files it already knows…"
+            show { current = "Applying your rules to files it already knows…" }
             let got = await askBatch(part.map { Self.recall($0.0, $0.1, root: folder) }, courses: courseList, rules: ruleList)
             for (i, (u, e)) in part.enumerated() {
                 var a = e.answer
@@ -274,28 +372,28 @@ final class Organizer: ObservableObject {
             }
             memory.save(soon: true)
             done += part.count
-            progress = Double(done) / Double(max(units.count, 1))
+            show { progress = Double(done) / Double(max(units.count, 1)) }
         }
         // 3. the rest is opened. Look-alike photos and numbered series become one set each
-        current = "Grouping look-alike files…"
+        show { current = "Grouping look-alike files…" }
         let todoList = todo
         let work = await Task.detached { Clusterer.group(todoList) }.value
         // batches: up to 6 documents or 3 pictures per AI request; the next two batches are read while the AI works
         let batches = Self.makeBatches(work)
-        ScanLog.note("\(known) remembered or known by type (\(resort.count) asked again for new rules), \(clear) clear from the name, "
-            + "\(byName - clear) sorted by the AI from the name (\(groups.count) different names), \(todo.count) opened, \(work.count) after grouping look-alikes, \(batches.count) batches")
+        ScanLog.note("\(knew) remembered or known by type (\(resort.count) asked again for new rules), \(clear) clear from the name, "
+            + "\(unopened - clear) sorted by the AI from the name (\(groups.count) different names), \(todo.count) opened, \(work.count) after grouping look-alikes, \(batches.count) batches")
         var ahead: [Task<[Prepared], Never>] = []
         let opening = Date(), before = done
         defer { ahead.forEach { $0.cancel() } }
         for (bi, batch) in batches.enumerated() {
-            if Task.isCancelled { break }
+            if stopped { break }
             let start = Date()
             while ahead.count < 3 && bi + ahead.count < batches.count {
                 let b = batches[bi + ahead.count]
                 ahead.append(Task { await Self.prepareAll(b, root: folder) })
             }
             let prepared = await ahead.removeFirst().value
-            current = batch.map { $0[0].url.lastPathComponent + ($0.count > 1 ? " (+\($0.count - 1) like it)" : "") }.joined(separator: ", ")
+            show { current = batch.map { $0[0].url.lastPathComponent + ($0.count > 1 ? " (+\($0.count - 1) like it)" : "") }.joined(separator: ", ") }
             let t0 = Date()
             let got = await askBatch(prepared, courses: courseList, rules: ruleList)
             ScanLog.batch("batch \(bi + 1)", size: batch.reduce(0) { $0 + $1.count }, seconds: Date().timeIntervalSince(t0),
@@ -313,27 +411,12 @@ final class Organizer: ObservableObject {
             }
             memory.save(soon: true)
             done += batch.reduce(0) { $0 + $1.count }
-            if bi >= 2 { minutesLeft = Int((Date().timeIntervalSince(opening) / Double(done - before) * Double(units.count - done) / 60).rounded(.up)) }
-            progress = Double(done) / Double(max(units.count, 1))
+            if bi >= 2 && !background { minutesLeft = Int((Date().timeIntervalSince(opening) / Double(done - before) * Double(units.count - done) / 60).rounded(.up)) }
+            show { progress = Double(done) / Double(max(units.count, 1)) }
         }
         ScanLog.finish()
         memory.save()
-        remembered = memory.count
-        if Task.isCancelled { phase = .idle; return }
-        answers = await settle(answers, courses: courseList, rules: ruleList)
-        if let request, !request.about.isEmpty {
-            guard let picked = await pick(request, from: answers, courses: courseList) else {
-                phase = Task.isCancelled ? .idle : .done("The AI couldn't tell which files you meant. Try again, or say it another way.")
-                return
-            }
-            answers = picked
-        }
-        let final = answers
-        plan = await Task.detached { Planner.build(root: folder, answers: final, courses: courseList, rules: ruleList, into: request?.into) }.value
-        progress = 1; current = ""
-        if !plan.isEmpty { phase = .review; return }
-        phase = .done(request == nil ? "Nothing to organize here. It's already tidy."
-                      : answers.isEmpty ? "I didn't find any files like that. I looked for: \(asked)." : "Those files are already in the right place.")
+        return answers
     }
 
     /// Settles every category at once (see Sorter), so the same kind of file always goes to the same place.
@@ -601,7 +684,7 @@ final class Organizer: ObservableObject {
         }
         // fallback: one by one
         var res: [Int: AIAnswer] = [:]
-        for (i, p) in items.enumerated() {
+        for (i, p) in items.enumerated() where !Task.isCancelled {
             let one = Prompt.buildBatch(items: ["### Item 1\n\(p.text)" + (p.image != nil ? "\n(Picture 1 shows this item.)" : "")],
                                         courses: courses, rules: rules, lessons: lessons)
             if let out = try? await ai.ask(one, images: p.image.map { [$0] } ?? []), let a = Prompt.parseBatch(out)[0] { res[i] = a }
@@ -627,6 +710,8 @@ final class Organizer: ObservableObject {
     func apply() async {
         phase = .applying
         progress = 0
+        await stopPreparing()
+        ready.removeAll { $0.place.url.path == root.path }
         for p in plan where p.include && p.newName != p.suggested && !p.newStem.isEmpty { memory.rename(p.source, p.newStem) }
         for p in plan { if let c = p.chosen { memory.choose(p.source, c) } }
         let (list, folder, dir) = (plan.filter(\.include), root, Self.dataDir)
@@ -654,6 +739,7 @@ final class Organizer: ObservableObject {
     // MARK: - Undo / history
 
     func undo(_ rec: RunRecord) -> String {
+        preparing?.cancel()
         let fm = FileManager.default
         var back = 0, problems = 0
         for m in rec.moves.reversed() where !rec.isRestored(m) {
@@ -727,8 +813,10 @@ final class Organizer: ObservableObject {
 enum ScanLog {
     static let url = Rules.home.appendingPathComponent("Applications/File Organizer/Data/scan-log.txt")
     nonisolated(unsafe) private static var started = Date()
+    nonisolated(unsafe) static var on = true            // off while new files are prepared, so the log of the last cleanup stays
 
     private static func write(_ s: String, reset: Bool = false) {
+        guard on else { return }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         if reset || !FileManager.default.fileExists(atPath: url.path) { try? "".write(to: url, atomically: true, encoding: .utf8) }
         if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(Data((s + "\n").utf8)); try? h.close() }

@@ -58,6 +58,7 @@ final class Memory {
     }
 
     func store(_ u: URL, isFolder: Bool, _ a: AIAnswer, rules: String, hint: String = "", backup: Bool = false, unopened: Bool? = nil) {
+        guard FileManager.default.fileExists(atPath: u.path) else { return }       // it was moved in the meantime
         let stamp = Self.stamp(u, isFolder: isFolder)
         if let id = byPath[u.path], var e = entries[id], e.stamp == stamp {
             if e.sorted.count > 10 { e.sorted = [:] }      // rules that were tried once and dropped

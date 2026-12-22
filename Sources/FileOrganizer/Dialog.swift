@@ -45,6 +45,7 @@ final class Dialog {
     }
 
     func answer(_ words: String) async -> Answer {
+        await org.stopPreparing()
         let said = waitsForYes && Self.soundsLikeNo(words) ? "No" : Self.tidy(words)
         lines.append(Line(mine: true, text: said))
         var a = await reply(said)

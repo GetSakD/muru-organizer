@@ -120,6 +120,14 @@ has "Documents/Money/Secret Plan Alpha 2026-12-01.txt"
 got="$(asked)"; [ "$got" = "Secret Plan Alpha.txt,Water Bill March 4821734.txt,name of Documents: Garden Party Guests,name of Documents: Garden Walk 1,name of Documents: Secret Plan Alpha,scan0001.txt" ] || { echo "asked about: $got"; exit 1; }
 "$BIN" --undo; clean --ask "put bank statements in a folder called Taxes" >/dev/null; asked | grep -q "Garden Party Guests.txt" || { echo "it didn't look inside"; exit 1; }
 
+echo "== new files are made ready without moving them, and the cleanup doesn't ask again"
+fresh; echo "Chase statement" > "$T/d/scan1.txt"; age; clean
+echo "Chase statement" > "$T/d/scan2.txt"; echo hi > "$T/d/Garden Party Food.txt"; touch -t 202612010900 "$T/d/"*.txt; before="$(list)"; : > "$ASKED"
+"$BIN" --prepare --ollama fake | grep "2 ready in d"; [ "$(list)" = "$before" ] || { list; exit 1; }
+[ "$(asked)" = "name of Documents: Garden Party Food,scan2.txt" ] || exit 1
+clean; [ -z "$(asked)" ] || { echo "it asked the AI again"; exit 1; }
+has "Documents/Money/Chase Bank Statement 2026-12-01 2.txt"; has "Documents/Personal/Garden Party Food 2026-12-01.txt"
+
 echo "== downloads with the same empty name are read one by one"
 fresh; for i in 1 2 3 4; do echo "nothing special $i" > "$T/d/download ($i).txt"; done; echo "Chase statement" > "$T/d/download (3).txt"; age
 clean

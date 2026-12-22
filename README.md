@@ -80,6 +80,8 @@ A file with a good name, like `Chem Lab Report 3.pdf`, is sorted by that name an
 
 The app does this once per file. After that it remembers the file's name and category, so organizing again is quick, even after an undo. Every sorted file carries a small invisible tag with a random id, which is how the app knows a file you renamed or moved. The rest stays on your Mac in `~/Applications/File Organizer/Data/memory.json`: the name, the category and a few words from inside the file.
 
+While the app is open and your Mac is plugged in, it also gets new files ready in folders you organized before: it works out their names and categories, but moves nothing. You can turn that off in **Settings**.
+
 A new rule is applied from that memory too, so the files aren't opened again. Files you edit are read again. To start over, for example with a better model, press **Forget All** in Settings. Names and categories you corrected are kept.
 
 ### What it never does

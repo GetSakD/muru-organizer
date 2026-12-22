@@ -5,6 +5,7 @@ import Foundation
 ///   FileOrganizer --clean ~/Downloads [--rule "leave zip files alone"] [--redo] [--ollama MODEL]
 ///   FileOrganizer --clean ~/Desktop --ask "put bank statements in a folder called Taxes"
 ///   FileOrganizer --storage ~/Downloads
+///   FileOrganizer --prepare [--ollama MODEL]   gets new files ready in folders that were organized before; moves nothing
 ///   FileOrganizer --talk [--ollama MODEL]      a conversation, typed instead of spoken
 ///   FileOrganizer --voice-check                it listens to its own voice and prints what it heard
 ///   FileOrganizer --undo
@@ -13,7 +14,7 @@ import Foundation
 enum Main {
     static func main() {
         let args = Array(CommandLine.arguments.dropFirst())
-        guard let first = args.first, ["--preview", "--clean", "--undo", "--update", "--storage", "--talk", "--voice-check"].contains(first) else { FileOrganizerApp.main(); return }
+        guard let first = args.first, ["--preview", "--clean", "--undo", "--update", "--storage", "--prepare", "--talk", "--voice-check"].contains(first) else { FileOrganizerApp.main(); return }
         Task { @MainActor in
             await terminal(args)
             exit(0)
@@ -44,6 +45,12 @@ enum Main {
         let org = Organizer(prepareAI: false)
         if args[0] == "--undo" {
             print(org.history.first { !$0.undone }.map(org.undo) ?? "Nothing to undo.")
+            return
+        }
+        if args[0] == "--prepare" {
+            if args.count == 3, args[1] == "--ollama" { org.ai.ollamaOnly = args[2] }
+            await org.prepareNewFiles()
+            org.ready.forEach { print("\($0.count) ready in \($0.place.name)") }
             return
         }
         if args[0] == "--talk" {

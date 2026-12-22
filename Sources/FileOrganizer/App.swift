@@ -166,6 +166,12 @@ struct CleanUpView: View {
                 Button { org.startScan(folder: org.place.url) } label: { Label("Organize \(org.place.name)", systemImage: "wand.and.stars") }
                     .buttonStyle(.borderedProminent)
             }
+            ForEach(org.ready) { r in
+                Button { org.place = r.place; org.startScan(folder: r.place.url) } label: {
+                    Label("\(r.count) item\(r.count == 1 ? " is" : "s are") ready to sort in \(r.place.name)", systemImage: "tray.full")
+                }
+                .buttonStyle(.link)
+            }
             RulesBox().frame(maxWidth: 640)
             VStack(alignment: .leading) {
                 Toggle("Open my folders and re-sort what's inside (projects, shoots, models and apps always stay whole)", isOn: $org.openFolders)
@@ -751,6 +757,9 @@ struct SettingsView: View {
             Section("Cleaning") {
                 Toggle("Show the review before moving anything", isOn: $org.reviewFirst)
                 Toggle("Open my folders and re-sort what's inside", isOn: $org.openFolders)
+                Toggle("Get new files ready in the background", isOn: $org.prepareAhead)
+                Text("While the app is open and your Mac is plugged in, it looks for new files in folders you organized before and works out their names and categories. Nothing moves until you say so.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             Section {
                 TextEditor(text: $org.coursesText).font(.body.monospaced()).frame(minHeight: 110)
