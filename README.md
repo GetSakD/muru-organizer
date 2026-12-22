@@ -55,14 +55,14 @@ It only sorts the files you asked for. Folder names, file types and dates are ch
 
 ### Rules it always follows
 
-Rules apply to every cleanup. Type one on the Clean Up page and press Return:
+Start a request with "always", "never" or "from now on", and it becomes a rule for every cleanup:
 
 ```
-> put receipts in a folder called Taxes
-> leave zip files alone
+always put receipts in a folder called Taxes
+never touch zip files
 ```
 
-The AI reads your rules, so check the plan after adding one. In **Settings** you can list your classes, and each one gets its own branch.
+You can see and remove your rules in **Settings**. The AI reads them, so check the plan after adding one. You can also list your classes, and each one gets its own branch.
 
 ### How it picks a category
 

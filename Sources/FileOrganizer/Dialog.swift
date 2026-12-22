@@ -136,7 +136,7 @@ final class Dialog {
         case .rule(let rule):
             if Self.isYes(t) {
                 org.addRule(rule)
-                return Answer(say: "Okay, that's a rule from now on. You can remove it on the Clean Up page.")
+                return Answer(say: "Okay, that's a rule from now on. You can remove it in Settings.")
             }
             if Self.isNo(t) { return Answer(say: "Okay, I didn't add that rule.") }
         default: break
@@ -158,8 +158,7 @@ final class Dialog {
 
         if Rx.has("(?i)^(?:undo|put (?:it|them|everything|all of it|that) back)\\b", t) { return Answer(say: askUndo()) }
         if Rx.has("(?i)^what (?:did|have) you (?:just )?(?:do|done|move|moved|change|changed|organi[sz]ed?)\\b", t) { return Answer(say: lastCleanup()) }
-        if Rx.has("(?i)^(?:always|never|from now on|remember (?:to|that))\\b", t) {
-            let rule = Rx.replace("(?i)^(?:from now on|remember (?:to|that))[ ,]*", in: t, with: "")
+        if let rule = CustomRules.fromWords(t) {
             question = .rule(rule)
             return Answer(say: "You want this as a rule from now on: \(rule). Is that right?")
         }

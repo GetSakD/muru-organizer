@@ -172,7 +172,6 @@ struct CleanUpView: View {
                 }
                 .buttonStyle(.link)
             }
-            RulesBox().frame(maxWidth: 640)
             VStack(alignment: .leading) {
                 Toggle("Open my folders and re-sort what's inside (projects, shoots, models and apps always stay whole)", isOn: $org.openFolders)
                 Toggle("Also redo files that earlier cleanups already sorted", isOn: $org.redo)
@@ -233,9 +232,17 @@ struct AskBox: View {
     @EnvironmentObject var storage: StorageCleaner
     @EnvironmentObject var talk: Talk
     @State private var text = ""
+    @State private var added = ""
 
     private func go() {
+        added = ""
         guard !text.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        if let rule = CustomRules.fromWords(text) {
+            org.addRule(rule)
+            org.askProblem = ""
+            (added, text) = (rule, "")
+            return
+        }
         let r = Request(text)
         switch r.action {
         case .undo:
@@ -257,7 +264,9 @@ struct AskBox: View {
                     .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
             }
             .padding(12).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
-            if org.askProblem.isEmpty {
+            if !added.isEmpty {
+                Text("From now on: \(added). You can remove it in Settings.").font(.callout).foregroundStyle(.green)
+            } else if org.askProblem.isEmpty {
                 Text("Type which files, where they are, and where they should go. Or press the microphone and talk with it. Without a folder name, it looks in \(org.place.name).")
                     .font(.caption).foregroundStyle(.secondary)
             } else {
@@ -267,37 +276,16 @@ struct AskBox: View {
     }
 }
 
-/// The command line: type a rule in plain words and press Return.
-struct RulesBox: View {
+/// The rules someone made, each with a button to remove it.
+struct RulesList: View {
     @EnvironmentObject var org: Organizer
-    @State private var text = ""
-    @State private var once = false
-    private func add() {
-        once = CustomRules.soundsLikeOnce(text)
-        if !once { org.addRule(text); text = "" }
-    }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Rules it always follows").font(.callout).foregroundStyle(.secondary)
+        ForEach(org.rules, id: \.self) { r in
             HStack(spacing: 8) {
-                Text(">").foregroundStyle(.tint).fontWeight(.bold)
-                TextField("put receipts in a folder called Taxes", text: $text)
-                    .textFieldStyle(.plain).onSubmit(add)
-                Button("Add", action: add).disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
-            }
-            .font(.body.monospaced())
-            .padding(10).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
-            if once { Text("That sounds like something to do once. Type it in the box at the top instead.").font(.callout).foregroundStyle(.orange) }
-            ForEach(org.rules, id: \.self) { r in
-                HStack(spacing: 8) {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                    Text(r).lineLimit(2)
-                    Spacer()
-                    Button { org.removeRule(r) } label: { Image(systemName: "xmark.circle") }
-                        .buttonStyle(.borderless).help("Remove this rule").accessibilityLabel("Remove rule: \(r)")
-                }
-                .font(.callout).padding(.horizontal, 10)
+                Text(r).lineLimit(2)
+                Spacer()
+                Button { org.removeRule(r) } label: { Image(systemName: "xmark.circle") }
+                    .buttonStyle(.borderless).help("Remove this rule").accessibilityLabel("Remove rule: \(r)")
             }
         }
     }
@@ -730,7 +718,7 @@ struct SettingsView: View {
                 }
                 Toggle("Look for a new version every 7 days", isOn: $updater.automatic)
             }
-            Section("Your rules") { RulesBox() }
+            if !org.rules.isEmpty { Section("Your rules") { RulesList() } }
             Section {
                 AIBadge()
                 Picker("Model", selection: Binding(get: { ai.choice.id }, set: { id in

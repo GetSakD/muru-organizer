@@ -19,6 +19,14 @@ enum CustomRules {
         """
     }
 
+    /// "From now on, put receipts in Taxes" is a rule. nil if it's something to do once.
+    static func fromWords(_ s: String) -> String? {
+        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard Rx.has("(?i)^(?:always|never(?! ?mind)|from now on|remember (?:to|that))\\b", t) else { return nil }
+        let rule = tidy(Rx.replace("(?i)^(?:from now on|remember (?:to|that))[ ,]*", in: t, with: ""))
+        return rule.isEmpty ? nil : rule
+    }
+
     static func tidy(_ s: String) -> String {
         String(Rx.replace("\\s+", in: s, with: " ").trimmingCharacters(in: .whitespaces).prefix(maxLength))
     }
@@ -32,12 +40,6 @@ enum CustomRules {
     }
 
     static func isPlace(_ s: String) -> Bool { Rx.has("(?i)^(\(Request.places))$", s) }
-
-    /// "organize the PDF in my downloads" is something to do once, not a rule for every cleanup.
-    static func soundsLikeOnce(_ s: String) -> Bool {
-        let r = Request(s)
-        return r.action == .organize && r.into == nil && r.place != nil && Rx.has("(?i)^\\W*(?:(?:can|could|you|please|just|hey|ok)\\s+)*(?:organi[sz]e|sort|clean|tidy)\\b", s)
-    }
 
     /// True if the person's rules mention this folder by name, so the AI can't make folders up.
     static func mention(_ folder: String, in rules: [String]) -> Bool {
