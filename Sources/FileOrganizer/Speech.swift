@@ -76,6 +76,7 @@ final class Speech: ObservableObject {
         let second = Recording.rate, chunk = VadManager.chunkSize
         var vad = VadStreamState.initial()
         var checked = 0, start = 0, first = -1, last = -1, read = 0, text = ""
+        var size = 0, grew = Date()
         while !Task.isCancelled {
             while rec.count - checked >= chunk {
                 let r = try await pauses.processStreamingChunk(rec.part(checked, checked + chunk), state: vad)
@@ -86,7 +87,9 @@ final class Speech: ObservableObject {
                     last = checked
                 }
             }
-            let stop = finishNow() || rec.count > 180 * second
+            if rec.count > size { size = rec.count; grew = Date() }
+            // done, or far too long, or the microphone went away
+            let stop = finishNow() || Date().timeIntervalSince(grew) > 5 || rec.count > 180 * second
             if first < 0 {
                 if stop || checked - start > Int(wait * Double(second)) { return nil }
             } else {
@@ -153,8 +156,8 @@ final class Speech: ObservableObject {
             let speaker = Speaker()
             speaker.volume = 0
             t = Date()
-            await speaker.speak("This is played without any sound.", voice: "af_heart", with: self)
-            print(String(format: "playing it took %.1f s", Date().timeIntervalSince(t)))
+            let played = await speaker.speak("This is played without any sound.", voice: "af_heart", with: self)
+            print(String(format: "playing it took %.1f s, speakers: %@", Date().timeIntervalSince(t), played ? "work" : "don't answer"))
             // every kind of sentence it says, twice, to find ones the voice can't do
             for s in ["Hi! What should I organize?", "You want me to organize the PDFs in Downloads. Is that right?", "Okay. Looking at the PDFs in Downloads.",
                       "52 files go to School, 17 to Personal and 5 to Work. I wasn't sure about 3 of them. Should I go ahead?",

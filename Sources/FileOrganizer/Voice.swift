@@ -4,10 +4,11 @@ import AVFoundation
 @MainActor
 final class Voice: ObservableObject {
     @Published private(set) var listening = false
+    @Published private(set) var isOpen = false         // the microphone is really on
     @Published private(set) var heard = ""              // so far
     @Published private(set) var problem = ""
 
-    private var engine: AVAudioEngine?
+    private var mic: Microphone?
     private var changed: NSObjectProtocol?
     private var job: Task<Void, Never>?
     private var finishNow = false
@@ -26,16 +27,15 @@ final class Voice: ObservableObject {
             guard !Task.isCancelled else { return }
             let rec = Recording()
             do {
-                try record(into: rec)
-                let dead = Task { try? await Task.sleep(for: .seconds(4)); if !Task.isCancelled, rec.count == 0 { self.finishNow = true } }
-                defer { dead.cancel() }
+                try await open(rec)
+                guard !Task.isCancelled else { return }
                 let words = try await speech.listen(to: rec, pause: pause, wait: wait, finishNow: { [weak self] in self?.finishNow ?? true },
                                                     live: { [weak self] in self?.heard = $0 })
                 guard !Task.isCancelled else { return }
                 end(words != nil ? "" : rec.count == 0 ? "The microphone isn't sending any sound. Check it in System Settings > Sound > Input." :
                         "I didn't hear anything, so I stopped listening. Press the microphone to go on.", words, done)
             } catch {
-                if !Task.isCancelled { end("The microphone couldn't start: \(error.localizedDescription)", nil, done) }
+                end("The microphone couldn't start: \(error.localizedDescription)", nil, done)
             }
         }
     }
@@ -58,35 +58,85 @@ final class Voice: ObservableObject {
     private func stop() {
         if let changed { NotificationCenter.default.removeObserver(changed) }
         changed = nil
-        engine?.inputNode.removeTap(onBus: 0)
-        engine?.stop()
-        engine = nil
+        mic?.close()
+        mic = nil
         listening = false
+        isOpen = false
     }
 
-    private struct NoMicrophone: LocalizedError { var errorDescription: String? { "I can't find a microphone on this Mac." } }
+    private func open(_ rec: Recording) async throws {
+        let m = try await Microphone.open(rec)
+        guard !Task.isCancelled else { m.close(); return }
+        use(m, rec)
+        isOpen = true
+    }
 
-    private func record(into rec: Recording) throws {
-        let e = AVAudioEngine(), format = e.inputNode.outputFormat(forBus: 0)
-        guard format.sampleRate > 0, format.channelCount > 0 else { throw NoMicrophone() }
-        Self.tap(e.inputNode, into: rec)
-        e.prepare()
-        try e.start()
-        engine = e
+    private func use(_ m: Microphone, _ rec: Recording) {
+        mic = m
         // headphones were plugged in or taken off: go on with the new microphone, and keep what was said
-        changed = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: e, queue: .main) { [weak self] _ in
+        changed = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: m.engine, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, self.listening, self.engine === e else { return }
+                guard let self, self.mic === m else { return }
                 if let changed = self.changed { NotificationCenter.default.removeObserver(changed) }
-                e.inputNode.removeTap(onBus: 0)
-                e.stop()
-                do { try self.record(into: rec) } catch { self.finishNow = true }
+                self.changed = nil
+                self.mic = nil
+                m.close()
+                let job = self.job
+                Task {
+                    let next = try? await Microphone.open(rec)
+                    guard self.listening, self.mic == nil, self.job == job, job?.isCancelled == false else { next?.close(); return }
+                    if let next { self.use(next, rec) } else { self.finishNow = true }
+                }
+            }
+        }
+    }
+}
+
+/// The microphone while it's on. Turning it on can hang for many seconds when macOS has trouble with sound, so that never happens
+/// on the window's thread.
+private final class Microphone: @unchecked Sendable {
+    struct Problem: LocalizedError { let errorDescription: String? }
+
+    let engine = AVAudioEngine()
+    private static let queue = DispatchQueue(label: "microphone", attributes: .concurrent)
+
+    private final class Answer: @unchecked Sendable {
+        private let lock = NSLock()
+        private var c: CheckedContinuation<Microphone, Error>?
+        init(_ c: CheckedContinuation<Microphone, Error>) { self.c = c }
+        /// False if there already was an answer.
+        @discardableResult func give(_ r: Result<Microphone, Error>) -> Bool {
+            let c = lock.withLock { let c = self.c; self.c = nil; return c }
+            c?.resume(with: r)
+            return c != nil
+        }
+    }
+
+    static func open(_ rec: Recording) async throws -> Microphone {
+        try await withCheckedThrowingContinuation { c in
+            let answer = Answer(c)
+            queue.async {
+                let m = Microphone()
+                if !answer.give(Result { try m.start(rec); return m }) { m.close() }
+            }
+            queue.asyncAfter(deadline: .now() + 6) {
+                answer.give(.failure(Problem(errorDescription: "it isn't answering. Restarting the Mac usually fixes that.")))
             }
         }
     }
 
-    // the sound arrives on an audio thread, so this is made outside the main actor
-    nonisolated private static func tap(_ input: AVAudioInputNode, into rec: Recording) {
-        input.installTap(onBus: 0, bufferSize: 2048, format: nil) { buffer, _ in rec.add(buffer) }
+    private func start(_ rec: Recording) throws {
+        let format = engine.inputNode.outputFormat(forBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0 else { throw Problem(errorDescription: "I can't find one on this Mac.") }
+        engine.inputNode.installTap(onBus: 0, bufferSize: 2048, format: nil) { buffer, _ in rec.add(buffer) }
+        engine.prepare()
+        try engine.start()
+    }
+
+    func close() {
+        Self.queue.async {
+            self.engine.inputNode.removeTap(onBus: 0)
+            self.engine.stop()
+        }
     }
 }

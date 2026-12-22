@@ -18,35 +18,56 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     static let voices = [("af_heart", "Heart"), ("af_bella", "Bella"), ("af_sarah", "Sarah"), ("am_michael", "Michael"), ("am_fenrir", "Fenrir"),
                          ("am_puck", "Puck"), ("bf_emma", "Emma (British)"), ("bm_george", "George (British)")]
 
-    /// Returns when it's done talking, or when `stop` is called.
-    func speak(_ text: String, voice: String, with speech: Speech) async {
+    /// Starting the speakers can hang for many seconds when macOS has trouble with them, so it never happens on the window's thread.
+    private let sound = DispatchQueue(label: "speakers")
+    private var started = false
+
+    /// Returns when it's done talking, or when `stop` is called. False if the speakers don't answer.
+    func speak(_ text: String, voice: String, with speech: Speech) async -> Bool {
         stop()
-        guard !text.isEmpty else { return }
+        stoppedByPerson = false
+        guard !text.isEmpty else { return true }
         let mine = turn, words = Talk.spoken(text)
-        let sound = await speech.say(words, voice: voice)
-        guard mine == turn, !Task.isCancelled else { return }
-        var seconds = 5 + Double(words.count) / 6
-        if let sound, let p = try? AVAudioPlayer(data: sound) {
-            player = p
-            p.volume = volume
-            p.delegate = self
-            seconds = p.duration + 3
-        }
-        // a sound that never ends can't block the conversation
+        let recording = await speech.say(words, voice: voice)
+        guard mine == turn, !Task.isCancelled else { return true }
+        started = false
+        let p = recording.flatMap { try? AVAudioPlayer(data: $0) }
+        player = p
+        p?.volume = volume
+        p?.delegate = self
+        let length = (p?.duration ?? 5 + Double(words.count) / 6) + 3
+        // speakers that never start, or a sound that never ends, can't block the conversation
         let limit = Task {
-            try? await Task.sleep(for: .seconds(seconds))
+            if p != nil { try? await Task.sleep(for: .seconds(4)) }
+            if !Task.isCancelled, p == nil || started { try? await Task.sleep(for: .seconds(length)) }
             if !Task.isCancelled { stop() }
         }
         await withCheckedContinuation { c in
             waiting = c
-            if let player { if !player.play() { finished() } } else { synth.speak(AVSpeechUtterance(string: words)) }
+            guard let p else { started = true; synth.speak(AVSpeechUtterance(string: words)); return }
+            sound.async {
+                let ok = p.play()
+                DispatchQueue.main.async { MainActor.assumeIsolated {
+                    guard mine == self.turn else { return }
+                    self.started = ok
+                    if !ok { self.finished() }
+                } }
+            }
         }
         limit.cancel()
+        return started || stoppedByPerson
     }
 
-    func stop() {
+    /// The person stopped it.
+    func hush() {
+        stoppedByPerson = true
+        stop()
+    }
+    private var stoppedByPerson = false
+
+    private func stop() {
         turn += 1
-        player?.stop()
+        if let player { sound.async { player.stop() } }
         synth.stopSpeaking(at: .immediate)
         finished()
     }
@@ -75,9 +96,10 @@ final class Talk: ObservableObject {
 
     @Published private(set) var state = State.off
     @Published private(set) var lines: [Dialog.Line] = []
+    @Published private(set) var silent = false                  // the Mac's speakers didn't answer, so it writes instead
     @Published private(set) var asking = false                  // it waits for a yes or no
     @Published var aloud = UserDefaults.standard.object(forKey: "talkAloud") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(aloud, forKey: "talkAloud"); if !aloud { speaker.stop() } }
+        didSet { UserDefaults.standard.set(aloud, forKey: "talkAloud"); if !aloud { speaker.hush() } }
     }
     @Published var voiceID = UserDefaults.standard.string(forKey: "spokenVoice") ?? Speaker.voices[0].0 {
         didSet { UserDefaults.standard.set(voiceID, forKey: "spokenVoice") }
@@ -103,6 +125,7 @@ final class Talk: ObservableObject {
             let d = dialog ?? Dialog(org: org, findSpace: { await storage.report(for: $0) }, tell: { [weak self] s in await self?.say(s) })
             dialog = d
             state = .preparing
+            silent = false
             job = Task {
                 guard await speech.prepare() else { if !Task.isCancelled { state = .paused }; return }
                 await speech.expect(["PDFs", "Screenshots", "Downloads", "Desktop"] + org.courses)
@@ -111,7 +134,7 @@ final class Talk: ObservableObject {
         case .paused:
             if speech.state == .ready { listen() } else { state = .off; press(org, storage) }
         case .listening: voice.finish()
-        case .speaking: speaker.stop()          // then it listens
+        case .speaking: speaker.hush()          // then it listens
         case .thinking, .preparing: break
         }
     }
@@ -121,7 +144,7 @@ final class Talk: ObservableObject {
         guard state != .off, state != .thinking else { return }
         job?.cancel()
         voice.cancel()
-        speaker.stop()
+        speaker.hush()
         answer(words)
     }
 
@@ -130,11 +153,11 @@ final class Talk: ObservableObject {
         state = .off
         asking = false
         voice.cancel()
-        speaker.stop()
+        speaker.hush()
     }
 
     func sample() {
-        Task { if await speech.prepare() { await speaker.speak("Hi! This is how I sound. Should I organize your downloads?", voice: voiceID, with: speech) } }
+        Task { if await speech.prepare() { _ = await speaker.speak("Hi! This is how I sound. Should I organize your downloads?", voice: voiceID, with: speech) } }
     }
 
     /// The same sentence, written so it is read out right.
@@ -173,10 +196,12 @@ final class Talk: ObservableObject {
         guard state != .off, !Task.isCancelled else { return }
         lines = dialog?.lines ?? []
         if lines.last?.text != text { lines.append(Dialog.Line(mine: false, text: text)) }
-        guard aloud else { return }
+        guard aloud, !silent else { return }
         state = .speaking
-        await speaker.speak(text, voice: voiceID, with: speech)
-        if state != .off, !Task.isCancelled { state = .thinking }
+        let worked = await speaker.speak(text, voice: voiceID, with: speech)
+        guard state != .off, !Task.isCancelled else { return }
+        silent = !worked
+        state = .thinking
     }
 
     private func listen() {
@@ -204,6 +229,8 @@ struct TalkBar: View {
     private var status: String {
         switch talk.state {
         case .preparing: return speech.message
+        case .listening where !voice.isOpen: return "One moment…"
+        case .listening where voice.heard.isEmpty && talk.silent: return "Listening. Your Mac's speakers aren't answering, so I'm writing instead. Restarting the Mac usually fixes that."
         case .listening: return voice.heard.isEmpty ? "Listening. Take your time." : "Listening. I answer when you've been quiet for a moment, or press the microphone."
         case .thinking: return org.phase == .scanning ? "Working on it…" : "Thinking…"
         case .speaking: return "Talking. Press the microphone to interrupt."
