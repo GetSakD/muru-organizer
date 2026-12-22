@@ -281,7 +281,7 @@ final class Organizer: ObservableObject {
         func item(_ a: AIAnswer, was: String, isFolder: Bool, hint: String, type: String) -> Sorter.Item? {
             let pick = a.confidence < 0.35 ? "" : Planner.branchName(a.branch, courses: courses, rules: rules)
             if a.chosen == nil {
-                if a.branch.isEmpty && a.confidence >= 0.35 { return nil }                 // an installer, a zip or a song
+                if a.branch.isEmpty && ["Apps", "Zips", "Music"].contains(type) { return nil }      // the type says enough
                 if CustomRules.mention(pick, in: rules) { return nil }                     // one of their rules put it there
             }
             let stem = isFolder ? was : Rules.baseStem(URL(fileURLWithPath: "/" + was))
@@ -314,7 +314,7 @@ final class Organizer: ObservableObject {
         return out
     }
 
-    /// What the person corrected before, for the AI. The newest names say the most, so long lists are cut.
+    /// What the person corrected before, for the AI. A few are enough: Sorter compares with all of them.
     private var lessons: [String] {
         memory.all.filter { !($0.chosen ?? "").isEmpty }.suffix(12).map { "\"\($0.typed ?? $0.answer.title)\" goes in \($0.chosen!)" }
     }
