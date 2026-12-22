@@ -35,7 +35,7 @@ struct Request {
     private static let places = "desktop|downloads?|documents|pictures|movies"
     private static let typeWords: [(String, String)] = [
         ("screen ?shots?|screen captures?|screen recordings?", "Screenshots"),
-        ("pdfs?|pdf files?", "PDFs"),
+        ("pdf(?:'?s)? files?|pdf'?s?|p\\.? ?d\\.? ?f\\.?'?s?", "PDFs"),
         ("photos?|pictures?|images?|pics?", "Photos"),
         ("videos?|movies?|clips?|footage", "Videos"),
         ("music|songs?|audio|mp3s?", "Music"),

@@ -35,6 +35,8 @@ put bank statements in a folder called Taxes
 organize everything on my desktop except screenshots
 ```
 
+Or press the microphone (⌘L) and say it. It starts when you stop talking. Speech is turned into text on your Mac, which needs Dictation turned on in System Settings > Keyboard.
+
 It only sorts the files you asked for. Folder names, file types and dates are checked first, and the AI picks files by what they're about. A request works inside one folder, so it can't move files from Desktop to Documents.
 
 ### Rules it always follows

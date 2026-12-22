@@ -229,7 +229,16 @@ struct AskBox: View {
     @EnvironmentObject var org: Organizer
     @EnvironmentObject var storage: StorageCleaner
     @Binding var place: Place
+    @StateObject private var voice = Voice()
     @State private var text = ""
+
+    /// Listens, then does what it heard. Pressed again, it stops listening right away.
+    private func talk() {
+        if voice.listening { voice.finish(); return }
+        org.askProblem = ""
+        let names = ["PDFs", "Screenshots", "Downloads", "Desktop"] + Taxonomy.branches.map(\.name) + org.courses
+        voice.start(hints: names) { words in text = words; go() }
+    }
 
     private func go() {
         guard !text.trimmingCharacters(in: .whitespaces).isEmpty else { return }
@@ -250,19 +259,32 @@ struct AskBox: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                TextField("organize the PDFs in Downloads from last week", text: $text)
+                Button(action: talk) {
+                    Image(systemName: voice.listening ? "waveform.circle.fill" : "mic.circle.fill").font(.system(size: 30))
+                        .foregroundStyle(voice.listening ? Color.red : Color.accentColor)
+                        .symbolEffect(.pulse, isActive: voice.listening)
+                }
+                .buttonStyle(.plain).keyboardShortcut("l", modifiers: .command)
+                .help(voice.listening ? "Stop listening" : "Say it instead (⌘L)")
+                .accessibilityLabel(voice.listening ? "Stop listening" : "Say what to organize")
+                TextField(voice.listening ? "Listening… say what to organize" : "organize the PDFs in Downloads from last week", text: $text)
                     .textFieldStyle(.plain).font(.title3).onSubmit(go)
                 Button("Go", action: go).buttonStyle(.borderedProminent)
                     .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
             }
             .padding(12).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
-            if org.askProblem.isEmpty {
-                Text("Say which files, where they are, and where they should go. It only sorts those. Without a folder name, it looks in \(place.name).")
+            let problem = org.askProblem.isEmpty ? voice.problem : org.askProblem
+            if voice.listening {
+                Text("Listening. It starts when you stop talking.").font(.callout).foregroundStyle(.red)
+            } else if problem.isEmpty {
+                Text("Type it or press the microphone: which files, where they are, and where they should go. It only sorts those. Without a folder name, it looks in \(place.name).")
                     .font(.caption).foregroundStyle(.secondary)
             } else {
-                Text(org.askProblem).font(.callout).foregroundStyle(.orange)
+                Text(problem).font(.callout).foregroundStyle(.orange)
             }
         }
+        .onChange(of: voice.heard) { _, words in if voice.listening { text = words } }
+        .onDisappear { voice.cancel() }
     }
 }
 
