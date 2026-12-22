@@ -13,7 +13,7 @@
                 <Button DockPanel.Dock="Right" Click="Refresh" ToolTip="Refresh" AutomationProperties.Name="Refresh" Padding="8,0"><l:Symbol Icon="refresh" Width="15" Height="15" /></Button>
                 <l:PlacePicker x:Name="Where" HorizontalAlignment="Left" />
             </DockPanel>
-            <TextBox x:Name="Search" DockPanel.Dock="Top" Margin="14,10,10,8" TextChanged="Searched" />
+            <TextBox x:Name="Search" Height="28" VerticalContentAlignment="Center" DockPanel.Dock="Top" AutomationProperties.Name="Search" Margin="14,10,10,8" TextChanged="Searched" />
             <Grid>
                 <TreeView x:Name="Tree" SelectedItemChanged="TreePicked" Background="Transparent" BorderThickness="0" Padding="8,0,4,8" AutomationProperties.Name="Folders"
                           VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" ScrollViewer.HorizontalScrollBarVisibility="Disabled">

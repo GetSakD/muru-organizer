@@ -38,7 +38,7 @@
                     </StackPanel>
                 </Button>
                 <Button x:Name="UndoAllButton" DockPanel.Dock="Right" Content="Undo All" Click="UndoAll" Margin="8,0,0,0" />
-                <TextBox x:Name="Search" Width="220" HorizontalAlignment="Right" Tag="Search" TextChanged="Searched" AutomationProperties.Name="Search" />
+                <TextBox x:Name="Search" Height="28" VerticalContentAlignment="Center" Width="220" HorizontalAlignment="Right" Tag="Search" TextChanged="Searched" AutomationProperties.Name="Search" />
             </DockPanel>
             <StackPanel DockPanel.Dock="Top" Margin="20,12">
                 <TextBlock x:Name="Heading" Style="{StaticResource Title}" />
