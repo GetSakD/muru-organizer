@@ -83,8 +83,8 @@ try {
         Write-Host "`n== a new version that doesn't open is taken back"
         & $publish '1.0.2'
         & $installed --update 2>&1 | Out-Host
-        & $until 'it tried 1.0.2' { (& $version) -eq '1.0.2' }
-        & $until 'version 1.0.1 is back and open' { (& $version) -eq '1.0.1' -and (Get-Process FileOrganizer -ErrorAction Ignore | Where-Object Path -eq $installed) }
+        # the old version opens with a message that explains what happened
+        & $until 'version 1.0.1 is back and open, and says why' { (& $version) -eq '1.0.1' -and (Get-CimInstance Win32_Process -Filter "Name='FileOrganizer.exe'" | Where-Object { $_.ExecutablePath -eq $installed -and $_.CommandLine -like '*--message*' }) }
         & $stop
 
         Write-Host "`n== uninstall keeps the undo history and the organized files"

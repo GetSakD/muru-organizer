@@ -29,8 +29,9 @@ $Fake = Start-Process python "`"$PSScriptRoot/fake_ollama.py`"" -PassThru -NoNew
 Start-Sleep 2
 
 $A = [Windows.Automation.AutomationElement]
-function Find($name, $seconds = 30) {
+function Find($name, $seconds = 30, $kind) {
     $c = [Windows.Automation.PropertyCondition]::new($A::NameProperty, $name)
+    if ($kind) { $c = [Windows.Automation.AndCondition]::new($c, [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $kind)) }
     for ($i = 0; $i -lt $seconds * 4; $i++) {
         foreach ($e in $Window.FindAll('Descendants', $c)) { if (-not $e.Current.IsOffscreen) { return $e } }
         Start-Sleep -Milliseconds 250
@@ -39,6 +40,8 @@ function Find($name, $seconds = 30) {
 }
 function Press($name) {
     $e = Find $name
+    if ($e.Current.ControlType -eq [Windows.Automation.ControlType]::Text) { $e = [Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($e) }   # the words inside a button or a row
+    Write-Host "press: $name"
     foreach ($p in $e.GetSupportedPatterns()) {
         $found = $e.GetCurrentPattern($p)
         if ($found -is [Windows.Automation.InvokePattern]) { $found.Invoke(); Start-Sleep -Milliseconds 700; return }
@@ -47,9 +50,11 @@ function Press($name) {
     }
     throw "'$name' can't be pressed"
 }
-function Fill($name, $text) { (Find $name).GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($text); Start-Sleep -Milliseconds 300 }
+function Fill($name, $text) { (Find $name 30 ([Windows.Automation.ControlType]::Edit)).GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($text); Start-Sleep -Milliseconds 300 }
 function Picture($page) { Start-Sleep -Milliseconds 600; [Shot]::Take([IntPtr]$Window.Current.NativeWindowHandle, "$Pictures\$Look-$page.png"); Write-Host "picture: $Look-$page" }
 function Files { @(Get-ChildItem $Desktop -Recurse -File | ForEach-Object FullName | Sort-Object) }
+
+$Branch = [Windows.Automation.ControlType]::TreeItem
 
 try {
     foreach ($Look in 'light', 'dark') {
@@ -82,9 +87,9 @@ try {
         $null = Find 'Browse the New Folders'
         Picture '6-done'
         Press 'Browse the New Folders'
-        $documents = Find 'PDFs'
+        $documents = Find 'PDFs' 30 $Branch
         $documents.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand(); Start-Sleep 1
-        $money = Find 'Money'
+        $money = Find 'Money' 30 $Branch
         $money.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand(); Start-Sleep 1
         Press 'Chase Bank Statement 2026-12-01.pdf'; Start-Sleep 2
         Picture '7-browse'
@@ -105,6 +110,7 @@ try {
         Write-Host "ok: $Look"
     }
 }
+catch { Write-Host "$_`n$($_.ScriptStackTrace)"; throw }
 finally {
     Get-Content "$env:FILE_ORGANIZER_DATA\errors.txt" -ErrorAction Ignore
     if ($Running -and -not $Running.HasExited) { $Running.Kill() }
