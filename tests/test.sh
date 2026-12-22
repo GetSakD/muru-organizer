@@ -220,7 +220,7 @@ fi
 
 echo "== one file by its name, and the ones to leave out"
 fresh; echo x > "$T/d/IMG_2041.jpg"; echo x > "$T/d/IMG_20411.jpg"; echo "Chase statement" > "$T/d/scan1.txt"; echo "Laplace transform" > "$T/d/ws.md"; age; : > "$ASKED"
-clean --ask "rename IMG_2041.jpg to Beach Day"; has "Beach Day.jpg"; has "IMG_20411.jpg"; has "scan1.txt"
+clean --ask "rename IMG_2041.jpg to Beach Day" | grep "Gave 1 item a better name"; has "Beach Day.jpg"; has "IMG_20411.jpg"; has "scan1.txt"
 [ -z "$(asked)" ] || { echo "it asked the AI for a name it was given"; exit 1; }
 clean --ask "dont touch anything"; has "scan1.txt"; has "Beach Day.jpg"
 clean --ask "organize everything except the ones about laplace"; has "ws.md"; hasnt "scan1.txt"

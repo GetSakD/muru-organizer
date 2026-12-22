@@ -931,7 +931,8 @@ final class Organizer: ObservableObject {
         loadHistory()
         plan = []
         let n = "\(result.moved) item\(result.moved == 1 ? "" : "s")"
-        var msg = to.path == folder.path ? "Organized \(n) into simple folders." : "Moved \(n) to \(to.lastPathComponent)."
+        let named = didMove && result.record.moves.allSatisfy { ($0.from as NSString).deletingLastPathComponent == ($0.to as NSString).deletingLastPathComponent }
+        var msg = named ? "Gave \(n) \(result.moved == 1 ? "a better name" : "better names")." : to.path == folder.path ? "Organized \(n) into simple folders." : "Moved \(n) to \(to.lastPathComponent)."
         if result.failed > 0 {
             let some = result.failed == 1 ? "1 item stayed where it was, because \(result.reason)." : "\(result.failed) items stayed where they were, because \(result.reason)."
             msg = (result.moved == 0 ? "" : msg + " ") + some.replacingOccurrences(of: "because they're", with: result.failed == 1 ? "because it's" : "because they're")
