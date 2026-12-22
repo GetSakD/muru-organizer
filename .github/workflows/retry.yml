@@ -1,0 +1,21 @@
+name: retry
+# GitHub gives up after 15 minutes without a free Mac. This asks again, up to 12 times, but not if the build itself failed.
+on:
+  workflow_run:
+    workflows: [publish]
+    types: [completed]
+permissions:
+  actions: write
+jobs:
+  retry:
+    if: github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt < 12
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: repos/${{ github.repository }}/actions/runs/${{ github.event.workflow_run.id }}
+        run: |
+          # a job that got a Mac has the name of its runner
+          got=$(gh api "$RUN/jobs" -q '[.jobs[] | select((.runner_name // "") != "")] | length')
+          if [ "$got" != 0 ]; then echo "It got a Mac, so asking again won't help."; exit 0; fi
+          gh api -X POST "$RUN/rerun-failed-jobs"
