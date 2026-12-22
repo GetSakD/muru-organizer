@@ -115,6 +115,13 @@ public sealed class AIEngine : Observable
         }
     }
 
+    private static async Task<HttpContent> Json<T>(T value)
+    {
+        var body = JsonContent.Create(value);
+        await body.LoadIntoBufferAsync();       // so it is sent with its length, which every server understands
+        return body;
+    }
+
     /// The models Ollama has, or null when it isn't running.
     private static async Task<HashSet<string>?> Models()
     {
@@ -129,7 +136,7 @@ public sealed class AIEngine : Observable
 
     private static async IAsyncEnumerable<double> Pull(string model)
     {
-        using var ask = new HttpRequestMessage(HttpMethod.Post, "/api/pull") { Content = JsonContent.Create(new { model }) };
+        using var ask = new HttpRequestMessage(HttpMethod.Post, "/api/pull") { Content = await Json(new { model }) };
         using var reply = await Http.SendAsync(ask, HttpCompletionOption.ResponseHeadersRead);
         using var lines = new StreamReader(await reply.Content.ReadAsStreamAsync());
         var parts = new Dictionary<string, (double Done, double Total)>();
@@ -186,7 +193,7 @@ public sealed class AIEngine : Observable
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(stop);
         limit.CancelAfter(TimeSpan.FromMinutes(10));
-        using var reply = await Http.PostAsJsonAsync("/api/generate", new
+        using var question = await Json(new
         {
             model = ModelId,
             prompt = Prompt.Instructions + "\n\n" + prompt,
@@ -196,7 +203,8 @@ public sealed class AIEngine : Observable
             format = Prompt.Schema(items, rules),
             keep_alive = "10m",
             options = new { temperature = 0.1, num_ctx = 8192, num_predict = 100 + 120 * items },
-        }, limit.Token);
+        });
+        using var reply = await Http.PostAsync("/api/generate", question, limit.Token);
         var json = await reply.Content.ReadFromJsonAsync<JsonObject>(limit.Token);
         if (json?["error"] is { } error) throw new InvalidOperationException(error.ToString());
         var text = json?["response"]?.ToString() ?? "";

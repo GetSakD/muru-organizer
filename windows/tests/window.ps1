@@ -1,10 +1,10 @@
 # Clicks through the whole window like a person would and takes a picture of every page, light and dark.
-# Fills and cleans the real Desktop, so it only runs on GitHub's throwaway PCs.
+# Fills and cleans the real Desktop, so it only runs on GitHub's throwaway PCs. Needs Windows PowerShell 5.1.
 param([Parameter(Mandatory)] [string]$App, [Parameter(Mandatory)] [string]$Pictures)
 $ErrorActionPreference = 'Stop'
 if (-not $env:CI) { throw 'This test uses the real Desktop. It only runs on GitHub.' }
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing
-Add-Type -ReferencedAssemblies System.Drawing.Common, System.Drawing.Primitives, System.Windows.Extensions -TypeDefinition @'
+Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'
 using System; using System.Drawing; using System.Runtime.InteropServices;
 public static class Shot {
     [StructLayout(LayoutKind.Sequential)] struct R { public int L, T, Rt, B; }

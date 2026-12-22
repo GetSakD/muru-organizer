@@ -19,44 +19,74 @@ jobs:
           "{0:N0} MB" -f ((Get-Item dist/File-Organizer-Windows.zip).Length / 1MB)
       - uses: actions/upload-artifact@v4
         with: { name: File-Organizer-Windows, path: dist/File-Organizer-Windows.zip, compression-level: 0 }
-      - name: Build made-up newer versions for the update tests
+
+  versions:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      - name: Build made-up versions for the update tests
         run: |
-          # 1.0.0 always means "older" here, whatever the real version is. 1.0.2 has a broken part, so its window can't open.
+          # 1.0.2 has a broken part, so its window can't open
           foreach ($v in '1.0.0', '1.0.1', '1.0.2') {
-            dotnet publish windows/src -c Release -o "dist/$v" "-p:Version=$v"
+            dotnet publish windows/src -c Release -o "dist/$v" "-p:Version=$v" -p:PublishReadyToRun=false
             if ($v -eq '1.0.2') { Set-Content "dist/$v/PresentationFramework.dll" 'broken' }
-            New-Item -ItemType Directory "dist/releases/$v" | Out-Null
-            Compress-Archive "dist/$v/*" "dist/releases/$v/File-Organizer-Windows.zip"
+            New-Item -ItemType Directory "releases/$v" | Out-Null
+            Compress-Archive "dist/$v/*" "releases/$v/File-Organizer-Windows.zip" -CompressionLevel Fastest
           }
       - uses: actions/upload-artifact@v4
-        with: { name: test-releases, path: dist/releases, compression-level: 0, retention-days: 1 }
+        with: { name: test-releases, path: releases, compression-level: 0, retention-days: 1 }
 
-  test:
+  sorting:
     needs: build
-    strategy:
+    strategy: &both
       fail-fast: false
       matrix: { os: [windows-latest, windows-11-arm] }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - &code
+        uses: actions/checkout@v4
+      - &app
+        uses: actions/download-artifact@v4
         with: { name: File-Organizer-Windows, path: dist }
+      - &unpack
+        run: Expand-Archive dist/File-Organizer-Windows.zip dist/app
+      - run: ./windows/tests/test.ps1 -App dist/app
+
+  install:
+    needs: [build, versions]
+    strategy: *both
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - *code
+      - *app
+      - *unpack
       - uses: actions/download-artifact@v4
-        with: { name: test-releases, path: dist/releases }
-      - run: Expand-Archive dist/File-Organizer-Windows.zip dist/app
-      - name: Sorting, safety, undo, install and update
-        run: ./windows/tests/test.ps1 -App dist/app -Releases dist/releases
-      - name: Click through the window
-        if: always()
-        run: ./windows/tests/window.ps1 -App dist/app -Pictures pictures
+        with: { name: test-releases, path: releases }
+      - run: ./windows/tests/test.ps1 -App dist/app -Releases releases
+
+  window:
+    needs: build
+    strategy: *both
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - *code
+      - *app
+      - *unpack
+      - run: ./windows/tests/window.ps1 -App dist/app -Pictures pictures
+        shell: powershell
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "pictures-${{ matrix.os }}", path: pictures }
 
   publish:
     if: github.ref == 'refs/heads/main'
-    needs: test
+    needs: [sorting, install, window]
     runs-on: windows-latest
     permissions:
       contents: write
