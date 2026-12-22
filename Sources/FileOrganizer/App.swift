@@ -2,7 +2,29 @@ import SwiftUI
 import AppKit
 import Quartz
 
+/// Quitting waits for files that are being moved, and doesn't wait for the AI.
+final class Quit: NSObject, NSApplicationDelegate {
+    @MainActor static weak var org: Organizer?
+
+    func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
+        guard let org = Self.org, org.phase == .applying else { return .terminateNow }
+        Task { @MainActor in
+            while org.phase == .applying { try? await Task.sleep(for: .milliseconds(100)) }
+            app.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+
+    func applicationWillTerminate(_ n: Notification) {
+        Self.org?.saveMemory()
+        UserDefaults.standard.synchronize()
+        // a normal exit takes the graphics chip away from an AI that is still answering, which crashes
+        _exit(0)
+    }
+}
+
 struct FileOrganizerApp: App {
+    @NSApplicationDelegateAdaptor(Quit.self) private var quit
     @StateObject private var organizer = Organizer(prepareAI: Snapshot.folder == nil)
     @StateObject private var updater = Updater()
     @StateObject private var storage = StorageCleaner()

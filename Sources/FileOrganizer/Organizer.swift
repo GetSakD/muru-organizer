@@ -126,6 +126,7 @@ final class Organizer: ObservableObject {
     }
     func removeRule(_ r: String) { rules.removeAll { $0 == r } }
 
+    func saveMemory() { memory.save() }
     func forgetFiles() { memory.forgetAll(); remembered = 0 }
 
     init(prepareAI: Bool = true) {
@@ -135,6 +136,7 @@ final class Organizer: ObservableObject {
         history = runs
         remembered = memory.count
         if prepareAI {
+            Quit.org = self
             Task { await ai.prepare() }
             Task { await watchForNewFiles() }       // also while the window is closed
         }
