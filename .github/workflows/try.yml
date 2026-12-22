@@ -20,6 +20,7 @@ jobs:
         run: |
           defaults write com.murusak.fileorganizer rules -array "put receipts in a folder called Taxes"
           open "dist/File Organizer.app"; sleep 15; screencapture -x window.png || true
+          sips -s format jpeg -s formatOptions 45 -Z 1300 window.png --out w.jpg >/dev/null; echo IMGSTART; base64 -i w.jpg -b 200; echo IMGEND
           pkill -x FileOrganizer || true; defaults delete com.murusak.fileorganizer || true
       - uses: actions/upload-artifact@v4
         with: { name: window, path: window.png }
