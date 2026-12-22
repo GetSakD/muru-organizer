@@ -16,6 +16,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
+from common import wait_until_safe
+
 HERE = Path(__file__).parent
 ARCHIVE = "https://digitalcorpora.s3.amazonaws.com/corpora/files/CC-MAIN-2021-31-PDF-UNTRUNCATED/"
 BASE = ARCHIVE + "zipfiles/"
@@ -61,6 +63,7 @@ def one_zip(z, docs, tmp):
     url, out = f"{BASE}{z // 1000 * 1000:04d}-{z // 1000 * 1000 + 999:04d}/{z:04d}.zip", []
     files = contents(url)
     for d in docs:
+        wait_until_safe()
         pdf = tmp / f"{d['id']}.pdf"
         try:
             method, packed, at, n = files[d["id"] + ".pdf"]
@@ -102,6 +105,7 @@ def main():
     path = HERE / "docs.jsonl"
     have = {json.loads(l)["id"] for l in path.open()} if path.exists() else set()
     zips = defaultdict(list)
+    wait_until_safe()
     todo = [d for d in map(json.loads, (HERE / "sources.jsonl").open()) if d["id"] not in have]
     url = addresses({d["id"] for d in todo}) if todo else {}
     for d in todo:
