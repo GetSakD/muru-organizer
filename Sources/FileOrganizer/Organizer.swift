@@ -1,19 +1,26 @@
 import Foundation
 import AppKit
 import SwiftUI
-import CryptoKit
 
 /// One proposed change, shown in the review before anything happens.
 struct PlanItem: Identifiable {
     let id = UUID()
     let unit: OrgUnit
     var newName: String          // editable
+    let suggested: String        // the name before anyone edited it
     var destDir: URL             // folder it goes into
     var include: Bool
     var note: String
     var type: String
     var unsure: Bool
     var source: URL { unit.url }
+    /// The new name, cleaned up and without the extension.
+    var newStem: String {
+        var name = newName.trimmingCharacters(in: .whitespaces)
+        let ext = unit.isFolder ? "" : Rules.fullExt(source)
+        if !ext.isEmpty, name.lowercased().hasSuffix("." + ext) { name = String(name.dropLast(ext.count + 1)) }
+        return Rules.cleanName(name, maxLength: 140)
+    }
     var changes: Bool { source.deletingLastPathComponent().path != destDir.path || source.lastPathComponent != newName }
 }
 
@@ -57,6 +64,8 @@ final class Organizer: ObservableObject {
     @Published var progress: Double = 0
     @Published var current = ""
     @Published var found = 0
+    @Published var known = 0          // how many of them it remembers
+    @Published private(set) var remembered = 0
     @Published var history: [RunRecord] = []
     @Published var lastRun: RunRecord?
     @Published var section: SidebarItem? = .cleanUp
@@ -87,7 +96,7 @@ final class Organizer: ObservableObject {
     }
 
     let ai = AIEngine()
-    let index = IndexStore()
+    private let memory: Memory
     private var scanTask: Task<Void, Never>?
 
     static let dataDir: URL = {
@@ -106,15 +115,14 @@ final class Organizer: ObservableObject {
     }
     func removeRule(_ r: String) { rules.removeAll { $0 == r } }
 
-    /// Answers are remembered per model, rules and classes, so changing any of them asks the AI again.
-    private func answerKey(_ rules: [String]) -> String {
-        let d = SHA256.hash(data: Data((rules + ["|"] + courses).joined(separator: "\n").utf8))
-        return (ai.ollamaOnly ?? ai.choice.id) + "#" + d.prefix(6).map { String(format: "%02x", $0) }.joined()
-    }
+    func forgetFiles() { memory.forgetAll(); remembered = 0 }
 
     init(prepareAI: Bool = true) {
-        MoveLog.recover(in: Self.dataDir, save: { saveRecord($0) })
-        loadHistory()
+        MoveLog.recover(in: Self.dataDir, save: { Self.saveRecord($0) })
+        let runs = Self.readHistory()
+        memory = Memory(history: runs)
+        history = runs
+        remembered = memory.count
         if prepareAI { Task { await ai.prepare() } }
     }
 
@@ -130,29 +138,59 @@ final class Organizer: ObservableObject {
     /// Fills `plan`. Nothing moves.
     func scan(folder: URL, extraRules: [String] = []) async {
         root = folder
-        plan = []; progress = 0; found = 0; current = ""
+        plan = []; progress = 0; found = 0; known = 0; current = ""
         phase = .scanning
         let open = openFolders
         let courseList = courses, ruleList = rules + extraRules, again = redo
-        await ai.prepare()
         current = "Looking through \(folder.lastPathComponent)…"
         let inv = await Task.detached { Inventory.scan(folder, openFolders: open, redo: again) }.value
         let units = inv.units.sorted { ($0.isFolder ? 0 : 1) < ($1.isFolder ? 0 : 1) }
         found = units.count
         var answers: [(OrgUnit, AIAnswer, Date)] = []
 
-        // 1. anything unchanged since last time comes straight from the index (no reading, no AI)
-        let model = answerKey(ruleList)
-        var todo: [OrgUnit] = []
+        // 1. anything it remembers is sorted right away: no reading, no AI
+        let key = Memory.digest((ruleList + ["|"] + courseList).joined(separator: "\n"))
+        let standIn = ai.kind == .apple || ai.kind == .ollama
+        var todo: [OrgUnit] = [], resort: [(OrgUnit, Memory.Entry)] = []
         for u in units {
-            if let quick = Self.quickAnswer(u, rules: ruleList) {
-                answers.append((u, quick, Rules.fileDate(u.url)))
-            } else if !u.isFolder, let cached = index.lookup(u.url, model: model) {
-                answers.append((u, cached, Rules.fileDate(u.url)))
-            } else { todo.append(u) }
+            let date = Self.date(of: u)
+            var entry = memory.find(u.url, isFolder: u.isFolder)
+            if entry?.backup == true && !standIn { entry = nil }       // Qwen can do better now
+            if let a = entry?.answer(for: key) {
+                answers.append((u, a, date))
+            } else if let quick = Self.quickAnswer(u, rules: ruleList) {
+                memory.store(u.url, isFolder: false, quick, rules: key)
+                answers.append((u, entry?.named(quick) ?? quick, date))
+            } else if let entry { resort.append((u, entry)) } else { todo.append(u) }
         }
+        known = units.count - todo.count
         var done = answers.count
         progress = Double(done) / Double(max(units.count, 1))
+        if !todo.isEmpty || !resort.isEmpty {
+            current = "Getting the AI ready…"
+            await ai.ready()
+        }
+        let backup = ai.kind != .qwen && ai.ollamaOnly == nil
+        // the rules or classes changed: ask again about what it remembers, without opening the files
+        for start in stride(from: 0, to: resort.count, by: 12) {
+            if Task.isCancelled { break }
+            let part = Array(resort[start..<min(start + 12, resort.count)])
+            current = "Applying your rules to files it already knows…"
+            let got = await askBatch(part.map { Self.recall($0.0, $0.1, root: folder) }, courses: courseList, rules: ruleList)
+            for (i, (u, e)) in part.enumerated() {
+                var a = e.answer
+                if let new = got[i] {
+                    if new.confidence >= 0.35 { a.branch = new.branch }
+                    a.folder = new.folder
+                    a.leaveAlone = new.leaveAlone
+                    memory.store(u.url, isFolder: u.isFolder, a, rules: key, backup: backup)
+                }
+                answers.append((u, e.named(a), Self.date(of: u)))
+            }
+            memory.save(soon: true)
+            done += part.count
+            progress = Double(done) / Double(max(units.count, 1))
+        }
         // 2. look-alike photos and numbered series become one set each
         current = "Grouping look-alike files…"
         let todoList = todo
@@ -160,7 +198,7 @@ final class Organizer: ObservableObject {
         // 3. batches: up to 6 documents or 3 pictures per AI request; the next batch is read while the AI works
         let batches = Self.makeBatches(work)
         ScanLog.start(folder: folder, items: units.count, batches: batches.count, model: ai.choice.label)
-        ScanLog.note("\(units.count - todo.count) from the index or by type alone, \(todo.count) to read, \(work.count) after grouping look-alikes")
+        ScanLog.note("\(known) remembered or known by type (\(resort.count) asked again for new rules), \(todo.count) to read, \(work.count) after grouping look-alikes")
         var nextPrep: Task<[Prepared], Never>? = batches.first.map { b in Task { await Self.prepareAll(b, root: folder) } }
         for (bi, batch) in batches.enumerated() {
             if Task.isCancelled { break }
@@ -175,21 +213,23 @@ final class Organizer: ObservableObject {
             ScanLog.batch(bi, size: batch.reduce(0) { $0 + $1.count }, seconds: Date().timeIntervalSince(t0),
                           images: prepared.filter { $0.image != nil }.count)
             for (k, p) in prepared.enumerated() {
-                let base = got[k] ?? AIAnswer()      // no answer: confidence 0, so it is flagged in the review
+                let base = got[k] ?? AIAnswer()      // no answer: confidence 0, so it is flagged in the review and asked again next time
                 for (mi, m) in p.members.enumerated() {
                     var a = base
                     if p.members.count > 1 && Rules.isJunk(Rules.baseStem(m.url)) {
                         a.title = String(format: "%@ %02d", base.title, mi + 1)   // a set keeps its order
                     }
-                    if base.confidence >= 0.35 { index.store(m.url, a, model: model) }
-                    answers.append((m, a, m.isFolder ? Self.folderDate(m.url) : Rules.fileDate(m.url)))
+                    if got[k] != nil { memory.store(m.url, isFolder: m.isFolder, a, rules: key, hint: p.hint, backup: backup) }
+                    answers.append((m, a, Self.date(of: m)))
                 }
             }
-            index.save()
+            memory.save(soon: true)
             done += batch.reduce(0) { $0 + $1.count }
             progress = Double(done) / Double(max(units.count, 1))
         }
         ScanLog.finish()
+        memory.save()
+        remembered = memory.count
         if Task.isCancelled { phase = .idle; return }
         plan = Planner.build(root: folder, answers: answers, courses: courseList, rules: ruleList)
         progress = 1; current = ""
@@ -203,6 +243,8 @@ final class Organizer: ObservableObject {
         return [v?.creationDate, v?.contentModificationDate].compactMap { $0 }.min() ?? Date()
     }
 
+    nonisolated static func date(of u: OrgUnit) -> Date { u.isFolder ? folderDate(u.url) : Rules.fileDate(u.url) }
+
     /// Everything the AI needs to know about one item, read ahead of time.
     struct Prepared {
         let members: [OrgUnit]
@@ -211,6 +253,19 @@ final class Organizer: ObservableObject {
         let text: String
         let image: CGImage?
         let imageText: String
+        var hint = ""            // the few words that are remembered
+    }
+
+    /// What the AI gets about a file the app already knows. Nothing is opened.
+    nonisolated static func recall(_ u: OrgUnit, _ e: Memory.Entry, root: URL) -> Prepared {
+        let rel = u.url.path.replacingOccurrences(of: root.path + "/", with: "")
+        let date = Self.date(of: u)
+        var d = "\(u.isFolder ? "A FOLDER kept whole (\(u.kind.rawValue))" : "A FILE"). Name: \(u.url.lastPathComponent). Now at: \(rel). Type: \(u.isFolder ? "folder" : Rules.kind(u.url)). Date: \(Rules.dayString(date))."
+        d += " It is already known to be: \(e.typed ?? e.answer.title)."
+        if !e.answer.branch.isEmpty { d += " Last branch: \(e.answer.branch)." }
+        if e.was != u.url.lastPathComponent { d += " First name: \(e.was)." }
+        if !e.hint.isEmpty { d += "\nFrom inside it: \(e.hint)" }
+        return Prepared(members: [u], date: date, text: d, image: nil, imageText: "")
     }
 
     nonisolated static func makeBatches(_ work: [[OrgUnit]]) -> [[[OrgUnit]]] {
@@ -241,12 +296,13 @@ final class Organizer: ObservableObject {
         let unit = members[0]
         let url = unit.url
         let rel = url.path.replacingOccurrences(of: root.path + "/", with: "")
-        let date = unit.isFolder ? folderDate(url) : Rules.fileDate(url)
+        let date = Self.date(of: unit)
         var desc = ""
+        var hint = ""
         var image: CGImage?
         var imageText = ""
         if unit.isFolder {
-            desc = "A FOLDER kept whole (\(unit.kind.rawValue)). Name: \(url.lastPathComponent). Now at: \(rel). Contents: \(unit.summary.prefix(700))"
+            desc = "A FOLDER kept whole (\(unit.kind.rawValue)). Name: \(url.lastPathComponent). Now at: \(rel). Contents: \(Inventory.describe(url).prefix(700))"
             if let doc = Inventory.sampleDocument(in: url) {
                 let c = await Reader.read(doc)
                 if !c.text.isEmpty { desc += "\nText from \(doc.lastPathComponent): \(c.text.prefix(500))" }
@@ -266,13 +322,16 @@ final class Organizer: ObservableObject {
             let src = Rules.downloadedFrom(url)
             if !src.isEmpty { desc += " Downloaded from: \(src.prefix(150))." }
             let text = c.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let site = URL(string: src.components(separatedBy: ", ")[0])?.host ?? ""
+            hint = String(Rx.replace("\\s+", in: site + " " + text.prefix(400), with: " ").trimmingCharacters(in: .whitespaces).prefix(160))
             if !text.isEmpty { desc += "\nContent: \(Rx.replace("\\s+", in: String(text.prefix(1200)), with: " "))" }
             image = c.image
             imageText = c.visual
             if text.isEmpty && c.image == nil { desc += "\n(Content can't be read; use the name, type and folder.)" }
         }
         if !imageText.isEmpty { desc += "\nSeen in its picture: \(imageText.prefix(500))" }
-        return Prepared(members: members, date: date, text: desc, image: image, imageText: imageText)
+        if hint.isEmpty { hint = String(imageText.prefix(160)) }
+        return Prepared(members: members, date: date, text: desc, image: image, imageText: imageText, hint: hint)
     }
 
     /// One AI request for the whole batch; falls back to one item at a time if the answer can't be read.
@@ -320,13 +379,14 @@ final class Organizer: ObservableObject {
 
     func apply() {
         phase = .applying
+        for p in plan where p.include && p.newName != p.suggested && !p.newStem.isEmpty { memory.rename(p.source, p.newStem) }
         guard let (result, log) = try? Applier.run(plan: plan.filter { $0.include }, root: root, openLog: { try MoveLog(file: $0, in: Self.dataDir) }) else {
             phase = .done("Nothing was moved, because the undo record couldn't be saved. Check that your disk isn't full.")
             return
         }
-        for m in result.record.moves { index.moved(from: m.from, to: m.to) }
-        index.save()
-        if saveRecord(result.record) { log.finish() }
+        for m in result.record.moves { memory.moved(from: m.from, to: m.to) }
+        memory.save()
+        if Self.saveRecord(result.record) { log.finish() }
         lastRun = result.record
         loadHistory()
         plan = []
@@ -345,6 +405,7 @@ final class Organizer: ObservableObject {
                 try? fm.createDirectory(at: URL(fileURLWithPath: m.from).deletingLastPathComponent(), withIntermediateDirectories: true)
                 if (try? fm.moveItem(atPath: m.to, toPath: m.from)) != nil {
                     back += 1
+                    memory.moved(from: m.to, to: m.from)
                     FinderLook.removeOurTags(URL(fileURLWithPath: m.from))
                 } else { problems += 1 }
             } else if !fm.fileExists(atPath: m.from) { problems += 1 }
@@ -353,7 +414,8 @@ final class Organizer: ObservableObject {
         for f in rec.marked ?? [] { FinderLook.unmark(URL(fileURLWithPath: f)) }
         var r = rec
         r.undone = true
-        saveRecord(r)
+        memory.save()
+        Self.saveRecord(r)
         loadHistory()
         if lastRun?.file == rec.file { lastRun = r }
         return "Put back \(back) item\(back == 1 ? "" : "s") exactly where they were." + (problems > 0 ? " \(problems) had been moved since and were left alone." : "")
@@ -366,12 +428,14 @@ final class Organizer: ObservableObject {
         do {
             try fm.createDirectory(at: URL(fileURLWithPath: m.from).deletingLastPathComponent(), withIntermediateDirectories: true)
             try fm.moveItem(atPath: m.to, toPath: m.from)
+            memory.moved(from: m.to, to: m.from)
+            memory.save()
             FinderLook.removeOurTags(URL(fileURLWithPath: m.from))
         } catch { return "Couldn't move it back: \(error.localizedDescription)" }
         var r = rec
         r.restored = (r.restored ?? []) + [m.to]
         if r.moves.allSatisfy({ r.isRestored($0) }) { r.undone = true }
-        saveRecord(r)
+        Self.saveRecord(r)
         loadHistory()
         return "Put back: \((m.from as NSString).lastPathComponent)"
     }
@@ -380,18 +444,20 @@ final class Organizer: ObservableObject {
     func showDetails(of rec: RunRecord) { openRun = rec.file; section = .history }
 
     @discardableResult
-    private func saveRecord(_ r: RunRecord) -> Bool {
+    private static func saveRecord(_ r: RunRecord) -> Bool {
         let enc = JSONEncoder()
         enc.outputFormatting = .prettyPrinted
         enc.dateEncodingStrategy = .iso8601
-        do { try enc.encode(r).write(to: Self.dataDir.appendingPathComponent(r.file), options: .atomic); return true } catch { return false }
+        do { try enc.encode(r).write(to: dataDir.appendingPathComponent(r.file), options: .atomic); return true } catch { return false }
     }
 
-    func loadHistory() {
+    func loadHistory() { history = Self.readHistory() }
+
+    private static func readHistory() -> [RunRecord] {
         let dec = JSONDecoder()
         dec.dateDecodingStrategy = .iso8601
-        let files = (try? FileManager.default.contentsOfDirectory(at: Self.dataDir, includingPropertiesForKeys: nil)) ?? []
-        history = files.filter { $0.pathExtension == "json" }
+        let files = (try? FileManager.default.contentsOfDirectory(at: dataDir, includingPropertiesForKeys: nil)) ?? []
+        return files.filter { $0.pathExtension == "json" }
             .compactMap { try? dec.decode(RunRecord.self, from: Data(contentsOf: $0)) }
             .filter { !$0.moves.isEmpty }
             .sorted { $0.date > $1.date }

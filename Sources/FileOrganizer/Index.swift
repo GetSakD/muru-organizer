@@ -3,57 +3,6 @@ import CoreServices
 import Vision
 import ImageIO
 
-// MARK: - The app's own index: remembers what it learned about every file
-
-/// Saved at Applications/File Organizer/Data/index-v3.json. A file that hasn't changed (same size and date)
-/// is never read or sent to the AI again, so re-runs are instant and a cancelled scan resumes where it stopped.
-final class IndexStore {
-    struct Entry: Codable {
-        var size: Int64
-        var modified: Double
-        var model: String
-        var answer: AIAnswer
-    }
-
-    static let url = Rules.home.appendingPathComponent("Applications/File Organizer/Data/index-v3.json")
-    private(set) var entries: [String: Entry] = [:]
-    private var dirty = 0
-
-    init() {
-        if let d = try? Data(contentsOf: Self.url), let e = try? JSONDecoder().decode([String: Entry].self, from: d) { entries = e }
-    }
-
-    static func stamp(_ u: URL) -> (Int64, Double) {
-        let v = try? u.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey, .totalFileAllocatedSizeKey])
-        return (Int64(v?.fileSize ?? v?.totalFileAllocatedSize ?? 0), v?.contentModificationDate?.timeIntervalSince1970 ?? 0)
-    }
-
-    func lookup(_ u: URL, model: String) -> AIAnswer? {
-        guard let e = entries[u.path], e.model == model else { return nil }
-        let (s, m) = Self.stamp(u)
-        guard s == e.size, abs(m - e.modified) < 1 else { return nil }
-        return e.answer
-    }
-
-    func store(_ u: URL, _ a: AIAnswer, model: String) {
-        let (s, m) = Self.stamp(u)
-        entries[u.path] = Entry(size: s, modified: m, model: model, answer: a)
-        dirty += 1
-    }
-
-    /// After files move, their index entries follow them.
-    func moved(from: String, to: String) {
-        if let e = entries.removeValue(forKey: from) { entries[to] = e; dirty += 1 }
-    }
-
-    func save() {
-        guard dirty > 0 else { return }
-        try? FileManager.default.createDirectory(at: Self.url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if let d = try? JSONEncoder().encode(entries) { try? d.write(to: Self.url, options: .atomic) }
-        dirty = 0
-    }
-}
-
 // MARK: - Spotlight: what macOS already knows about a file, without opening it
 
 enum Spotlight {

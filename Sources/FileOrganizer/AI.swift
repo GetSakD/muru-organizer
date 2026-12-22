@@ -88,6 +88,12 @@ final class AIEngine: ObservableObject {
         }
     }
 
+    /// Waits until a model that is still loading or downloading can answer. Cancel stops the wait.
+    func ready() async {
+        await prepare()
+        while loading && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(200)) }
+    }
+
     func switchModel(_ c: QwenChoice) async {
         UserDefaults.standard.set(c.id, forKey: "qwenModel")
         choice = c
@@ -186,6 +192,7 @@ struct AIAnswer: Codable {
     var folder = ""             // only when one of the person's own rules names a folder
     var leaveAlone = false      // only when one of the person's own rules says so
     var confidence = 0.0
+    var typed: String? = nil    // the name the person typed for it, which beats the title
 }
 
 enum Prompt {

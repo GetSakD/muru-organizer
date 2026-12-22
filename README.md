@@ -38,6 +38,12 @@ Type what you want in plain words on the Clean Up page and press Return:
 
 The AI reads your rules, so check the plan after adding one. In **Settings** you can list your classes, and each one gets its own branch.
 
+### Its memory
+
+The app reads each file once. After that it remembers the file's name and category, so organizing again is quick, even after an undo. Every sorted file carries a small invisible tag with a random id, which is how the app knows a file you renamed or moved. The rest stays on your Mac in `~/Applications/File Organizer/Data/memory.json`: the name, the category and a few words from inside the file.
+
+A new rule is applied from that memory too, so the files aren't opened again. Files you edit are read again. To start over, for example with a better model, press **Forget All** in Settings.
+
 ### What it never does
 
 - It never deletes or overwrites your files.

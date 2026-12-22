@@ -32,7 +32,7 @@ enum Planner {
         var items: [PlanItem] = []
         for (u, a, date) in answers {
             if !rules.isEmpty && a.leaveAlone { continue }
-            let unsure = a.confidence < 0.35
+            let unsure = a.confidence < 0.35 && a.typed == nil
             var top = Taxonomy.typeName(for: u)
             let asked = Rules.cleanName(a.folder, maxLength: 60)
             if CustomRules.mention(asked, in: rules) { top = Taxonomy.type(asked)?.name ?? Rules.titleCase(asked) }
@@ -57,13 +57,18 @@ enum Planner {
             var note = unsure ? "AI wasn't sure what this is. Rename it here or untick it." : ""
             let name: String
             if u.isFolder {
-                name = Rules.isJunk(origStem) ? title : origStem
+                name = a.typed ?? (Rules.isJunk(origStem) ? title : origStem)
                 if note.isEmpty { note = "Whole \(u.kind.rawValue), moved as one piece. Nothing inside changes." }
             } else {
-                name = Rules.finalFilename(title: title, date: date, ext: Rules.fullExt(u.url))
+                let ext = Rules.fullExt(u.url)
+                let sorted = Rules.finalFilename(title: Rules.titleCase(Rules.cleanName(a.title, maxLength: 80)), date: date, ext: "")
+                if let typed = a.typed { name = ext.isEmpty ? typed : "\(typed).\(ext)" }
+                // it already has the name it gets, or that name with the " 2" of a file that shares it
+                else if Rx.replace(" \\d+$", in: origStem, with: "") == sorted { name = u.url.lastPathComponent }
+                else { name = Rules.finalFilename(title: title, date: date, ext: ext) }
                 if !u.companions.isEmpty { note = "+ \(u.companions.count) companion file\(u.companions.count == 1 ? "" : "s") move with it" }
             }
-            let item = PlanItem(unit: u, newName: name, destDir: dest, include: true, note: note, type: top, unsure: unsure)
+            let item = PlanItem(unit: u, newName: name, suggested: name, destDir: dest, include: true, note: note, type: top, unsure: unsure)
             if item.changes { items.append(item) }
         }
         return items.sorted { $0.destDir.path.localizedStandardCompare($1.destDir.path) == .orderedAscending }
@@ -130,16 +135,10 @@ enum Applier {
             let src = item.source
             guard fm.fileExists(atPath: src.path) else { res.failed += 1; continue }
             // keep the original extension no matter what was typed
-            var name = item.newName.trimmingCharacters(in: .whitespaces)
-            if !item.unit.isFolder {
-                let ext = Rules.fullExt(src)
-                if !ext.isEmpty, name.lowercased().hasSuffix("." + ext) { name = String(name.dropLast(ext.count + 1)) }
-                name = Rules.cleanName(name, maxLength: 140)
-                name = ext.isEmpty ? name : "\(name).\(ext)"
-            } else {
-                name = Rules.cleanName(name, maxLength: 140)
-            }
+            var name = item.newStem
             guard !name.isEmpty else { res.failed += 1; continue }
+            let ext = item.unit.isFolder ? "" : Rules.fullExt(src)
+            if !ext.isEmpty { name += "." + ext }
 
             var missing: [String] = []
             var p = item.destDir

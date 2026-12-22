@@ -4,11 +4,13 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 BIN="$PWD/dist/File Organizer.app/Contents/MacOS/FileOrganizer"
 T="$(mktemp -d "$HOME/file-organizer-test.XXXXXX")"   # not /var: macOS gives that path two names
+export ASKED="$T/asked"; touch "$ASKED"               # every file the AI was asked about
 python3 tests/fake_ollama.py & FAKE=$!
 trap 'kill $FAKE; rm -rf "$T"' EXIT
 sleep 1
 defaults write com.murusak.fileorganizer courses "MATH 207 Differential Equations"
 
+asked() { sort -u "$ASKED" | paste -sd, -; : > "$ASKED"; }
 list() { (cd "$T/d" && find . -type f ! -name '.*' ! -name $'Icon\r' | sort); }
 has() { if ! list | grep -qxF "./$1"; then echo "MISSING: $1"; list; exit 1; fi; echo "ok: $1"; }
 hasnt() { if [ -e "$T/d/$1" ]; then echo "SHOULD BE GONE: $1"; list; exit 1; fi; echo "ok, not there: $1"; }
@@ -38,6 +40,18 @@ after="$(list)"; clean | grep "already tidy"; [ "$(list)" = "$after" ]
 echo "== undo puts everything back"
 "$BIN" --undo; [ "$(list)" = "$before" ] || { list; exit 1; }
 
+echo "== after an undo it still knows every file"
+: > "$ASKED"; clean; [ "$(list)" = "$after" ] || { list; exit 1; }
+[ -z "$(asked)" ] || { echo "it asked the AI again"; exit 1; }
+
+echo "== it knows files that were renamed or dragged away by hand, and reads only new and edited ones"
+clean --redo | grep "already tidy"; [ "$(list)" = "$after" ] || { list; exit 1; }
+mkdir "$T/d/mine"; mv "$T/d/Documents/Money/Chase Bank Statement 2026-12-01.txt" "$T/d/mine/image3.txt"
+f="$(list | grep "/Laplace Worksheet")"; mv "$T/d/$f" "$T/d/ws.md"; echo "and more" >> "$T/d/ws.md"
+echo "Chase statement three" > "$T/d/image4.txt"; touch -t 202612010900 "$T/d/image4.txt" "$T/d/ws.md"
+clean; got="$(asked)"; [ "$got" = "image4.txt,ws.md" ] || { echo "asked about: $got"; exit 1; }
+has "Documents/Money/Chase Bank Statement 2026-12-01.txt"; has "Documents/Money/Chase Bank Statement 2026-12-01 3.txt"
+
 echo "== numbered folders from the old version are opened up"
 fresh; mkdir -p "$T/d/40-49 Life Admin/42 Money and Bills/42.01 Bank" "$T/d/20-29 Creative/21 Photo Shoots/21.03 Beach Shoot" "$T/d/90-99 Archive/91 Backups" "$T/d/10-19 My Own"
 echo "Chase statement" > "$T/d/40-49 Life Admin/42 Money and Bills/42.01 Bank/scan1.txt"
@@ -54,6 +68,13 @@ echo "== rules"
 fresh; echo "Chase statement" > "$T/d/scan1.txt"; echo x > "$T/d/holiday.zip"; age
 clean --rule "put bank statements in a folder called Taxes" --rule "leave zip files alone"
 has "Taxes/Chase Bank Statement 2026-12-01.txt"; has "holiday.zip"
+
+echo "== a new rule is applied from memory, and an old set of rules is remembered"
+fresh; echo "Chase statement" > "$T/d/scan1.txt"; echo x > "$T/d/holiday.zip"; age; clean; has "Documents/Money/Chase Bank Statement 2026-12-01.txt"
+"$BIN" --undo; : > "$ASKED"
+clean --rule "put bank statements in a folder called Taxes"; has "Taxes/Chase Bank Statement 2026-12-01.txt"
+"$BIN" --undo; : > "$ASKED"; clean; has "Documents/Money/Chase Bank Statement 2026-12-01.txt"
+[ -z "$(asked)" ] || { echo "it asked the AI again"; exit 1; }
 
 echo "== downloads with the same empty name are read one by one"
 fresh; for i in 1 2 3 4; do echo "nothing special $i" > "$T/d/download ($i).txt"; done; echo "Chase statement" > "$T/d/download (3).txt"; age

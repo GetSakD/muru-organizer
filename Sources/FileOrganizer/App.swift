@@ -172,8 +172,10 @@ struct CleanUpView: View {
             Spacer()
             AIBadge()
             ProgressView(value: org.progress) {
-                Text(org.found == 0 ? "Looking through \(place.name)…" : "Reading with AI… \(Int(org.progress * Double(org.found))) of \(org.found) items")
-                    .font(.headline)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(org.found == 0 ? "Looking through \(place.name)…" : "Sorting… \(Int(org.progress * Double(org.found))) of \(org.found) items").font(.headline)
+                    if org.known > 0 { Text("\(org.known) it already knows, \(org.found - org.known) new to read").foregroundStyle(.secondary) }
+                }
             } currentValueLabel: {
                 Text(org.current).lineLimit(1).truncationMode(.middle)
             }
@@ -660,6 +662,18 @@ struct SettingsView: View {
                 Text(String(format: "This Mac has %.0f GB of memory. Picked automatically: %@.", QwenChoice.memoryGB, QwenChoice.automatic.label))
                     .font(.caption).foregroundStyle(.secondary)
             } header: { Text("AI (runs on this Mac)") }
+            Section("Memory") {
+                HStack {
+                    VStack(alignment: .leading) {
+                        Text("It remembers \(org.remembered) item\(org.remembered == 1 ? "" : "s")")
+                        Text("Each one keeps its name and category, even after an undo, so organizing again doesn't read it again. Files you edit are read again.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Forget All") { org.forgetFiles() }.disabled(org.remembered == 0 || org.isBusy)
+                        .help("The next cleanup reads every file again, for example after picking a better model")
+                }
+            }
             Section("Cleaning") {
                 Toggle("Show the review before moving anything", isOn: $org.reviewFirst)
                 Toggle("Open my folders and re-sort what's inside", isOn: $org.openFolders)

@@ -17,7 +17,6 @@ struct OrgUnit: Identifiable {
     let url: URL
     let kind: Kind
     var companions: [URL] = []     // .xmp / .aae / .lrf / .srt that travel with a file
-    var summary = ""               // what's inside (folders)
     var mostlyVideo = false
 
     var isFolder: Bool { kind != .file }
@@ -83,15 +82,12 @@ enum Inventory {
                 walk(d, depth: depth + 1, openFolders: openFolders, redo: redo, into: &r)
             } else if let kind = wholeKind(d) {
                 var u = OrgUnit(url: d, kind: kind)
-                u.summary = describe(d)
                 u.mostlyVideo = kind == .shoot && isMostlyVideo(d)
                 r.units.append(u)
             } else if openFolders || Taxonomy.withoutNumber(name) != name {
                 walk(d, depth: depth + 1, openFolders: openFolders, redo: redo, into: &r)
             } else {
-                var u = OrgUnit(url: d, kind: .plainFolder)   // closed mode: every folder moves whole
-                u.summary = describe(d)
-                r.units.append(u)
+                r.units.append(OrgUnit(url: d, kind: .plainFolder))   // closed mode: every folder moves whole
             }
         }
     }
