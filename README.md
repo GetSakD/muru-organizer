@@ -59,4 +59,4 @@ app="$HOME/Applications/File Organizer.app/Contents/MacOS/FileOrganizer"
 
 ## Build it yourself
 
-`./build.sh` with Xcode 26. To release: raise `CFBundleShortVersionString` in `Info.plist` and push to `main`. GitHub Actions builds it, tests it and publishes the download.
+`./build.sh` with Xcode 26. To release: raise `CFBundleShortVersionString` in `Info.plist` and push to `main`. GitHub Actions builds it and publishes the download. Run `./tests/test.sh` on your Mac after a build to check the sorting.

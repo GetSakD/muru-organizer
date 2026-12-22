@@ -1,0 +1,25 @@
+name: publish
+on:
+  push:
+    branches: [main, file-organizer-app]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: .xcbuild
+          key: build-${{ runner.os }}-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
+          restore-keys: build-${{ runner.os }}-${{ hashFiles('Package.resolved') }}-
+      - run: ./build.sh
+      - name: Publish when the version is new
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="v$(plutil -extract CFBundleShortVersionString raw Info.plist)"
+          if gh release view "$v" >/dev/null 2>&1; then echo "$v is already out"; exit 0; fi
+          gh release create "$v" dist/File-Organizer.zip --target "$GITHUB_SHA" --title "File Organizer ${v#v}" --generate-notes
