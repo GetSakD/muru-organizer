@@ -14,7 +14,7 @@ final class Dialog {
     struct Answer { var say: String; var over = false }
 
     /// What a plain "yes" would answer.
-    private enum Question { case none, apply, undo(String), place(String), start(Request), rule(String), show(Lookup.Hit) }
+    private enum Question { case none, apply, undo(String), place(String), start(Request), rule(String, then: Request?), show(Lookup.Hit) }
 
     private(set) var lines: [Line] = []
     private var question = Question.none
@@ -128,17 +128,29 @@ final class Dialog {
         case .undo where Self.isNo(t): return Answer(say: "Okay, I left everything where it is.")
         case .place(let what):
             if Self.isNo(t) { return Answer(say: "Okay. What else can I do?") }
-            if let r = Self.request(what, in: t) { return await start(r) }
+            if !Self.isAside(t), let r = Self.request(what, in: t) { return await start(r) }
         case .start(let r):
             if Self.isYes(t) { return r.action == .storage ? Answer(say: await space(r)) : await organize(r) }
             if Self.isNo(t) { return Answer(say: "Okay, I won't. What should I do instead?") }
-            if let better = Self.corrected(r, by: t) { return await start(better) }
-        case .rule(let rule):
-            if Self.isYes(t) {
-                org.addRule(rule)
-                return Answer(say: "Okay, that's a rule from now on. You can remove it in Settings.")
+            if let rule = CustomRules.fromWords(t) { return askRule(rule, then: r) }
+            if r.action != .storage, Rx.has("(?i)^(?:how many|which|what(?:'s| is| are)?)\\b(?: (?:ones?|files?|will|would|are|is|do|does|you|it|they|that|those|these|happens?|going|gonna|to|be|move|moved|organi[sz]e|sort|in|there|exactly))*$", t) {
+                return await describe(r)
             }
-            if Self.isNo(t) { return Answer(say: "Okay, I didn't add that rule.") }
+            if Self.isAside(t) {
+                // an answer to something else, and then back to what was open
+                var a = await other(said, t, reviewing: reviewing)
+                if case .none = question, !a.over { question = .start(r); a.say += " And should I still do this: \(Self.short(r))?" }
+                return a
+            }
+            if let better = Self.corrected(r, by: t) { return await start(better) }
+        case .rule(let rule, let then):
+            if Self.isYes(t) || Self.isNo(t) {
+                if Self.isYes(t) { org.addRule(rule) }
+                let done = Self.isYes(t) ? "Okay, that's a rule from now on. You can remove it in Settings." : "Okay, I didn't add that rule."
+                guard let then else { return Answer(say: done) }
+                let next = await start(then, then.action)
+                return Answer(say: done + " " + next.say)
+            }
         case .show(let hit):
             if Self.isYes(t) || Rx.has("(?i)^(?:open|show)\\b(?:\\s+(?:me|it|that|the|file|first|one|please))*$", t) {
                 org.reveal(hit.url)
@@ -148,6 +160,16 @@ final class Dialog {
         default: break
         }
 
+        return await other(said, t, reviewing: reviewing)
+    }
+
+    private func askRule(_ rule: String, then: Request? = nil) -> Answer {
+        question = .rule(rule, then: then)
+        return Answer(say: "You want this as a rule from now on: \(rule). Is that right?")
+    }
+
+    /// Something said that isn't an answer to the open question.
+    private func other(_ said: String, _ t: String, reviewing: Bool) async -> Answer {
         if reviewing {
             if Self.isApply(t) { return Answer(say: await apply()) }
             if Rx.has("(?i)\\b(cancel|never ?mind|forget it|drop (?:it|that|the plan))\\b", t), Self.isNo(t) {
@@ -164,10 +186,7 @@ final class Dialog {
 
         if Rx.has("(?i)^(?:undo|put (?:it|them|everything|all of it|that) back)\\b", t) { return Answer(say: askUndo()) }
         if Rx.has("(?i)^what (?:did|have) you (?:just )?(?:do|done|move|moved|change|changed|organi[sz]ed?)\\b", t) { return Answer(say: lastCleanup()) }
-        if let rule = CustomRules.fromWords(t) {
-            question = .rule(rule)
-            return Answer(say: "You want this as a rule from now on: \(rule). Is that right?")
-        }
+        if let rule = CustomRules.fromWords(t) { return askRule(rule) }
         if reviewing, let s = await change(t) { return Answer(say: s) }
 
         let r = Request(t)
@@ -178,6 +197,25 @@ final class Dialog {
         }
         if !isQuestion, Rx.has("(?i)\\b(?:\(Request.verbs))\\b", t) { return await start(r) }
         return await think(said)
+    }
+
+    /// Small talk, a question or another command, so not the name of a folder or a change to a request.
+    static func isAside(_ t: String) -> Bool {
+        Rx.has("(?i)^(?:undo|put (?:it|them|everything|all of it|that) back|open|show|what|why|how|when|who|whose|where|did|is|are|was|were|does|do you|can you|tell me|thanks|thank you|nice|cool)\\b", t)
+            || onlyWords(t, from: "hi hello hey the a all of them it that this these those one ones first second third fourth fifth last next two three four five both")
+    }
+
+    /// "organize the PDFs in Downloads", to come back to it later in the conversation.
+    private static func short(_ r: Request) -> String { r.text.split(separator: " ").count <= 14 ? r.text : r.text.split(separator: " ").prefix(12).joined(separator: " ") + " and so on" }
+
+    /// "Which ones?" before anything was looked at.
+    private func describe(_ r: Request) async -> Answer {
+        question = .start(r)
+        let folder = r.folder(current: lastPlace ?? org.place.url) ?? lastPlace ?? org.place.url
+        let (found, why) = await Organizer.fitting(r, in: folder, openFolders: org.openFolders)
+        guard !found.isEmpty else { return Answer(say: (why ?? "I can't find any files like that in \(Place(folder).name).") + " What should I look for instead?") }
+        let names = Self.list(found.prefix(3).map { Rules.withoutExt($0.lastPathComponent) })
+        return Answer(say: "\(files(found.count)) in \(Place(folder).name)\(found.count > 3 ? ", for example" : ":") \(names). \(r.about.isEmpty ? "" : "I'll pick the ones you mean. ")I'll show you a plan first, and nothing moves before you say yes. Should I look?")
     }
 
     // MARK: doing it
@@ -244,8 +282,9 @@ final class Dialog {
         if new.place != nil { all.place = new.place }
         if new.to != nil { all.to = new.to; all.loose = nil }
         if new.dates != nil { all.dates = new.dates; all.datesText = new.datesText }
-        if !new.notTypes.isEmpty { all.notTypes = new.notTypes }
-        if !new.notExts.isEmpty { all.notExts = new.notExts }
+        // "not the PDFs either"
+        all.notTypes = r.notTypes.union(new.notTypes).subtracting(new.types)
+        all.notExts = r.notExts.union(new.notExts).subtracting(new.exts)
         if new.into != nil { all.into = new.into }
         if new.keepNames { all.keepNames = true }
         if !new.types.isEmpty || !new.exts.isEmpty || !new.about.isEmpty {
