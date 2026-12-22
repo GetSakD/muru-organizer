@@ -69,7 +69,7 @@ final class Dialog {
         let t = tidy(said)
         if isYes(t) || isNo(t) || isBye(t) { return min(1.3, pause) }
         let open = "and|or|but|the|a|an|my|to|in|into|on|from|for|of|with|called|named|like|because|so|then|except|put|move|organi[sz]e|sort|please|which|also|is|are|only|just|about|um+|uh+"
-        return Rx.has("(?i)\\b(?:\\(open))[ ,.…]*$|[,…]$", said) ? pause + 2 : pause
+        return Rx.has("(?i)\\b(?:\(open))[ ,.…]*$|[,…]$", said) ? pause + 2 : pause
     }
 
     /// "Um, okay, could you please…" -> the part that matters
