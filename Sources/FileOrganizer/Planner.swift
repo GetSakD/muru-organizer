@@ -34,11 +34,11 @@ enum Planner {
         return branch.isEmpty || normalize(branch) == normalize(top) ? d : d.appendingPathComponent(branch)
     }
 
-    static func build(root: URL, answers: [(OrgUnit, AIAnswer, Date)], courses: [String], rules: [String], into: String? = nil) -> [PlanItem] {
+    static func build(root: URL, answers: [(OrgUnit, AIAnswer, Date)], courses: [String], rules: [String], into: String? = nil, keepNames: Bool = false) -> [PlanItem] {
         var items: [PlanItem] = []
         for (u, a, date) in answers {
             if !rules.isEmpty && a.leaveAlone { continue }
-            let unsure = a.confidence < 0.35 && a.typed == nil
+            var unsure = a.confidence < 0.35 && a.typed == nil
             var top = Taxonomy.typeName(for: u)
             let asked = Rules.cleanName(a.folder, maxLength: 60)
             if CustomRules.asksFor(asked, in: rules) { top = Taxonomy.type(asked)?.name ?? Rules.titleCase(asked) }
@@ -66,7 +66,10 @@ enum Planner {
 
             var note = unsure ? "AI wasn't sure what this is. Rename it here or untick it." : ""
             let name: String
-            if u.isFolder {
+            if keepNames && a.typed == nil {
+                name = u.url.lastPathComponent
+                if unsure { note = into == nil ? "AI wasn't sure what this is. Pick a category or untick it." : "" }
+            } else if u.isFolder {
                 name = a.typed ?? (Rules.isJunk(origStem) ? title : origStem)
                 if note.isEmpty { note = "Whole \(u.kind.rawValue), moved as one piece. Nothing inside changes." }
             } else {
@@ -78,6 +81,7 @@ enum Planner {
                 else { name = Rules.finalFilename(title: title, date: date, ext: ext) }
                 if !u.companions.isEmpty { note = "+ \(u.companions.count) companion file\(u.companions.count == 1 ? "" : "s") move with it" }
             }
+            if keepNames && into != nil { unsure = false }          // nothing was guessed
             let item = PlanItem(unit: u, newName: name, suggested: name, destDir: dest, include: true, note: note, type: top, unsure: unsure, branch: branch,
                                 why: branch.isEmpty ? "" : a.chosen != nil ? "you chose it" : a.why ?? "", canChoose: into == nil && !ownFolder)
             if item.changes { items.append(item) }
@@ -151,6 +155,7 @@ enum Applier {
             guard !name.isEmpty else { res.failed += 1; continue }
             let ext = item.unit.isFolder ? "" : Rules.fullExt(src)
             if !ext.isEmpty { name += "." + ext }
+            if item.newName == src.lastPathComponent { name = item.newName }        // it keeps its name, to the letter
 
             var missing: [String] = []
             var p = item.destDir

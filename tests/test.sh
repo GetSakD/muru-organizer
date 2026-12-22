@@ -93,6 +93,14 @@ clean --ask "organize my school stuff" | grep "ws.md"; hasnt "ws.md"; has "holid
 clean --ask "organize the zip files from today" | grep "I didn't find any"; clean --ask "organize unicorns" | grep "I didn't find any"
 clean --ask "organize everything except zips"; has "holiday.zip"; hasnt "IMG_1.jpg"
 
+echo "== kinds of files by their ending, together in one folder, with the names they have and without the AI"
+fresh; mkdir "$T/d/old"; echo x > "$T/d/bracket v2.stl"; echo x > "$T/d/old/part_7.STL"; echo x > "$T/d/hinge.obj"; echo "Chase statement" > "$T/d/scan1.txt"; age; : > "$ASKED"
+clean --ask "stl files and group them all together nothing else leave evrything else untouched"
+has "STL Files/bracket v2.stl"; has "STL Files/part_7.STL"; has "hinge.obj"; has "scan1.txt"; [ -z "$(asked)" ] || { echo "it asked the AI"; exit 1; }
+"$BIN" --undo; has "bracket v2.stl"; has "old/part_7.STL"
+clean --ask "put the stl and obj files in a folder called Prints and leave the rest alone"
+has "Prints/Bracket v2 2026-12-01.stl"; list | grep -q "^./Prints/Hinge.*obj$" || { list; exit 1; }; has "scan1.txt"
+
 echo "== one folder per type, even next to someone's own PDF folder"
 fresh; mkdir "$T/d/PDF"; echo "Chase statement" > "$T/d/PDF/scan1.pdf"; echo "Laplace transform" > "$T/d/PDF/ws.pdf"; echo "Chase statement" > "$T/d/scan2.pdf"; echo x > "$T/d/Final Guide.docx.pdf"; echo "Chase statement" > "$T/d/3f2b9c1a-77d0-4e1b-9f00-aa12bbccdd56.pdf"; age
 clean --rule "organize the pdf in my downloads" --ask "organize the pdf"
@@ -166,14 +174,15 @@ trap 'kill $FAKE; rm -rf "$T" "$D"' EXIT; mkdir -p "$D"
 echo "Chase statement" > "$D/scan1.txt"; echo "hello" > "$D/Resume Old.txt"; echo "hello" > "$D/Garden Notes.txt"; touch -t 202612010900 "$D"/*; before="$(cd "$D" && ls)"
 talk() { printf '%s\n' "$@" | "$BIN" --talk --ollama fake; }
 got="$(talk "Can you organize the documents?" "the Talking Files folder" "yes" "how's the weather" "what's going to Money?" "why is the bank statement there" "yes, but not the resume" "who are you" "no wait" "stop")"
-says "Which folder should I look in?"; says "You want me to organize the Documents in Talking Files. Is that right?"; says "to Work. Should I go ahead?"; says "I only know about files."; says "1 file goes to Money: Chase Bank Statement."; says "because"
+says "Which folder should I look in?"; says "You want me to organize the Documents in Talking Files. They'd be sorted by topic, unless you say together. Is that right?"; says "to Work. Should I go ahead?"; says "I only know about files."; says "1 file goes to Money: Chase Bank Statement."; says "because"
 says "Resume Old stays where it is. That leaves 2. Should I go ahead?"; says "I haven't changed anything."; says "nothing was moved"
 [ "$(cd "$D" && ls)" = "$before" ] || { echo "it moved files without a yes"; ls "$D"; exit 1; }
 got="$(talk "organize the documents in my Talking Files folder" "Now." "stop")"; says "I won't."
 if echo "$got" | grep -q "I'm looking"; then echo "it started without a yes"; exit 1; fi
 got="$(talk "Um, organize the PDFs. In my Talking Files folder." "no, the documents" "that's right" "put the garden notes in Projects" "skip everything from my bank" "yes" "undo" "no" "bye")"
-says "organize the PDFs in Talking Files. Is that right?"; says "organize the Documents in Talking Files. Is that right?"; says "goes to Projects, and I'll remember that."; says "Chase Bank Statement stays where it is"; says "Organized 2 items"; says "Should I put them back?"; says "I left everything where it is"
+says "organize the PDFs in Talking Files."; says "organize the Documents in Talking Files."; says "goes to Projects, and I'll remember that."; says "Chase Bank Statement stays where it is"; says "Organized 2 items"; says "Should I put them back?"; says "I left everything where it is"
 [ -f "$D/Documents/Projects/Garden Notes 2026-12-01.txt" ] && [ -f "$D/scan1.txt" ] && [ ! -e "$D/Resume Old.txt" ] || { find "$D"; exit 1; }
+got="$(talk "organize the documents in my Talking Files folder" "together" "yes" "no" "stop")"; says "into a folder called Documents. Is that right?"; says "3 files go to Documents"
 got="$(talk "always put receipts in Money" "no")"; says "I didn't add that rule."
 got="$(talk "undo that" "yes please")"; says "Put back 2 items"; [ "$(cd "$D" && ls)" = "$before" ] || { ls "$D"; exit 1; }
 rm -rf "$D"

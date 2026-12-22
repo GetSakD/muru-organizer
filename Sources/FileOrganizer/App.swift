@@ -179,6 +179,7 @@ struct CleanUpView: View {
           VStack(spacing: 20) {
             Text("What should I organize?").font(.largeTitle.weight(.semibold))
             AskBox().frame(maxWidth: 640)
+            if let r = org.toCheck { CheckCard(hasTopic: !r.about.isEmpty).id(r.text).frame(maxWidth: 640) }
             HStack {
                 VStack { Divider() }
                 Text("or a whole folder").foregroundStyle(.secondary)
@@ -274,7 +275,7 @@ struct AskBox: View {
         case .storage:
             storage.scan(r.place.flatMap { p in Place.standard.first { $0.name == p } }?.url ?? Place.everything.url)
             org.section = .storage
-        case .organize: org.ask(r)
+        case .organize: org.check(r)
         }
     }
 
@@ -296,6 +297,80 @@ struct AskBox: View {
             } else {
                 Text(org.askProblem).font(.callout).foregroundStyle(.orange)
             }
+        }
+    }
+}
+
+/// What the app understood, with everything that can be meant in two ways as a question. Nothing starts before "Yes".
+struct CheckCard: View {
+    @EnvironmentObject var org: Organizer
+    @State var hasTopic: Bool               // from the start, so the field stays while someone empties it to type something else
+    @State private var found: [URL]?
+
+    /// Only shown while there is a request to check.
+    private var r: Request { org.toCheck ?? Request("") }
+    private func bind<T>(_ path: WritableKeyPath<Request, T>) -> Binding<T> {
+        Binding(get: { r[keyPath: path] }, set: { org.toCheck?[keyPath: path] = $0 })
+    }
+    private var together: Binding<Bool> {
+        Binding(get: { r.into != nil }, set: { org.toCheck?.into = $0 ? r.groupName ?? "Together" : nil })
+    }
+    private var what: String {
+        var one = r
+        (one.into, one.keepNames, one.about) = (nil, false, "")
+        return one.summary(in: org.place.name)
+    }
+    private var count: String {
+        guard let found else { return "Counting the files…" }
+        if found.isEmpty { return "I can't find any. Is it another folder?" }
+        let names = found.prefix(3).map(\.lastPathComponent).joined(separator: ", ")
+        return r.about.isEmpty ? "\(found.count) found: \(names)\(found.count > 3 ? "…" : "")" : "I'll look through \(found.count) and pick the ones you mean."
+    }
+    /// Counts again when the folder or the kind of files changes, not while a name is typed.
+    private var counted: String { org.place.id + what }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Did I get this right?").font(.headline)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(what).font(.title3.weight(.medium))
+                Text(count).font(.callout).foregroundStyle(found?.isEmpty == true ? .orange : .secondary).lineLimit(2)
+            }
+            HStack { Text("Which folder?"); PlacePicker(place: $org.place) }
+            if hasTopic {
+                HStack { Text("Only files about"); TextField("anything", text: bind(\.about)).textFieldStyle(.roundedBorder) }
+            }
+            Picker("Where should they go?", selection: together) {
+                Text("Together in one folder").tag(true)
+                Text("Sorted by topic").tag(false)
+            }
+            .pickerStyle(.radioGroup)
+            if r.into != nil {
+                HStack {
+                    Text("Folder name")
+                    TextField("Folder name", text: Binding(get: { r.into ?? "" }, set: { org.toCheck?.into = $0 })).textFieldStyle(.roundedBorder).labelsHidden()
+                }
+            }
+            Toggle("Give them clearer names", isOn: Binding(get: { !r.keepNames }, set: { org.toCheck?.keepNames = !$0 })).toggleStyle(.checkbox)
+            HStack {
+                Text("Everything else stays where it is.").font(.callout).foregroundStyle(.secondary)
+                Spacer()
+                Button("Cancel", role: .cancel) { org.toCheck = nil }
+                Button("Yes, Show Me the Plan") {
+                    var ok = r
+                    if let name = ok.into { ok.into = Rules.cleanName(name, maxLength: 60) }
+                    org.toCheck = nil
+                    org.ask(ok)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(found?.isEmpty != false || r.into.map { Rules.cleanName($0, maxLength: 60).isEmpty } == true)
+            }
+        }
+        .padding(16).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
+        .task(id: counted) {
+            found = nil
+            let urls = await Organizer.fitting(r, in: org.place.url, openFolders: org.openFolders)
+            if !Task.isCancelled { found = urls }
         }
     }
 }
@@ -350,8 +425,10 @@ struct ReviewView: View {
     @EnvironmentObject var org: Organizer
     let rootName: String
     private var count: Int { org.plan.filter(\.include).count }
+    /// The app couldn't tell what it is, so it asks.
+    private func asks(_ p: PlanItem) -> Bool { p.unsure && p.canChoose }
     private var groups: [DestGroup] {
-        Dictionary(grouping: Array(org.plan.indices), by: { org.plan[$0].destDir.path })
+        Dictionary(grouping: org.plan.indices.filter { !asks(org.plan[$0]) }, by: { org.plan[$0].destDir.path })
             .sorted { $0.key.localizedStandardCompare($1.key) == .orderedAscending }
             .map { DestGroup(path: $0.key, idx: $0.value) }
     }
@@ -370,6 +447,18 @@ struct ReviewView: View {
             }
             .padding()
             List {
+                let unsure = org.plan.indices.filter { asks(org.plan[$0]) }
+                if !unsure.isEmpty {
+                    Section {
+                        ForEach(unsure, id: \.self) { i in ReviewRow(item: $org.plan[i]) }
+                    } header: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "questionmark.circle.fill").foregroundStyle(.orange)
+                            Text("I'm not sure about \(unsure.count == 1 ? "this one" : "these \(unsure.count)"). Where should \(unsure.count == 1 ? "it" : "they") go?").font(.headline)
+                        }
+                        .padding(.vertical, 3)
+                    }
+                }
                 ForEach(groups) { g in
                     let path = g.path, idx = g.idx
                     Section {
@@ -425,7 +514,7 @@ struct ReviewRow: View {
             }
             Spacer()
             if item.canChoose {
-                Menu(item.branch.isEmpty ? "No category" : item.branch) {
+                Menu(item.unsure ? "Pick a category" : item.branch.isEmpty ? "No category" : item.branch) {
                     ForEach(Taxonomy.branches.map(\.name) + org.courses.map { Rules.cleanName($0, maxLength: 60) }, id: \.self) { b in
                         Button(b) { org.choose(b, for: item.id) }
                     }

@@ -222,12 +222,17 @@ final class Dialog {
         if new.place != nil { all.place = new.place }
         if new.dates != nil { all.dates = new.dates; all.datesText = new.datesText }
         if !new.notTypes.isEmpty { all.notTypes = new.notTypes }
+        if !new.notExts.isEmpty { all.notExts = new.notExts }
         if new.into != nil { all.into = new.into }
-        if !new.types.isEmpty || !new.about.isEmpty {
+        if new.keepNames { all.keepNames = true }
+        if !new.types.isEmpty || !new.exts.isEmpty || !new.about.isEmpty {
             let more = Rx.has("(?i)^(?:and|also|plus)\\b|\\b(?:too|also|as well)\\W*$", said)
             all.types = more ? r.types.union(new.types) : new.types
+            all.exts = more ? r.exts.union(new.exts) : new.exts
             all.about = new.about.isEmpty && more ? r.about : new.about
+            if r.into == r.groupName { all.into = new.into ?? all.groupName }        // the name was made up from the kind of files
         }
+        if new.byTopic { all.into = nil } else if new.together { all.into = new.into ?? all.groupName }
         all.text = "organize " + (all.place.map { all.summary(in: $0) } ?? Rx.replace(" in $", in: all.summary(in: ""), with: ""))
         return all
     }
@@ -244,7 +249,8 @@ final class Dialog {
         question = .start(r)
         if action == .storage { return Answer(say: "You want me to look for duplicates and huge files in \(spaceFolder(r).name == "Everything" ? "your whole home folder" : spaceFolder(r).name). Is that right?") }
         let what = r.summary(in: r.place ?? lastPlace.map { Place($0).name } ?? org.place.name)
-        return Answer(say: "You want me to organize \(what.hasPrefix("Everything") ? "e" + what.dropFirst() : "the " + what). Is that right?")
+        let sorted = r.into == nil && !r.byTopic && r.kinds != nil ? " They'd be sorted by topic, unless you say together." : ""
+        return Answer(say: "You want me to organize \(what.hasPrefix("Everything") ? "e" + what.dropFirst() : "the " + what).\(sorted) Is that right?")
     }
 
     private func organize(_ r: Request) async -> Answer {
@@ -275,7 +281,7 @@ final class Dialog {
 
     private func files(_ n: Int) -> String { "\(n) file\(n == 1 ? "" : "s")" }
 
-    static func list(_ s: [String]) -> String {
+    nonisolated static func list(_ s: [String]) -> String {
         s.count < 2 ? s.first ?? "" : s.dropLast().joined(separator: ", ") + " and " + s.last!
     }
 
@@ -379,8 +385,11 @@ final class Dialog {
     private func match(_ what: String) -> [Int] {
         if Rx.fullMatch("(?i)(?:them|these|those|it|all|everything|all of (?:them|it|these))(?: all)?", what) { return Array(org.plan.indices) }
         let r = Request(Rx.replace("(?i)\\b(?:ones?|stuff|things?)\\b", in: what, with: ""))
-        if r.types.isEmpty && r.about.isEmpty { return [] }
-        let inType = org.plan.indices.filter { r.types.isEmpty || r.types.contains(org.plan[$0].type) }
+        if r.kinds == nil && r.about.isEmpty { return [] }
+        let inType = org.plan.indices.filter { i in
+            let p = org.plan[i]
+            return r.kinds == nil || r.types.contains(Taxonomy.typeName(for: p.unit)) || !p.unit.isFolder && r.exts.contains(p.source.pathExtension.lowercased())
+        }
         if r.about.isEmpty { return inType }
         func words(_ s: String) -> [String] { Rx.all("[\\p{L}\\p{N}]+", in: s.lowercased()) }
         let wanted = words(r.about).filter { $0 != "the" && $0 != "and" }.map { $0.count > 3 && $0.hasSuffix("s") ? String($0.dropLast()) : $0 }

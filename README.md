@@ -33,14 +33,17 @@ Needs macOS 14 or newer and an Apple chip (M1 or newer). The first time it opens
 organize the PDFs in Downloads from last week
 put bank statements in a folder called Taxes
 organize everything on my desktop except screenshots
+group all my STL files together, leave everything else
 ```
+
+Before it starts, it shows what it understood and how many files that is, and asks what you didn't say: which folder, together or sorted by topic, and whether to give them clearer names. If it can't tell what a file is, it asks you in the review.
 
 ### Talk with it
 
 Press the microphone (⌘L) and have a conversation:
 
 > **You:** Organize the PDFs in my downloads.\
-> **App:** You want me to organize the PDFs in Downloads. Is that right?\
+> **App:** You want me to organize the PDFs in Downloads. They'd be sorted by topic, unless you say together. Is that right?\
 > **You:** Yes.\
 > **App:** 52 files go to School, 17 to Personal and 5 to Work. Should I go ahead?\
 > **You:** Skip the resumes.
