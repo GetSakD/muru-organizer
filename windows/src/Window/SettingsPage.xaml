@@ -3,7 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:l="clr-namespace:FileOrganizer">
     <UserControl.Resources>
-        <Style x:Key="Card" TargetType="Border">
+        <Style x:Key="CardBox" TargetType="Border">
             <Setter Property="Background" Value="{DynamicResource Card}" />
             <Setter Property="BorderBrush" Value="{DynamicResource CardEdge}" />
             <Setter Property="BorderThickness" Value="1" />
@@ -23,7 +23,7 @@
     <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
         <StackPanel MaxWidth="680" Margin="24,0,24,28">
             <TextBlock Style="{StaticResource Head}" Text="Updates" />
-            <Border Style="{StaticResource Card}">
+            <Border Style="{StaticResource CardBox}">
                 <StackPanel>
                     <DockPanel DataContext="{Binding Updater}">
                         <Button x:Name="CheckButton" DockPanel.Dock="Right" Content="Check for Updates" Click="Check" VerticalAlignment="Center" />
@@ -38,10 +38,10 @@
             </Border>
 
             <TextBlock Style="{StaticResource Head}" Text="Your rules" />
-            <Border Style="{StaticResource Card}"><l:RulesBox /></Border>
+            <Border Style="{StaticResource CardBox}"><l:RulesBox /></Border>
 
             <TextBlock Style="{StaticResource Head}" Text="AI (runs on this PC)" />
-            <Border Style="{StaticResource Card}">
+            <Border Style="{StaticResource CardBox}">
                 <StackPanel>
                     <l:AIBadge HorizontalAlignment="Left" />
                     <Rectangle Style="{StaticResource Split}" />
@@ -54,7 +54,7 @@
             </Border>
 
             <TextBlock Style="{StaticResource Head}" Text="Cleaning" />
-            <Border Style="{StaticResource Card}">
+            <Border Style="{StaticResource CardBox}">
                 <StackPanel DataContext="{Binding Org}">
                     <CheckBox Style="{StaticResource Switch}" IsChecked="{Binding ReviewFirst}" Content="Show the review before moving anything" />
                     <Rectangle Style="{StaticResource Split}" />
@@ -68,7 +68,7 @@
             <TextBlock Style="{StaticResource Caption}" Margin="4,8,0,0" TextWrapping="Wrap" Text="Each class gets its own branch, for example PDFs › CSS 142 Computer Programming. Add new classes each term." />
 
             <TextBlock Style="{StaticResource Head}" Text="The folders" />
-            <Border Style="{StaticResource Card}">
+            <Border Style="{StaticResource CardBox}">
                 <StackPanel>
                     <ItemsControl x:Name="Types" Focusable="False">
                         <ItemsControl.ItemTemplate>

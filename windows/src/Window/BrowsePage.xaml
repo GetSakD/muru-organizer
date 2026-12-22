@@ -98,7 +98,7 @@
                 <Button x:Name="OpenButton" Click="OpenIt" Margin="0,0,8,0" />
                 <Button x:Name="FindButton" Content="Show in File Explorer" Click="FindIt" />
             </StackPanel>
-            <Border x:Name="Preview" Background="{DynamicResource Quiet}" CornerRadius="8" Margin="0,12,0,0" Padding="8">
+            <Border x:Name="Preview" Background="{DynamicResource Soft}" CornerRadius="8" Margin="0,12,0,0" Padding="8">
                 <Grid>
                     <Image x:Name="PreviewPicture" StretchDirection="DownOnly" RenderOptions.BitmapScalingMode="HighQuality" AutomationProperties.Name="Preview" />
                     <TextBox x:Name="PreviewText" Style="{StaticResource PlainText}" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" FontFamily="{StaticResource Mono}" FontSize="12" AutomationProperties.Name="Preview" />

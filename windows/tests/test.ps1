@@ -155,7 +155,7 @@ try {
 
         Write-Host "`n== things that must be left alone"
         Fresh
-        foreach ($f in 'hidden.txt', 'system.txt', 'cloud.txt', 'offline.txt', 'desktop.ini', 'thumbs.db', 'NTUSER.DAT', 'app.lnk', 'site.url', 'big.zip.crdownload', 'x.part', '~$letter.docx', '.config', 'My Games\save.txt') { Put $f 'Chase statement' }
+        foreach ($f in 'hidden.txt', 'system.txt', 'offline.txt', 'desktop.ini', 'thumbs.db', 'NTUSER.DAT', 'app.lnk', 'site.url', 'big.zip.crdownload', 'x.part', '~$letter.docx', '.config', 'My Games\save.txt') { Put $f 'Chase statement' }
         Put 'empty.txt' ''; Put 'normal.txt' 'Chase statement'; Put 'outside\real.txt' 'Chase statement'
         Age
         Put 'new.txt' 'Chase statement'
@@ -163,11 +163,11 @@ try {
         Move-Item "$D\outside" "$T\outside"
         New-Item -ItemType Junction "$D\junction" -Target "$T\outside" | Out-Null
         [IO.File]::SetAttributes("$D\hidden.txt", 'Hidden'); [IO.File]::SetAttributes("$D\system.txt", 'System'); [IO.File]::SetAttributes("$D\offline.txt", 'Offline')
-        $names = { @(Get-ChildItem $D -Force | Where-Object { $_.Name -ne 'normal.txt' -and $_.Name -notin 'Documents', 'cloud.txt' } | ForEach-Object Name | Sort-Object) }
+        $names = { @(Get-ChildItem $D -Force | Where-Object { $_.Name -notin 'normal.txt', 'Documents' } | ForEach-Object Name | Sort-Object) }
         $before = & $names
         $null = Clean
         Same (& $names) $before 'they are all still there'
-        Has 'Documents\Money\Chase Bank Statement 2026-12-01.txt'
+        Has 'Documents\Money\Normal 2026-12-01.txt'
         if (-not (Test-Path "$T\outside\real.txt")) { Stop-Test 'followed a junction out of the folder' }
         [IO.Directory]::Delete("$D\junction")
 

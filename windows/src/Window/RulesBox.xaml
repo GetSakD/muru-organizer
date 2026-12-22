@@ -4,7 +4,7 @@
              xmlns:l="clr-namespace:FileOrganizer">
     <StackPanel>
         <TextBlock Style="{StaticResource Quiet}" FontSize="12" Text="Tell it how you want things sorted" />
-        <Border CornerRadius="9" Background="{DynamicResource Quiet}" Padding="12,9" Margin="0,6,0,0">
+        <Border CornerRadius="9" Background="{DynamicResource Soft}" Padding="12,9" Margin="0,6,0,0">
             <DockPanel>
                 <TextBlock Text="&gt;" FontFamily="{StaticResource Mono}" FontWeight="Bold" Foreground="{DynamicResource Accent}" VerticalAlignment="Center" />
                 <Button x:Name="AddButton" DockPanel.Dock="Right" Content="Add" Click="Add" IsEnabled="False" FontFamily="{StaticResource Mono}" />

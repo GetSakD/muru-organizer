@@ -15,6 +15,15 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        // an update that can't open must close, so the installer can put the old version back
+        if (_args is not ["--started", _]) DispatcherUnhandledException += (_, problem) =>
+        {
+            problem.Handled = true;
+            try { File.AppendAllText(Path.Combine(Store.Dir, "errors.txt"), $"{DateTime.Now:s} {Installer.Version}\n{problem.Exception}\n\n"); }
+            catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
+            MessageBox.Show($"Something went wrong: {problem.Exception.Message}\n\nYour files are safe, and every move is in History.", "File Organizer");
+            if (MainWindow is not { IsVisible: true }) Shutdown(1);
+        };
         Org = new Organizer();
         Theme.Follow();
         var window = new MainWindow();

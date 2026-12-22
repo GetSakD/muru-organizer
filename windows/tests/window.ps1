@@ -63,9 +63,9 @@ try {
         Get-ChildItem $Desktop -Recurse -File | ForEach-Object { $_.CreationTime = $_.LastWriteTime = '2026-12-01 09:00' }
         $before = Files
 
-        $app = Start-Process $Bin -PassThru
-        for ($i = 0; $i -lt 60 -and -not $app.MainWindowHandle; $i++) { Start-Sleep 1; $app.Refresh() }
-        $Window = $A::FromHandle($app.MainWindowHandle)
+        $Running = Start-Process $Bin -PassThru
+        for ($i = 0; $i -lt 60 -and -not $Running.MainWindowHandle; $i++) { Start-Sleep 1; $Running.Refresh() }
+        $Window = $A::FromHandle($Running.MainWindowHandle)
         Type 'Tell it how you want things sorted' 'put receipts in a folder called Receipts'
         Press 'Add'
         Picture '1-clean-up'
@@ -100,9 +100,9 @@ try {
         Picture '10-undone'
         if (Compare-Object $before (Files)) { throw 'undo did not put everything back' }
         Press 'Hide the sidebar'; Picture '11-no-sidebar'
-        $app.CloseMainWindow() | Out-Null
-        if (-not $app.WaitForExit(10000)) { throw 'the window did not close' }
+        $Running.CloseMainWindow() | Out-Null
+        if (-not $Running.WaitForExit(10000)) { throw 'the window did not close' }
         Write-Host "ok: $Look"
     }
 }
-finally { if ($app -and -not $app.HasExited) { $app.Kill() }; if (-not $Fake.HasExited) { $Fake.Kill() } }
+finally { if ($Running -and -not $Running.HasExited) { $Running.Kill() }; if (-not $Fake.HasExited) { $Fake.Kill() } }
