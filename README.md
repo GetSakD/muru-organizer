@@ -66,7 +66,18 @@ Hearing and talking run on your Mac, with [Parakeet](https://huggingface.co/moon
 
 ### What a request can do
 
-It only sorts the files you asked for. Folder names, file types and dates are checked first, and the AI picks files by what they're about. A request works inside one folder, so it can't move files from Desktop to Documents.
+It only sorts the files you asked for. Folder names, file types and dates are checked first, and the AI picks files by what they're about. It works in one folder at a time.
+
+### Move files somewhere else
+
+```
+move the PDFs from Desktop to Documents
+move last week's photos from Downloads to Pictures by month
+move my Robotics folder to Documents
+put the receipts from Downloads in a folder called Taxes in Documents
+```
+
+A folder that was organized before stays organized: new files go into its folders by type. In any other folder they land right where you said, with the names they have. You can change both before it starts, and **Undo** brings everything back.
 
 ### Rules it always follows
 

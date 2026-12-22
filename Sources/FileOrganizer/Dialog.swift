@@ -242,6 +242,7 @@ final class Dialog {
         guard new.action == r.action, !new.isEmpty, t.split(separator: " ").count <= 12 else { return nil }
         var all = r
         if new.place != nil { all.place = new.place }
+        if new.to != nil { all.to = new.to; all.loose = nil }
         if new.dates != nil { all.dates = new.dates; all.datesText = new.datesText }
         if !new.notTypes.isEmpty { all.notTypes = new.notTypes }
         if !new.notExts.isEmpty { all.notExts = new.notExts }
@@ -265,7 +266,7 @@ final class Dialog {
     private func start(_ r: Request, _ action: Request.Action = .organize) async -> Answer {
         var r = r
         r.action = action
-        if r.elsewhere != nil || r.cant != nil && r.isEmpty { return await organize(r) }          // it can't do that, and says so
+        if r.cant != nil && r.isEmpty { return await organize(r) }          // it can't do that, and says so
         if action == .organize, r.place == nil, lastPlace == nil {
             question = .place(r.text)
             return Answer(say: "Which folder should I look in? Desktop, Downloads, or another one?")
@@ -273,14 +274,14 @@ final class Dialog {
         question = .start(r)
         if action == .storage { return Answer(say: "You want me to look for duplicates and huge files in \(spaceFolder(r).name == "Everything" ? "your whole home folder" : spaceFolder(r).name). Is that right?") }
         let what = r.summary(in: r.place ?? lastPlace.map { Place($0).name } ?? org.place.name)
-        let sorted = r.cant != nil ? " " + r.cant! : r.into == nil && !r.byTopic && !r.stay && r.byDate == nil && r.kinds != nil ? " They'd be sorted by topic, unless you say together." : ""
+        let sorted = r.cant != nil ? " " + r.cant! : r.into == nil && r.to == nil && !r.byTopic && !r.stay && r.byDate == nil && r.kinds != nil ? " They'd be sorted by topic, unless you say together." : ""
         return Answer(say: "You want me to organize \(what.hasPrefix("Everything") ? "e" + what.dropFirst() : "the " + what).\(sorted) Is that right?")
     }
 
     private func organize(_ r: Request) async -> Answer {
         org.section = .cleanUp
         if r.place == nil, let lastPlace { org.place = Place(lastPlace) }
-        if r.elsewhere == nil && (r.cant == nil || !r.isEmpty) {
+        if r.cant == nil || !r.isEmpty {
             await tell("Okay, I'm looking. Nothing moves yet.")
         }
         if Task.isCancelled { return Answer(say: "Okay, I stopped.") }       // End was pressed while it was talking

@@ -34,7 +34,7 @@ enum Planner {
         return branch.isEmpty || normalize(branch) == normalize(top) ? d : d.appendingPathComponent(branch)
     }
 
-    static func build(root: URL, answers: [(OrgUnit, AIAnswer, Date)], courses: [String], rules: [String], into: String? = nil, keepNames: Bool = false, stay: Bool = false, byDate: Request.Period? = nil) -> [PlanItem] {
+    static func build(root: URL, answers: [(OrgUnit, AIAnswer, Date)], courses: [String], rules: [String], into: String? = nil, keepNames: Bool = false, stay: Bool = false, byDate: Request.Period? = nil, loose: Bool = false) -> [PlanItem] {
         let period = DateFormatter()
         period.locale = Locale(identifier: "en_US"); period.dateFormat = byDate == .year ? "yyyy" : "MMMM yyyy"
         var items: [PlanItem] = []
@@ -53,7 +53,7 @@ enum Planner {
             if ownFolder && !CustomRules.mention(branch, in: rules) { branch = "" }
             if let into { top = Taxonomy.type(into)?.name ?? Rules.titleCase(into); branch = "" }       // they said where it goes
             if byDate != nil { branch = period.string(from: date) }
-            let dest = stay ? u.url.deletingLastPathComponent() : folder(root, top, branch)
+            let dest = stay ? u.url.deletingLastPathComponent() : loose ? root : folder(root, top, branch)
             if stay && u.isFolder { continue }
             // a folder can't move into itself (someone's own "Photos" folder that is one big shoot)
             if u.isFolder && (dest.path.lowercased() + "/").hasPrefix(u.url.path.lowercased() + "/") { continue }
@@ -85,9 +85,9 @@ enum Planner {
                 else { name = Rules.finalFilename(title: title, date: date, ext: ext) }
                 if !u.companions.isEmpty { note = "+ \(u.companions.count) companion file\(u.companions.count == 1 ? "" : "s") move with it" }
             }
-            if keepNames && (into != nil || byDate != nil) || stay { unsure = false; note = "" }          // nothing was guessed
+            if keepNames && (into != nil || byDate != nil || loose) || stay { unsure = false; note = "" }          // nothing was guessed
             let item = PlanItem(unit: u, newName: name, suggested: name, destDir: dest, include: true, note: note, type: top, unsure: unsure, branch: branch,
-                                why: branch.isEmpty || byDate != nil ? "" : a.chosen != nil ? "you chose it" : a.why ?? "", canChoose: into == nil && !ownFolder && !stay && byDate == nil)
+                                why: branch.isEmpty || byDate != nil || loose ? "" : a.chosen != nil ? "you chose it" : a.why ?? "", canChoose: into == nil && !ownFolder && !stay && !loose && byDate == nil)
             if item.changes { items.append(item) }
         }
         return items.sorted { $0.destDir.path.localizedStandardCompare($1.destDir.path) == .orderedAscending }
@@ -142,9 +142,12 @@ enum Applier {
     struct Result { var record: RunRecord; var moved = 0; var failed = 0 }
 
     /// Moves nothing if the undo log can't be written. Call `log.finish()` once the record is saved.
-    static func run(plan: [PlanItem], root: URL, openLog: (String) throws -> MoveLog, tell: (Int) -> Void = { _ in }) throws -> (Result, MoveLog) {
+    /// `from` is the folder the files are in, `root` the one they go to. That is the same folder in most cases.
+    static func run(plan: [PlanItem], from: URL, root: URL, openLog: (String) throws -> MoveLog, tell: (Int) -> Void = { _ in }) throws -> (Result, MoveLog) {
         let fm = FileManager.default
-        var rec = RunRecord(file: "\(Int(Date().timeIntervalSince1970)).json", date: Date(), folder: root.path,
+        var number = Int(Date().timeIntervalSince1970)
+        while fm.fileExists(atPath: Organizer.dataDir.appendingPathComponent("\(number).json").path) { number += 1 }      // two in the same second
+        var rec = RunRecord(file: "\(number).json", date: Date(timeIntervalSince1970: Double(number)), folder: from.path,
                             moves: [], createdFolders: [], undone: false)
         let log = try openLog(rec.file)
         var res = Result(record: rec)
@@ -163,7 +166,7 @@ enum Applier {
 
             var missing: [String] = []
             var p = item.destDir
-            while !fm.fileExists(atPath: p.path) && p.path.hasPrefix(root.path) { missing.append(p.path); p = p.deletingLastPathComponent() }
+            while !fm.fileExists(atPath: p.path) && p.path.hasPrefix(root.deletingLastPathComponent().path) { missing.append(p.path); p = p.deletingLastPathComponent() }
             do { try fm.createDirectory(at: item.destDir, withIntermediateDirectories: true) } catch { res.failed += 1; continue }
             rec.createdFolders += missing
 
@@ -184,7 +187,7 @@ enum Applier {
                 do {
                     try fm.moveItem(at: from, to: to)        // never overwrites
                     rec.moves.append(Move(from: from.path, to: to.path))
-                    FinderLook.tag(to, type: item.type)
+                    if item.destDir.path != root.path { FinderLook.tag(to, type: item.type) }
                 } catch { ok = false }
             }
             if ok { res.moved += 1 } else { res.failed += 1 }
@@ -195,7 +198,7 @@ enum Applier {
         var removed: [String] = []
         for parent in touchedParents.sorted(by: { $0.count > $1.count }) {
             var d = URL(fileURLWithPath: parent)
-            while d.path.hasPrefix(root.path) && d.path != root.path {
+            while d.path.hasPrefix(from.path + "/") {
                 guard let items = try? fm.contentsOfDirectory(atPath: d.path),
                       items.allSatisfy({ $0 == ".DS_Store" || $0 == "Icon\r" || $0 == ".localized" }) else { break }
                 if (try? fm.removeItem(at: d)) != nil { removed.append(d.path) } else { break }
@@ -203,12 +206,13 @@ enum Applier {
             }
         }
         rec.removedFolders = removed
-        rec.marked = Set(plan.map(\.type)).map { root.appendingPathComponent($0) }
+        let tops = Set(plan.filter { $0.destDir.path != root.path }.map(\.type))
+        rec.marked = tops.map { root.appendingPathComponent($0) }
             .filter { Inventory.isDir($0) && !FinderLook.isOurs($0) && !rec.createdFolders.contains($0.path) }.map(\.path)
-        for top in Set(plan.map(\.type)) { FinderLook.decorate(root.appendingPathComponent(top), type: top) }
+        for top in tops { FinderLook.decorate(root.appendingPathComponent(top), type: top) }
         // the map described the numbered folders; once they are gone it has nothing to describe
-        let left = (try? fm.contentsOfDirectory(atPath: root.path)) ?? []
-        if !left.contains(where: Taxonomy.isOldNumbered) { try? fm.removeItem(at: root.appendingPathComponent(Taxonomy.oldMap)) }
+        let left = (try? fm.contentsOfDirectory(atPath: from.path)) ?? []
+        if !left.contains(where: Taxonomy.isOldNumbered) { try? fm.removeItem(at: from.appendingPathComponent(Taxonomy.oldMap)) }
         res.record = rec
         return (res, log)
     }

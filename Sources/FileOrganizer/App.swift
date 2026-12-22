@@ -322,18 +322,19 @@ struct CheckCard: View {
     private func bind<T>(_ path: WritableKeyPath<Request, T>) -> Binding<T> {
         Binding(get: { r[keyPath: path] }, set: { org.toCheck?[keyPath: path] = $0 })
     }
-    private enum Goal { case together, byTopic, byMonth, byYear, stay }
+    private enum Goal { case loose, together, byTopic, byMonth, byYear, stay }
     private var goal: Binding<Goal> {
-        Binding(get: { r.stay ? .stay : r.into != nil ? .together : r.byDate == .month ? .byMonth : r.byDate == .year ? .byYear : .byTopic }, set: {
+        Binding(get: { r.stay ? .stay : r.to != nil && r.loose == true ? .loose : r.into != nil ? .together : r.byDate == .month ? .byMonth : r.byDate == .year ? .byYear : .byTopic }, set: {
             org.toCheck?.into = $0 == .together ? r.groupName ?? "All Files" : nil
             org.toCheck?.stay = $0 == .stay
+            if r.to != nil { org.toCheck?.loose = $0 == .loose }
             org.toCheck?.byDate = $0 == .byMonth ? .month : $0 == .byYear ? .year : nil
             if $0 == .stay { org.toCheck?.keepNames = false }       // or there would be nothing to do
         })
     }
     private var what: String {
         var one = r
-        (one.into, one.keepNames, one.stay, one.byDate, one.about) = (nil, false, false, nil, "")
+        (one.into, one.keepNames, one.stay, one.byDate, one.about, one.to) = (nil, false, false, nil, "", nil)
         return one.summary(in: org.place.name)
     }
     private var count: String {
@@ -343,7 +344,7 @@ struct CheckCard: View {
         return r.about.isEmpty ? "\(found.count) found: \(names)\(found.count > 3 ? "…" : "")" : "I'll look through \(found.count) and pick the ones you mean."
     }
     /// Counts again when the folder or the kind of files changes, not while a name is typed.
-    private var counted: String { org.place.id + what }
+    private var counted: String { org.place.id + what + (r.to ?? "") }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -354,25 +355,34 @@ struct CheckCard: View {
                 Text(count).font(.callout).foregroundStyle(found?.isEmpty == true ? .orange : .secondary).lineLimit(2)
                 if let waiting { Text(waiting).font(.callout).foregroundStyle(.orange) }
             }
-            HStack { Text("Which folder?"); PlacePicker(place: $org.place) }
+            if r.whole == nil { HStack { Text(r.to == nil ? "Which folder?" : "From"); PlacePicker(place: $org.place) } }
+            if let to = r.to {
+                HStack {
+                    Text("To")
+                    PlacePicker(place: Binding(get: { Place(URL(fileURLWithPath: to)) }, set: { org.toCheck?.to = $0.url.path }))
+                }
+            }
             if hasTopic {
                 HStack { Text("Only files about"); TextField("anything", text: bind(\.about)).textFieldStyle(.roundedBorder) }
             }
-            Picker("Where should they go?", selection: goal) {
-                Text("Together in one folder").tag(Goal.together)
-                Text("Sorted by topic").tag(Goal.byTopic)
-                Text("Sorted by month").tag(Goal.byMonth)
-                Text("Sorted by year").tag(Goal.byYear)
-                Text("Nowhere, only give them better names").tag(Goal.stay)
+            if r.whole == nil {
+                Picker("Where should they go?", selection: goal) {
+                    if let to = r.to { Text("Right in \(Request.placeName(to))").tag(Goal.loose) }
+                    Text("Together in one folder").tag(Goal.together)
+                    Text("Sorted by topic").tag(Goal.byTopic)
+                    Text("Sorted by month").tag(Goal.byMonth)
+                    Text("Sorted by year").tag(Goal.byYear)
+                    if r.to == nil { Text("Nowhere, only give them better names").tag(Goal.stay) }
+                }
+                .pickerStyle(.radioGroup)
             }
-            .pickerStyle(.radioGroup)
             if r.into != nil {
                 HStack {
                     Text("Folder name")
                     TextField("Folder name", text: Binding(get: { r.into ?? "" }, set: { org.toCheck?.into = $0 })).textFieldStyle(.roundedBorder).labelsHidden()
                 }
             }
-            if !r.stay { Toggle("Give them clearer names", isOn: Binding(get: { !r.keepNames }, set: { org.toCheck?.keepNames = !$0 })).toggleStyle(.checkbox) }
+            if !r.stay && r.whole == nil { Toggle("Give them clearer names", isOn: Binding(get: { !r.keepNames }, set: { org.toCheck?.keepNames = !$0 })).toggleStyle(.checkbox) }
             HStack {
                 Text("Everything else stays where it is.").font(.callout).foregroundStyle(.secondary)
                 Spacer()
@@ -384,7 +394,7 @@ struct CheckCard: View {
                     org.ask(ok)
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(found?.isEmpty != false || r.into.map { Rules.cleanName($0, maxLength: 60).isEmpty } == true)
+                .disabled(found?.isEmpty != false || r.to == org.place.url.path || r.into.map { Rules.cleanName($0, maxLength: 60).isEmpty } == true)
             }
         }
         .padding(16).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
@@ -547,7 +557,7 @@ struct ReviewView: View {
                     } header: {
                         HStack(spacing: 8) {
                             Image(systemName: "folder.fill").foregroundStyle(Color(nsColor: typeColor(path)))
-                            Text(prettyPath(path.replacingOccurrences(of: org.root.path, with: "/" + rootName))).font(.headline)
+                            Text(prettyPath(org.target.path == org.root.path ? path.replacingOccurrences(of: org.root.path, with: "/" + rootName) : path)).font(.headline)
                             Text("\(idx.count)").foregroundStyle(.secondary)
                             if !FileManager.default.fileExists(atPath: path) {
                                 Text("new folder").font(.caption).padding(.horizontal, 6).background(.green.opacity(0.18), in: Capsule())

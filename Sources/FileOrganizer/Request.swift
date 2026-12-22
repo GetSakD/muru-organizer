@@ -31,7 +31,9 @@ struct Request {
     var datesText = ""
     var about = ""                          // empty: everything that fits the rest
     var into: String?                       // the folder it should go in
-    var elsewhere: String?                  // it asks to move files to another place, like Desktop to Documents
+    var to: String?                         // the other place the files should move to, like Documents
+    var whole: String?                      // a folder that moves in one piece: "move my Robotics folder to Documents"
+    var loose: Bool?                        // right in that place, not in folders by type. nil: whatever fits the place
     var together = false                    // all in one folder
     var byTopic = false                     // in folders by category
     var keepNames = false
@@ -44,7 +46,7 @@ struct Request {
     var cant: String?                       // the part it can't do, said in full
 
     var isEmpty: Bool {
-        place == nil && types.isEmpty && notTypes.isEmpty && exts.isEmpty && notExts.isEmpty && dates == nil && about.isEmpty && into == nil
+        place == nil && to == nil && whole == nil && types.isEmpty && notTypes.isEmpty && exts.isEmpty && notExts.isEmpty && dates == nil && about.isEmpty && into == nil
             && !together && !byTopic && !keepNames && !stay && !looseOnly && byDate == nil && inName.isEmpty && nameStart.isEmpty
     }
 
@@ -70,12 +72,14 @@ struct Request {
 
     /// Shown on screen, so a misunderstanding is easy to spot.
     func summary(in folder: String) -> String {
+        if let whole { return "The folder \(Self.placeName(whole))" + (to.map { ", moved to \(Self.placeName($0))" } ?? "") }
         var s = kinds ?? "Everything"
         if let not = Self.name(notExts, notTypes) { s += " except " + not }
         if !inName.isEmpty { s += " with “\(inName)” in the name" }
         if !nameStart.isEmpty { s += " whose name starts with “\(nameStart)”" }
         if !about.isEmpty { s += " about “\(about)”" }
         s += " in \(folder)"
+        if let to { s += ", moved to \(Self.placeName(to))" }
         if !datesText.isEmpty { s += ", \(datesText)" }
         if looseOnly { s += ", without the folders in it" }
         if stay { s += ", only better names" }
@@ -84,6 +88,9 @@ struct Request {
         if keepNames { s += ", with the names they have" }
         return s
     }
+
+    /// "~/Documents/School" is School.
+    static func placeName(_ s: String) -> String { s.contains("/") ? (s as NSString).lastPathComponent : s }
 
     /// In one line, for the tests.
     var reading: String {
@@ -94,7 +101,6 @@ struct Request {
         case .organize: break
         }
         if saysNothing { return "nothing" }
-        if let elsewhere { return "can't move to \(elsewhere)" }
         if let cant, isEmpty { return cant }
         return summary(in: place ?? "here") + (byTopic ? ", by topic" : "") + (cant.map { ". " + $0 } ?? "")
     }
@@ -265,8 +271,32 @@ struct Request {
             return
         }
 
-        if action == .organize, let g = Rx.groups("(?i)\\b(?:in)?to (?:my |the )?(\(Self.places))\\b(?! folder (?:called|named))", in: t), Rx.has("(?i)\\b(put|move|send|file|transfer)\\b", t) {
-            elsewhere = g[1].capitalized
+        // where it moves to: "move the PDFs from Desktop to Documents"
+        let standard = "(?:my |the )?(\(Self.places))\\b(?:\\s+folder\\b)?(?!\\s+(?:folder )?(?:called|named))"
+        func known(_ s: String) -> String { s.lowercased().hasPrefix("download") ? "Downloads" : s.capitalized }
+        if action == .organize, Rx.has("(?i)\\b(?:put|move|send|file|transfer|bring|copy|take)\\b", t) {
+            let hasFrom = Rx.has("(?i)\\b(?:from|out of)\\s+(?:my |the )?(?:\(Self.places))\\b", t)
+            if let path = Rx.groups("(?i)\\b(?:to|into)\\s+[\"“']?(~?/[^\"”',]+?)[\"”']?(?=\\s*(?:$|,)|\\s+from\\b)", in: t) {
+                var p = path[1].trimmingCharacters(in: .whitespaces)
+                // the sentence can go on after it: "to ~/Documents/Prints and sort them"
+                while !Inventory.isDir(URL(fileURLWithPath: Self.full(p))), let cut = Rx.groups("(?i)^(.*\\S)\\s+(?:and|then|but|by|without|except|with|in|as)\\b.*$", in: p) { p = cut[1] }
+                to = p
+                t = t.replacingOccurrences(of: p, with: "\u{1}")
+                _ = take("\\b(?:to|into)\\s+[\"“']?\u{1}[\"”']?")
+            } else if let g = take("\\b(?:to|into|in|inside)\\s+(?:the |my )?(?!(?:the|my|\(Self.places))\\b)((?:(?!in\\b|into\\b|to\\b|from\\b)[^,.\\s]+\\s+){1,4}?)folder\\s+(?:in|on|inside)\\s+" + standard) {
+                into = clean(g[1])
+                to = known(g[2])
+            } else if let g = take("\\b(?:over\\s+)?(?:in)?to\\s+" + standard) { to = known(g[1]) }
+            // "in downloads" says where the files are, "in documents" where they should go
+            else if !together, !byTopic, let g = take("\\b(?:in|inside|under)\\s+" + (hasFrom ? standard : "(?:my |the )?(documents|pictures|movies)\\b(?:\\s+folder\\b)?(?!\\s+(?:folder )?(?:called|named))") + "(?=\\s*(?:$|[,.!]|\\bfrom\\b|\\binto\\b))") { to = known(g[1]) }
+            if to != nil, let g = Rx.groups("(?i)^\\W*(?:put|move|send|transfer|bring|take)\\s+(?:the |my |this )?(?:whole |entire )?(?:folder (?:called |named )?[\"“]?([^,.\"”]+?)[\"”]?|[\"“]?([^,.\"”]+?)[\"”]?\\s+folder)(?:\\s+(?:from|in|on)\\s+(?:my |the )?(\(Self.places))(?:\\s+folder)?)?\\W*$", in: t),
+               !Rx.has("(?i)^(?:\(Self.places))$|\\b(?:in|into|to|from|on|with|about)\\b", g[1] + g[2]) {
+                whole = g[1] + g[2]
+                place = g[3].isEmpty ? nil : known(g[3])
+                return
+            }
+            if to != nil { _ = take("^\\s*(?:send|transfer|bring|copy|take)\\b") }
+            if to != nil { _ = take("\\b(?:and|then)\\s+(?:organi[sz]e|sort)\\s+(?:it|them|those)(?:\\s+there)?\\b").map { _ in loose = false } }
         }
 
         // where it goes: "in a folder called Taxes", "into my Taxes folder"
@@ -328,7 +358,7 @@ struct Request {
             about = words[real.first!...real.last!].joined(separator: " ")
         }
         if action == .find {
-            (into, together, stay, keepNames, byDate, byTopic, cant) = (nil, false, false, false, nil, false, nil)
+            (to, into, together, stay, keepNames, byDate, byTopic, cant) = (nil, nil, false, false, false, nil, false, nil)
             // "where should I start" has nothing to look for
             if isEmpty || place != nil && kinds == nil && dates == nil && about.isEmpty && inName.isEmpty && nameStart.isEmpty { action = .organize }
             return
@@ -408,7 +438,7 @@ struct Request {
     var isQuestion: Bool { action == .organize && Rx.has("(?i)^\\W*(?:what|why|how|who|when|where|did|does|are|is)\\b", text) }
 
     /// Nothing to go on, like "hello" or "what can you do".
-    var saysNothing: Bool { isQuestion || action == .organize && cant == nil && elsewhere == nil && isEmpty && !Rx.has("(?i)\\b(?:\(Self.verbs)|everything|all)\\b", text) }
+    var saysNothing: Bool { isQuestion || action == .organize && cant == nil && isEmpty && !Rx.has("(?i)\\b(?:\(Self.verbs)|everything|all)\\b", text) }
 
     /// Files that were just saved count too, unless something is still writing to them.
     static let quiet: TimeInterval = 10
@@ -439,10 +469,55 @@ struct Request {
     }
 
     /// The folder it names. Looks in the usual places, a few levels down. nil if there is no such folder.
-    func folder(current: URL) -> URL? {
-        guard let place else { return current }
-        if place.hasPrefix("/") || place.hasPrefix("~") { return URL(fileURLWithPath: Self.full(place)).standardizedFileURL }
-        if Rx.has("^(?i)(\(Self.places))$", place) { return Rules.home.appendingPathComponent(place) }
+    func folder(current: URL) -> URL? { place.map { Self.find($0, near: current) } ?? current }
+
+    /// Where the files should move to. A path that doesn't exist yet is made if the folder above it exists.
+    func target(current: URL) -> URL? { to.flatMap { Self.find($0, near: current) } }
+
+    enum Trouble: Error { case text(String) }
+
+    /// With its folders looked up: `place` is taken care of, and `to` and `whole` are full paths.
+    func aimed(from folder: URL) throws -> Request {
+        var r = self
+        r.place = nil
+        guard let to else { return r }
+        guard let goal = target(current: folder), Inventory.isDir(goal) || goal.path.contains("/") && Inventory.isDir(goal.deletingLastPathComponent()) else {
+            throw Trouble.text("I couldn't find the folder \(Self.placeName(to)). Write where it is, for example ~/Documents/School.")
+        }
+        if let whole {
+            guard let w = Self.find(whole, near: folder), Inventory.isDir(w) else { throw Trouble.text("I couldn't find a folder called \(Self.placeName(whole)).") }
+            if Place.standard.contains(where: { $0.url.path == w.path }) || Rules.home.path.hasPrefix(w.path) { throw Trouble.text("\(w.lastPathComponent) belongs to macOS, so it has to stay where it is.") }
+            if w.deletingLastPathComponent().path == goal.path { throw Trouble.text("\(w.lastPathComponent) is already in \(goal.lastPathComponent).") }
+            if (goal.path + "/").hasPrefix(w.path + "/") { throw Trouble.text("A folder can't move into itself.") }
+            (r.whole, r.loose, r.keepNames) = (w.path, true, true)
+        } else if goal.path == folder.path {
+            // "put them in a folder called Taxes in Documents", asked in Documents
+            if r.into != nil { r.to = nil; return r }
+            throw Trouble.text("They're already in \(goal.lastPathComponent). Say where they are now, for example: move the PDFs from Downloads to \(goal.lastPathComponent).")
+        }
+        r.to = goal.path
+        if r.loose == nil {
+            // a place that was organized before stays that way
+            let tidy = ((try? FileManager.default.contentsOfDirectory(at: goal, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []).contains(where: FinderLook.isOurs)
+            r.loose = into == nil && byDate == nil && !byTopic && !tidy
+            if r.loose! { r.keepNames = true }
+        }
+        return r
+    }
+
+    /// Everything the request is about in this folder, and what had to be skipped.
+    func scan(_ folder: URL, openFolders: Bool, redo: Bool = true) -> Inventory.Result {
+        if let whole { return Inventory.Result(units: [OrgUnit(url: URL(fileURLWithPath: whole), kind: .plainFolder)]) }
+        var r = Inventory.scan(folder, openFolders: openFolders, redo: redo, quiet: Self.quiet)
+        r.units = pick(from: r.units, in: folder)
+        // what is already there doesn't move
+        if let to, to.hasPrefix("/") { r.units.removeAll { $0.url.path.hasPrefix(to + "/") } }
+        return r
+    }
+
+    private static func find(_ place: String, near current: URL) -> URL? {
+        if place.hasPrefix("/") || place.hasPrefix("~") { return URL(fileURLWithPath: full(place)).standardizedFileURL }
+        if Rx.has("^(?i)(\(places))$", place) { return Rules.home.appendingPathComponent(place) }
         // "my photo folder" is Pictures
         for (words, name) in [("(?:photos?|pictures?|images?)", "Pictures"), ("(?:videos?|movies?)", "Movies"), ("(?:documents?|docs)", "Documents")] where Rx.fullMatch("(?i)" + words, place) {
             if !Inventory.isDir(current.appendingPathComponent(place)) { return Rules.home.appendingPathComponent(name) }

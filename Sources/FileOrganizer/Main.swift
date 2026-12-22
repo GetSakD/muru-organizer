@@ -84,7 +84,7 @@ enum Main {
             return
         }
         guard args.count >= 2, !args[1].hasPrefix("--") else { print("Which folder?"); exit(2) }
-        var extra: [String] = [], request: Request?
+        var extra: [String] = [], request: Request?, aimed: Request?
         var i = 2
         while i < args.count {
             switch args[i] {
@@ -98,13 +98,14 @@ enum Main {
         }
         var folder = URL(fileURLWithPath: (args[1] as NSString).expandingTildeInPath).standardizedFileURL
         if let request {
-            guard request.action == .organize, request.elsewhere == nil, let named = request.folder(current: folder) else { print("I can't do that here."); exit(2) }
+            guard request.action == .organize, let named = request.folder(current: folder) else { print("I can't do that here."); exit(2) }
             folder = named
+            do { aimed = try request.aimed(from: folder) } catch Request.Trouble.text(let why) { print(why); exit(2) } catch {}
         }
-        await org.scan(folder: folder, extraRules: extra, request: request)
+        await org.scan(folder: folder, extraRules: extra, request: aimed)
         if !org.asked.isEmpty { print("Looking for: \(org.asked)") }
         for p in org.plan {
-            print("\(p.source.path.dropFirst(folder.path.count + 1))  ->  \(p.destDir.path.dropFirst(folder.path.count + 1))/\(p.newName)\(p.unsure ? "  (not sure)" : "")")
+            print("\(p.source.path.dropFirst(folder.path.count + 1))  ->  \(p.destDir.path.dropFirst(org.target.path.count + 1))/\(p.newName)\(p.unsure ? "  (not sure)" : "")")
         }
         if args[0] == "--clean", !org.plan.isEmpty { await org.apply() }
         if case .done(let msg) = org.phase { print(msg) }

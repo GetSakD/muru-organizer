@@ -41,6 +41,11 @@ enum Snapshot {
         org.check(Request("sort the photos about the beach by person"))
         await take("6 check with more", folder)
         org.toCheck = nil
+        let goal = folder.appendingPathComponent("Documents")
+        try? FileManager.default.createDirectory(at: goal, withIntermediateDirectories: true)
+        org.check(Request("move the stl files to \(goal.path)"))
+        await take("6 move", folder)
+        org.toCheck = nil
         org.askProblem = "Tell me which files and which folder, for example: group the STL files in Downloads together."
         await take("7 problem", folder)
         org.askProblem = ""

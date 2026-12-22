@@ -214,6 +214,18 @@ case "$got" in "copy:report (1).pdf,copy:report copy.pdf,installer:Old.dmg,keep:
 [ "$(list)" = "$before" ]
 
 
+echo "== files move to another folder, in one piece or sorted, and undo brings them back"
+fresh; mkdir -p "$T/d/from/Robot Arm/parts" "$T/d/to"; echo "Chase statement" > "$T/d/from/scan1.txt"; echo solid > "$T/d/from/a.stl"; echo solid 2 > "$T/d/from/Robot Arm/parts/b.stl"; echo solid 3 > "$T/d/to/a.stl"; echo old > "$T/d/to/c.stl"; age; before="$(list)"
+move() { "$BIN" --clean "$T/d/from" --ask "$1" --ollama fake; }
+: > "$ASKED"; move "move the stl files to $T/d/to" | grep "Moved 2 items to to"; [ -z "$(asked)" ] || { echo "it asked the AI"; exit 1; }
+has "to/a.stl"; has "to/a 2.stl"; has "to/b.stl"; has "from/scan1.txt"; hasnt "from/Robot Arm"
+"$BIN" --undo; [ "$(list)" = "$before" ] || { list; exit 1; }
+move "move my Robot Arm folder to $T/d/to" | grep "Moved 1 item"; has "to/Robot Arm/parts/b.stl"; has "from/a.stl"; "$BIN" --undo; [ "$(list)" = "$before" ] || { list; exit 1; }
+move "move everything to $T/d/to and sort them" >/dev/null; has "to/Documents/Money/Chase Bank Statement 2026-12-01.txt"; has "to/a.stl"; "$BIN" --undo; [ "$(list)" = "$before" ] || { list; exit 1; }
+move "move the stl files to $T/d/to/Prints" >/dev/null; has "to/Prints/a.stl"; "$BIN" --undo; hasnt "to/Prints"; [ "$(list)" = "$before" ] || { list; exit 1; }
+{ move "move the stl files to $T/d/nowhere/Prints" || true; } | grep "couldn't find the folder"; { move "move the stl files to $T/d/from" || true; } | grep "already in"
+{ move "move my from folder to $T/d/from" || true; } | grep -E "itself|already"; [ "$(list)" = "$before" ]
+
 echo "== it finds a file from a few words"
 fresh; echo "Chase statement" > "$T/d/scan1.txt"; echo "nothing special" > "$T/d/Passport Scan.txt"; echo "I agree to pay the landlord" > "$T/d/Rental Agreement Elm Street.txt"; echo solid > "$T/d/bracket.stl"; age; clean >/dev/null
 find1() { "$BIN" --find "$1 in $T/d" | head -1 | sed "s#^$T/d/##"; }
