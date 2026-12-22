@@ -373,6 +373,9 @@ struct Request {
     /// Nothing to go on, like "hello" or "what can you do".
     var saysNothing: Bool { isQuestion || action == .organize && cant == nil && elsewhere == nil && isEmpty && !Rx.has("(?i)\\b(?:\(Self.verbs)|everything|all)\\b", text) }
 
+    /// Files that were just saved count too, unless something is still writing to them.
+    static let quiet: TimeInterval = 10
+
     /// The items that fit, before the AI has a look.
     func pick(from units: [OrgUnit], in folder: URL) -> [OrgUnit] {
         units.filter { fits($0) && (!looseOnly || !$0.isFolder && $0.url.deletingLastPathComponent().path == folder.path) }

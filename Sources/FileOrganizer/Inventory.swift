@@ -37,9 +37,9 @@ enum Inventory {
         var skipped: [(URL, String)] = []
     }
 
-    static func scan(_ root: URL, openFolders: Bool, redo: Bool = false) -> Result {
+    static func scan(_ root: URL, openFolders: Bool, redo: Bool = false, quiet: TimeInterval = 5 * 60) -> Result {
         var r = Result()
-        walk(root, depth: 0, openFolders: openFolders, redo: redo, into: &r)
+        walk(root, depth: 0, openFolders: openFolders, redo: redo, quiet: quiet, into: &r)
         return r
     }
 
@@ -51,7 +51,7 @@ enum Inventory {
 
     static func isDir(_ u: URL) -> Bool { (try? u.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false }
 
-    private static func walk(_ dir: URL, depth: Int, openFolders: Bool, redo: Bool, into r: inout Result) {
+    private static func walk(_ dir: URL, depth: Int, openFolders: Bool, redo: Bool, quiet: TimeInterval, into r: inout Result) {
         let items = children(dir)
         let files = items.filter { !isDir($0) }
         let folders = items.filter { isDir($0) }
@@ -62,7 +62,7 @@ enum Inventory {
         for f in files {
             if depth == 0 && f.lastPathComponent == Taxonomy.oldMap { continue }
             let ext = f.pathExtension.lowercased()
-            if let why = Rules.skipReason(f) { r.skipped.append((f, why)); continue }
+            if let why = Rules.skipReason(f, quiet: quiet) { r.skipped.append((f, why)); continue }
             let siblings = byStem[Rules.baseStem(f).lowercased()] ?? []
             if companionExt.contains(ext) {
                 // a companion moves with its main file; only stands alone if there is none
@@ -81,13 +81,13 @@ enum Inventory {
             if ours && !redo { continue }
             if (try? d.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true { continue }
             if ours || Taxonomy.isOldNumbered(name) {
-                walk(d, depth: depth + 1, openFolders: openFolders, redo: redo, into: &r)
+                walk(d, depth: depth + 1, openFolders: openFolders, redo: redo, quiet: quiet, into: &r)
             } else if let kind = wholeKind(d) {
                 var u = OrgUnit(url: d, kind: kind)
                 u.mostlyVideo = kind == .shoot && isMostlyVideo(d)
                 r.units.append(u)
             } else if openFolders || Taxonomy.withoutNumber(name) != name {
-                walk(d, depth: depth + 1, openFolders: openFolders, redo: redo, into: &r)
+                walk(d, depth: depth + 1, openFolders: openFolders, redo: redo, quiet: quiet, into: &r)
             } else {
                 r.units.append(OrgUnit(url: d, kind: .plainFolder))   // closed mode: every folder moves whole
             }

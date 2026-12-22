@@ -203,7 +203,10 @@ enum Rules {
 
     // MARK: what to skip
 
-    static func skipReason(_ url: URL) -> String? {
+    static let inCloud = "only in iCloud (not downloaded)"
+
+    /// `quiet` is how long nothing may have written to it. Someone who asks for certain files can mean the ones they just saved.
+    static func skipReason(_ url: URL, quiet: TimeInterval = 5 * 60) -> String? {
         let name = url.lastPathComponent
         if name.hasPrefix(".") || name.hasPrefix("~$") || name == "Icon\r" { return "hidden" }
         let ext = url.pathExtension.lowercased()
@@ -213,9 +216,9 @@ enum Rules {
         }
         if v.isSymbolicLink == true || v.isAliasFile == true { return "shortcut" }
         if (v.fileSize ?? 0) == 0 { return "empty" }
-        if let m = v.contentModificationDate, Date().timeIntervalSince(m) < 5 * 60 { return "changed in the last 5 minutes" }
+        if let m = v.contentModificationDate, Date().timeIntervalSince(m) < quiet { return "changed in the last \(quiet < 60 ? "few seconds" : "5 minutes")" }
         var st = stat()
-        if lstat(url.path, &st) == 0, (UInt32(st.st_flags) & 0x40000000) != 0 { return "only in iCloud (not downloaded)" }
+        if lstat(url.path, &st) == 0, (UInt32(st.st_flags) & 0x40000000) != 0 { return inCloud }
         return nil
     }
 

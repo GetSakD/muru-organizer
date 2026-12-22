@@ -142,7 +142,7 @@ struct PlacePicker: View {
                 let all = first + Place.standard + custom
                 ForEach(all.contains(place) ? all : all + [place]) { Text($0.name).tag($0) }
             }
-            .labelsHidden().frame(width: 190)
+            .labelsHidden().fixedSize()
             Button("Choose…") {
                 let panel = NSOpenPanel()
                 panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.prompt = "Choose"
@@ -180,33 +180,38 @@ struct CleanUpView: View {
             Text("What should I organize?").font(.largeTitle.weight(.semibold))
             AskBox().frame(maxWidth: 640)
             if let r = org.toCheck { CheckCard(hasTopic: !r.about.isEmpty).id(r.text).frame(maxWidth: 640) }
-            HStack {
-                VStack { Divider() }
-                Text("or a whole folder").foregroundStyle(.secondary)
-                VStack { Divider() }
-            }
-            .frame(maxWidth: 640)
-            HStack(spacing: 8) {
-                PlacePicker(place: $org.place)
-                Button { org.startScan(folder: org.place.url) } label: { Label("Organize \(org.place.name)", systemImage: "wand.and.stars") }
-                    .buttonStyle(.borderedProminent)
-            }
-            ForEach(org.ready) { r in
-                Button { org.place = r.place; org.startScan(folder: r.place.url) } label: {
-                    Label("\(r.count) item\(r.count == 1 ? " is" : "s are") ready to sort in \(r.place.name)", systemImage: "tray.full")
-                }
-                .buttonStyle(.link)
-            }
-            VStack(alignment: .leading) {
-                Toggle("Open my folders and re-sort what's inside (projects, shoots, models and apps always stay whole)", isOn: $org.openFolders)
-                Toggle("Also redo files that earlier cleanups already sorted", isOn: $org.redo)
-            }
-            .toggleStyle(.checkbox).foregroundStyle(.secondary)
-            Text("You review everything before it moves.").foregroundStyle(.secondary)
+            if org.toCheck == nil { wholeFolder }
             AIBadge()
           }
           .padding(40).frame(maxWidth: .infinity)
         }
+    }
+
+    /// Hidden while a request is checked, which has its own folder menu.
+    @ViewBuilder private var wholeFolder: some View {
+        HStack {
+            VStack { Divider() }
+            Text("or a whole folder").foregroundStyle(.secondary)
+            VStack { Divider() }
+        }
+        .frame(maxWidth: 640)
+        HStack(spacing: 8) {
+            PlacePicker(place: $org.place)
+            Button { org.startScan(folder: org.place.url) } label: { Label("Organize \(org.place.name)", systemImage: "wand.and.stars") }
+                .buttonStyle(.borderedProminent)
+        }
+        ForEach(org.ready) { r in
+            Button { org.place = r.place; org.startScan(folder: r.place.url) } label: {
+                Label("\(r.count) item\(r.count == 1 ? " is" : "s are") ready to sort in \(r.place.name)", systemImage: "tray.full")
+            }
+            .buttonStyle(.link)
+        }
+        VStack(alignment: .leading) {
+            Toggle("Open my folders and re-sort what's inside (projects, shoots, models and apps always stay whole)", isOn: $org.openFolders)
+            Toggle("Also redo files that earlier cleanups already sorted", isOn: $org.redo)
+        }
+        .toggleStyle(.checkbox).foregroundStyle(.secondary)
+        Text("You review everything before it moves.").foregroundStyle(.secondary)
     }
 
     private var scanning: some View {
@@ -235,15 +240,15 @@ struct CleanUpView: View {
     private func done(_ msg: String) -> some View {
         VStack(spacing: 16) {
             Spacer()
-            Image(systemName: "checkmark.circle.fill").font(.system(size: 54)).foregroundStyle(.green)
+            Image(systemName: org.didMove ? "checkmark.circle.fill" : "info.circle").font(.system(size: 54)).foregroundStyle(org.didMove ? Color.green : .secondary)
             Text(msg).font(.title2.weight(.semibold)).multilineTextAlignment(.center)
             HStack {
-                if let last = org.lastRun, !last.undone, !last.moves.isEmpty {
+                if org.didMove, let last = org.lastRun, !last.undone, !last.moves.isEmpty {
                     Button("Undo") { org.phase = .done(org.undo(last)) }
                     Button("See Exactly What Changed") { org.showDetails(of: last); org.reset() }
                 }
-                Button("Browse the New Folders") { org.reset(); org.section = .browse }.buttonStyle(.borderedProminent)
-                Button("Done") { org.reset() }
+                if org.didMove, org.lastRun?.undone != true { Button("Browse the New Folders") { org.reset(); org.section = .browse }.buttonStyle(.borderedProminent) }
+                Button(org.didMove ? "Done" : "OK") { org.reset() }
             }
             Spacer()
         }
@@ -283,16 +288,17 @@ struct AskBox: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 if talk.state == .off { TalkButton(size: 30) }
-                TextField("organize the PDFs in Downloads from last week", text: $text)
+                TextField("What to organize", text: $text, prompt: Text("organize the PDFs in Downloads from last week").foregroundStyle(.tertiary))
                     .textFieldStyle(.plain).font(.title3).onSubmit(go)
                 Button("Go", action: go).buttonStyle(.borderedProminent)
                     .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
             }
+            .frame(minHeight: 36)           // the same without the microphone, which moves to the bottom while talking
             .padding(12).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
             if !added.isEmpty {
                 Text("From now on: \(added). You can remove it in Settings.").font(.callout).foregroundStyle(.green)
             } else if org.askProblem.isEmpty {
-                Text("Type which files, where they are, and where they should go. Or press the microphone and talk with it. Without a folder name, it looks in \(org.place.name).")
+                Text("Say which files, where they are and where they should go. Without a folder name, it looks in \(org.place.name).")
                     .font(.caption).foregroundStyle(.secondary)
             } else {
                 Text(org.askProblem).font(.callout).foregroundStyle(.orange)
@@ -306,6 +312,7 @@ struct CheckCard: View {
     @EnvironmentObject var org: Organizer
     @State var hasTopic: Bool               // from the start, so the field stays while someone empties it to type something else
     @State private var found: [URL]?
+    @State private var waiting: String?     // files that fit but can't be sorted right now
 
     /// Only shown while there is a request to check.
     private var r: Request { org.toCheck ?? Request("") }
@@ -328,7 +335,7 @@ struct CheckCard: View {
     }
     private var count: String {
         guard let found else { return "Counting the files…" }
-        if found.isEmpty { return "I can't find any. Is it another folder?" }
+        if found.isEmpty { return waiting == nil ? "I can't find any. Is it another folder?" : "Nothing I can sort right now." }
         let names = found.prefix(3).map(\.lastPathComponent).joined(separator: ", ")
         return r.about.isEmpty ? "\(found.count) found: \(names)\(found.count > 3 ? "…" : "")" : "I'll look through \(found.count) and pick the ones you mean."
     }
@@ -342,6 +349,7 @@ struct CheckCard: View {
                 Text(what).font(.title3.weight(.medium))
                 if let cant = r.cant { Text(cant).font(.callout).foregroundStyle(.orange) }
                 Text(count).font(.callout).foregroundStyle(found?.isEmpty == true ? .orange : .secondary).lineLimit(2)
+                if let waiting { Text(waiting).font(.callout).foregroundStyle(.orange) }
             }
             HStack { Text("Which folder?"); PlacePicker(place: $org.place) }
             if hasTopic {
@@ -378,9 +386,9 @@ struct CheckCard: View {
         }
         .padding(16).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
         .task(id: counted) {
-            found = nil
-            let urls = await Organizer.fitting(r, in: org.place.url, openFolders: org.openFolders)
-            if !Task.isCancelled { found = urls }
+            found = nil; waiting = nil
+            let (urls, later) = await Organizer.fitting(r, in: org.place.url, openFolders: org.openFolders)
+            if !Task.isCancelled { found = urls; waiting = later }
         }
     }
 }
@@ -447,9 +455,9 @@ struct ReviewView: View {
         VStack(spacing: 0) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Review: \(org.plan.count) items into \(groups.count) folders").font(.title2.weight(.semibold))
-                    if !org.asked.isEmpty { Text(org.asked).foregroundStyle(.tint) }
-                    Text("Click a name to change it, or pick another category on the right and it learns from that. Untick anything you want left where it is.").foregroundStyle(.secondary)
+                    Text("Review: \(org.plan.count) item\(org.plan.count == 1 ? "" : "s")" + (groups.isEmpty ? "" : " into \(groups.count) folder\(groups.count == 1 ? "" : "s")")).font(.title2.weight(.semibold))
+                    if !org.asked.isEmpty { Text(org.asked).foregroundStyle(.secondary) }
+                    Text("Click a name to change it\(org.plan.contains(where: \.canChoose) ? ", or pick another category on the right and it learns from that" : ""). Untick anything you want left where it is.").foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button("All") { for i in org.plan.indices { org.plan[i].include = true } }
@@ -632,11 +640,12 @@ struct BrowseView: View {
                     }
                 }
             }
-            .frame(minWidth: 380, idealWidth: 440)
+            .frame(minWidth: 380, idealWidth: 440, maxHeight: .infinity)
 
             DetailPane(node: selection)
                 .frame(minWidth: 340, maxWidth: .infinity, maxHeight: .infinity)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .navigationTitle("Browse")
         .onAppear { if org.root.path != place.url.path, let p = Place.standard.first(where: { $0.url == org.root }) { place = p }; reload() }
         .onChange(of: place) { _, _ in reload() }

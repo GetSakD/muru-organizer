@@ -78,6 +78,7 @@ final class Organizer: ObservableObject {
     @Published private(set) var remembered = 0
     @Published var history: [RunRecord] = []
     @Published var lastRun: RunRecord?
+    @Published private(set) var didMove = false       // the last clean-up changed something
     @Published var section: SidebarItem? = .cleanUp
     @Published var openRun: String?
     @Published var place = Place.standard[0]        // the folder picked on the Clean Up page
@@ -172,9 +173,17 @@ final class Organizer: ObservableObject {
         }
     }
 
-    /// The files that fit a request, before the AI has a look. Takes a moment, not minutes.
-    nonisolated static func fitting(_ r: Request, in folder: URL, openFolders: Bool) async -> [URL] {
-        await Task.detached { r.pick(from: Inventory.scan(folder, openFolders: openFolders, redo: true).units, in: folder).map(\.url) }.value
+    /// The files that fit a request, before the AI has a look, and what to say about ones that can't be sorted right now.
+    nonisolated static func fitting(_ r: Request, in folder: URL, openFolders: Bool) async -> ([URL], String?) {
+        await Task.detached {
+            let all = Inventory.scan(folder, openFolders: openFolders, redo: true, quiet: Request.quiet)
+            func skipped(_ why: (String) -> Bool) -> Int { r.pick(from: all.skipped.filter { why($0.1) }.map { OrgUnit(url: $0.0, kind: .file) }, in: folder).count }
+            let cloud = skipped { $0 == Rules.inCloud }, busy = skipped { $0.hasPrefix("changed") }
+            var later: [String] = []
+            if cloud > 0 { later.append("\(cloud) more \(cloud == 1 ? "is" : "are") only in iCloud. Download \(cloud == 1 ? "it" : "them") in Finder first.") }
+            if busy > 0 { later.append("\(busy) more \(busy == 1 ? "was" : "were") saved a few seconds ago. Ask again in a moment.") }
+            return (r.pick(from: all.units, in: folder).map(\.url), later.isEmpty ? nil : later.joined(separator: " "))
+        }.value
     }
 
     /// Does what someone typed. Always shows the review, because words can be misunderstood.
@@ -272,7 +281,7 @@ final class Organizer: ObservableObject {
     func scan(folder: URL, extraRules: [String] = [], request: Request? = nil) async {
         root = folder
         toCheck = nil; plan = []; progress = 0; found = 0; known = 0; byName = 0; minutesLeft = nil; current = ""
-        phase = .scanning
+        phase = .scanning; didMove = false
         await stopPreparing()
         let open = openFolders
         asked = request?.summary(in: folder.lastPathComponent) ?? ""; askProblem = ""
@@ -281,7 +290,7 @@ final class Organizer: ObservableObject {
         let again = redo || request.map { !$0.about.isEmpty || $0.into != nil || !$0.types.isEmpty || !$0.exts.isEmpty || $0.stay || !$0.inName.isEmpty || !$0.nameStart.isEmpty } ?? false
         current = "Looking through \(folder.lastPathComponent)…"
         let units = await Task.detached {
-            let units = Inventory.scan(folder, openFolders: open, redo: again).units
+            let units = Inventory.scan(folder, openFolders: open, redo: again, quiet: request == nil ? 5 * 60 : Request.quiet).units
             return (request?.pick(from: units, in: folder) ?? units)
                 .sorted { ($0.isFolder ? 0 : 1) < ($1.isFolder ? 0 : 1) }
         }.value
@@ -824,6 +833,7 @@ final class Organizer: ObservableObject {
         memory.save()
         if Self.saveRecord(result.record) { log.finish() }
         lastRun = result.record
+        didMove = !result.record.moves.isEmpty
         loadHistory()
         plan = []
         var msg = "Organized \(result.moved) item\(result.moved == 1 ? "" : "s") into simple folders."

@@ -30,7 +30,9 @@ enum Snapshot {
         let sample = folder.appendingPathComponent("Sample")
         try? FileManager.default.createDirectory(at: sample, withIntermediateDirectories: true)
         for n in ["bracket v2.stl", "hinge_final.stl", "phone stand.stl", "Water Bill.pdf", "IMG_2041.jpg", "IMG_2042.jpg", "notes.txt"] {
-            try? Data(n.utf8).write(to: sample.appendingPathComponent(n))
+            let f = sample.appendingPathComponent(n)
+            try? Data(n.utf8).write(to: f)
+            try? FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-3 * 86_400)], ofItemAtPath: f.path)
         }
         org.place = Place(sample)
         org.check(Request("stl files and group them all together nothing else leave everything else untouched"))
@@ -45,6 +47,9 @@ enum Snapshot {
         for i in org.plan.indices.prefix(2) { org.plan[i].unsure = true; org.plan[i].canChoose = true; org.plan[i].note = "AI wasn't sure what this is. Rename it here or untick it." }
         await take("8 review", folder)
         org.reset()
+        await org.scan(folder: sample, request: Request("group the mp3 files in one folder"))
+        await take("8 nothing found", folder)
+        org.reset()
         for s in SidebarItem.allCases.dropFirst() { org.section = s; await take("9 " + s.rawValue, folder) }
         org.section = .cleanUp
     }
@@ -53,6 +58,12 @@ enum Snapshot {
         try? await Task.sleep(for: .seconds(1.5))
         guard let w = NSApp.windows.first(where: { $0.contentView != nil && $0.frame.width > 300 }), let v = w.contentView,
               let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { print("\(name): no window"); return }
+        if let g = NSGraphicsContext(bitmapImageRep: rep) {         // or white text ends up on nothing in dark mode
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = g
+            w.effectiveAppearance.performAsCurrentDrawingAppearance { NSColor.windowBackgroundColor.setFill(); v.bounds.fill() }
+            NSGraphicsContext.restoreGraphicsState()
+        }
         v.cacheDisplay(in: v.bounds, to: rep)
         try? rep.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent(name + ".png"))
         print("\(name): window \(w.frame.size), smallest \(w.contentMinSize), screen \(w.screen?.visibleFrame.size ?? .zero)")
