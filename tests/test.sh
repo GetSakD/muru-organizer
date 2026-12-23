@@ -287,6 +287,8 @@ got="$(binned "$all" "no")"; says "1. Duplicates in Talking Files, keeping one o
 got="$(binned "$all" "yes")"; says "Moved 1 file"
 [ "$(cd "$D" && find . -type f | sort)" = "$(printf './Kitchen/Pasta Recipe 2025-01-01.txt\n./Misc/List 2025-01-01.csv\n./Misc/Song 2025-01-01.mp3\n./Old Stuff/keep.md\n./Papers/Paper 1.pdf\n./Papers/Paper 2.pdf')" ] && [ "$(ls "$T/bin")" = "lease copy.pdf" ] || { find "$D" -type f; echo "$got"; exit 1; }
 "$BIN" --undo; [ "$(cd "$D" && find . -type f | sort)" = "$(echo "$before" | grep -v "lease copy")" ] || { find "$D" -type f; exit 1; }
+got="$(binned "songs come first, mp3 files called Song 1, Song 2 and so on in Music Box, everything else in Misc" "yes")"; [ -f "$D/Music Box/Song 1.mp3" ] && [ "$(ls "$D/Misc" | wc -l)" -eq 4 ] || { find "$D"; echo "$got"; exit 1; }
+"$BIN" --undo
 echo "== a part it didn't get is said, and nobody has to notice it's missing"
 got="$(binned "pdfs in Papers, text files in Notes, submarine blueprints in Dive" "no")"; says "I didn't get this part: “submarine blueprints in Dive”"; says "to Papers"
 rm -rf "$T/bin"

@@ -65,6 +65,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     {"do": "rename", "files": ["pdfs"], "name": "Paper 1, Paper 2 and so on"},
                     {"do": "trash", "files": ["everything"]},           # nobody said that, so it can't be done
                     {"do": "move", "files": ["everything else"], "folder": "Misc"}]}
+            elif "songs come first" in said:                            # the names before the folder
+                r = {"steps": [{"do": "rename", "files": ["mp3 files"], "name": "Song 1, Song 2 and so on"}, {"do": "move", "files": ["mp3 files"], "folder": "Music Box"},
+                               {"do": "move", "files": ["everything else"], "folder": "Misc"}]}
             elif "submarine" in said:
                 r = {"steps": [{"do": "move", "files": ["pdfs"], "folder": "Papers"}, {"do": "move", "files": ["text files"], "folder": "Notes"}]}
             self.send({"response": json.dumps(r)})

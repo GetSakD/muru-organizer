@@ -353,17 +353,20 @@ final class Organizer: ObservableObject {
 
         // what goes to the Trash isn't moved first
         for (from, r) in steps { if let r, r.action == .storage { await findTrash(r, in: from); if Task.isCancelled { phase = .idle; return } } }
-        var taken = trashTicked, items: [PlanItem] = [], last = "", targets: [URL] = []
+        var taken = trashTicked, named = Set<String>(), items: [PlanItem] = [], last = "", targets: [URL] = []
         for (from, r) in steps where r?.action != .storage {
-            guard let (now, about, to, why) = await planned(r, in: from, extraRules: extraRules, without: taken) else { phase = .idle; return }
+            guard let (now, about, to, why) = await planned(r, in: from, extraRules: extraRules, without: r?.rest == true ? taken.union(named) : taken) else { phase = .idle; return }
+            let onlyNames = r.map { $0.stay && $0.naming != nil } ?? false
             if let why { last = why; problems.append(several ? "This part has nothing to do: “\(r?.line(in: from.lastPathComponent) ?? "Everything")”. \(why.components(separatedBy: "\n")[0])" : why) }
             targets.append(to)
             for p in now {
-                // "put them in Prints" and then "name them by date" are about the same files
-                if let i = items.firstIndex(where: { $0.source.path == p.source.path }) { items[i].newName = p.newName; items[i].note = p.note }
-                else if !taken.contains(p.source.path) { items.append(p) }
+                // "put them in Prints" and "name them by date" are about the same files, whichever comes first
+                if let i = items.firstIndex(where: { $0.source.path == p.source.path }) {
+                    if onlyNames { items[i].newName = p.newName; items[i].note = p.note }
+                    else if named.contains(p.source.path) { let name = items[i].newName; items[i] = p; items[i].newName = name }
+                } else { items.append(p) }
             }
-            taken.formUnion(about)
+            if onlyNames { named.formUnion(about) } else { taken.formUnion(about) }
         }
         if let to = targets.first, targets.allSatisfy({ $0.path == to.path }) { target = to }
         plan = items.map { var p = $0; if p.root?.path == target.path && !several { (p.root, p.from) = (nil, nil) }; return p }
