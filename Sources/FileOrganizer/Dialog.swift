@@ -480,6 +480,8 @@ final class Dialog {
             s = Self.list(parts) + "."
         }
         if staying > 0 { s += (s.isEmpty ? "" : " ") + "\(moving.isEmpty ? files(staying) : "\(staying)") only \(staying == 1 ? "gets" : "get") a clearer name." }
+        // a name they described is shown, so a wrong one is noticed before a yes
+        if staying > 0 || asked?.naming != nil, let p = on.first(where: { $0.newName != $0.source.lastPathComponent }) { s += " \(on.count == 1 ? "" : "For example, ")\(p.source.lastPathComponent) becomes \(p.newName)." }
         let unsure = on.filter(\.unsure).count
         if unsure > 0 { s += " I wasn't sure about \(unsure == 1 ? "one of them" : "\(unsure) of them")." }
         return s.isEmpty ? "Everything in the plan is unticked." : s
