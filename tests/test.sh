@@ -234,10 +234,12 @@ echo solid > "$D/arm.stl"; echo x > "$D/Bambu settings.json"; echo Laplace > "$D
 typed() { printf '%s\n' "$@" | "$BIN" --type --ollama fake --in "$D"; }
 got="$(typed "i need all the bambulab studio files and all the 3d print files into a 3d print folder" "no")"
 says "Bambu Studio files and 3D print files in Talking Files, into a folder called 3d print"; says "2 files go to 3D Print"
-got="$(typed "the ones i make my little robots with and my bank papers should all sit in a folder called Robots" "also my homework" "how's the weather" "yes")"
+got="$(typed "the ones i make my little robots with and my bank papers should all sit in a folder called Robots" "oh and my homework belongs in there as well" "how's the weather" "yes")"
 says "Bambu Studio files and 3D print files, and everything about “bank statements”, in Talking Files, into a folder called Robots"; says "3 files go to Robots"; says "“bank statements” or “laplace”"; says "4 files go to Robots"; says "I only organize files"
 if echo "$got" | grep -qi "sunny"; then echo "it talked about something else"; exit 1; fi
 [ "$(ls "$D")" = "$(printf 'Garden Notes.txt\nResume Old.txt\nRobots\nsong.mp3')" ] || { ls "$D"; echo "$got"; exit 1; }
+got="$(typed "the thing with the apartment, and job application papers, into Important")"; says "“job application papers” or “apartment” in Talking Files, into a folder called Important"
+got="$(typed "move those" "put the documents in a folder called Papers" "also the mp3 files")"; says "Which files do you mean"; says "4 files go to Papers"; says "MP3 files and Documents"; says "5 files go to Papers"
 got="$(typed "undo" "yes" "put those things over there" "the mp3 files" "cancel" "zip files")"; says "Which files do you mean?"; says "1 file goes to Music"; says "I dropped the plan"; says "I didn't find any files like that"
 [ "$(cd "$D" && ls)" = "$before" ] || { ls "$D"; exit 1; }
 rm -rf "$D"

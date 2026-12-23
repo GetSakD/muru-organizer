@@ -46,7 +46,7 @@ struct Understood {
         - "other": anything that isn't about organizing files, like general questions, writing, jokes or code
         For "organize":
         - "files": one entry for every group they name, never leave one out. "my tax papers and all the photos" is ["tax papers", "photos"]. \
-        "photos of the beach" is one group: ["photos of the beach"]. If they mean everything in the folder it is []
+        "photos of the beach" is one group: ["photos of the beach"]. Name the kind of file if they only describe it: "what I made on my 3D printer" is ["3D print files"]. If they mean everything in the folder it is []
         - "except": groups that should stay where they are, mostly []
         - "in": the folder the files are in now, only if they say it
         - "to": Desktop, Downloads, Documents, Pictures or Movies, only if the files should move there
@@ -84,6 +84,20 @@ struct Understood {
         if Rx.has("(?i)\\bI(?:'ve|’ve| have)?(?: just| already)? (?:moved|deleted|organi[sz]ed|sorted|renamed|removed|cleaned|put)\\b", say) { say = "I haven't changed anything. Tell me which files and which folder, and I'll make a plan first." }
     }
 
+    /// The AI sometimes leaves out one of the groups: "the apartment thing, and job application papers". If more were named than
+    /// it gave back, the ones it says nothing about are added.
+    private func forgotten(_ said: String) -> [String] {
+        guard !files.isEmpty, said.split(separator: " ").count <= 25 else { return [] }
+        let parts = Rx.replace("(?i),|\\b(?:and|plus|also)\\b", in: said, with: "\n").split(separator: "\n").map { Request("organize " + $0) }
+            .filter { $0.action == .organize && $0.cant == nil && !$0.isEverything }
+        let have = (files + except + [folder, place, to]).joined(separator: " ").lowercased()
+        let missing = parts.filter { q in
+            let words = Rx.all("\\p{L}{4,}", in: q.about.lowercased())
+            return q.kinds == nil && q.into == nil && q.to == nil && q.place == nil && words.count > 0 && words.count <= 4 && !words.contains { have.contains($0.prefix(max(4, $0.count - 2))) }
+        }
+        return parts.count > files.count ? Array(missing.map(\.about).prefix(parts.count - files.count)) : []
+    }
+
     /// The whole request. Dates, sizes and folders are read from the words themselves, because those are never a matter of
     /// opinion; which files are meant comes from the AI. `earlier` is all the person has said, so it can't make up a folder.
     func request(_ said: String, changing old: Request?, earlier: String) -> Request {
@@ -96,6 +110,7 @@ struct Understood {
         func says(_ words: String) -> Bool { !Planner.normalize(words).isEmpty && known.contains(Planner.normalize(words)) }
         let madeUp = r.into != nil && r.into == r.groupName           // named after the files, so it changes with them
 
+        let files = old == nil ? files + forgotten(said) : files
         if !files.isEmpty || old == nil && fresh.place == nil || Rx.has("(?i)\\b(?:everything|all (?:of it|of them|files|my files))\\b", said) { r.setFiles(files) }
         if !except.isEmpty, Rx.has("\\b(?:not|no|but|except|don'?t|without|leave|skip|ignore|keep|never|other than|besides|stay)\\b", all) {
             let e = Request.groups(except)
@@ -110,11 +125,11 @@ struct Understood {
             let name = Rx.replace("(?i)\\s+folder$", in: Rules.cleanName(folder, maxLength: 60), with: "")
             let isPlace = Place.standard.contains { $0.name.lowercased() == name.lowercased() }
             if !name.isEmpty, !isPlace, says(name) { r.into = name }
-            else if madeUp || sort == "together" && r.into == nil && fresh.byDate == nil && !fresh.byTopic { r.into = r.groupName ?? "All Files" }
+            else if madeUp || (sort == "together" || Rx.has("(?i)\\bgroup\\b", said)) && r.into == nil && r.to == nil && fresh.byDate == nil && !fresh.byTopic { r.into = r.groupName ?? "All Files" }
         }
         if fresh.byDate == nil, ["month", "year"].contains(sort), Rx.has("\\b(?:months?|years?|dates?|when|time)\\b", all) { r.byDate = Request.Period(rawValue: sort); r.into = nil }
         if sort == "topic", fresh.into == nil, r.into != nil, Rx.has("(?i)\\b(?:topics?|separate\\w*|categor\\w+|subjects?|class(?:es)?|different)\\b", said) { r.into = nil; r.byTopic = true; r.together = false }
-        if sort == "names", Rx.has("\\b(?:names?|rename|named|call|called)\\b", all), r.into == nil, r.to == nil { r.stay = true }
+        if sort == "names", !r.keepNames, Rx.has("\\b(?:names?|rename|named|call|called)\\b", all), r.into == nil, r.to == nil { r.stay = true }
         if r.into != nil { (r.stay, r.byDate, r.byTopic, r.together) = (false, nil, false, true) }
         r.text = old == nil ? fresh.text : "organize " + Rx.replace(" in $", in: r.summary(in: r.place ?? ""), with: "")
         return r

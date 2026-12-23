@@ -51,6 +51,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             elif "homework" in said:                                    # a correction gives the whole request again
                 so_far = json.loads(re.search(r"asked for so far: (.+)", prompt).group(1))
                 r = dict(so_far, do="organize", files=so_far["files"] + ["laplace files"])
+            elif "apartment" in said:                                   # the real AI forgets one now and then
+                r = {"do": "organize", "files": ["job application papers"]}
             elif "those things" in said:
                 r = {"do": "ask", "say": "Which files do you mean?"}
             self.send({"response": json.dumps(r)})

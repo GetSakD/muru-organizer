@@ -200,7 +200,7 @@ final class Dialog {
         if Self.isBye(t) {
             return Answer(say: reviewing ? "Okay. The plan stays on the screen, and nothing was moved." : "Okay, bye!", over: true)
         }
-        if Self.isNo(t) { return Answer(say: "Okay, bye!", over: true) }
+        if Self.isNo(t) { return Answer(say: typing ? "Okay. Nothing was moved." : "Okay, bye!", over: true) }
         if Self.isYes(t) { return Answer(say: reviewing ? ask("The plan is still open.") : "Okay. What should I do next?") }
 
         if Rx.has("(?i)^(?:undo|put (?:it|them|everything|all of it|that) back)\\b", t) { return Answer(say: askUndo()) }
@@ -216,7 +216,12 @@ final class Dialog {
         }
         // what every word of is understood needs no AI
         let now = open ?? (reviewing ? asked : nil)
+        // "also the resume"
+        if reviewing, let now, let g = Rx.groups("(?i)^(?:(?:and|also|add|include|plus|with)\\s+)+(?!(?:\(Request.verbs)|call|name|make|keep|by)\\b)((?:\\S+\\s*){1,6})$", in: said),
+           let better = Self.corrected(now, by: "also " + g[1]), better.kinds != now.kinds || better.about != now.about { return await start(better) }
         if reviewing, let now, !isQuestion, t.split(separator: " ").count <= 6, let better = Self.corrected(now, by: t), Self.isClear(better) { return await start(better) }
+        // "move those", and nothing was said before
+        if typing, !reviewing, r.isEverything, r.place == nil, Rx.has("(?i)\\b(?:those|these|them)\\b", t), !Rx.has("(?i)\\b(?:all|everything)\\b", t) { return Answer(say: "Which files do you mean, and where should they go?") }
         if !isQuestion, Self.isClear(r), typing || Rx.has("(?i)\\b(?:\(Request.verbs))\\b", r.text) { return await start(r) }
         if typing, !org.ai.isReady, org.ai.downloadProgress == nil { await org.ai.ready() }
         if org.ai.isReady, let a = await think(said, about: now, reviewing: reviewing) { return a }
@@ -448,13 +453,14 @@ final class Dialog {
             let what = Rx.replace("(?i)\\s*\\b(?:in|into|under|(?:going|goes|go|went) (?:in|to|into))\\s+(?:the |my )?\(place).*$|\\s+(?:in )?there$", in: g[1], with: "")
             guard let i = match(what).first else { return nil }
             let p = org.plan[i]
+            if let asked, asked.into != nil, p.why.isEmpty || !p.canChoose { return "You asked for \(asked.summary(in: org.place.name)). \(name(p)) looks like one of them. Tell me to skip it if it isn't." }
             return "\(name(p)) goes to \(target(p)) because \(p.why.isEmpty ? "of the kind of file it is" : p.why)."
         }
         if let g = Rx.groups("(?i)^(?:what|which|how many)\\b.*\\b\(place)\\b", in: t), let b = places.first(where: { $0.lowercased() == g[1].lowercased() }) {
             let names = org.plan.filter { $0.include && $0.branch == b }.map(name)
             return names.isEmpty ? "Nothing goes to \(b)." : "\(files(names.count)) \(names.count == 1 ? "goes" : "go") to \(b)\(names.count > 3 ? ", for example" : ":") \(Self.list(Array(names.prefix(3))))."
         }
-        if Rx.has("(?i)^(?:what|which|how many|read|tell me|show me|say)\\b.*\\b(?:plan|list|changes?|moving|move|going|again)\\b", t) { return ask(summary()) }
+        if Rx.has("(?i)^(?:what|which|how many|read|tell me|show me|say)\\b.*\\b(?:plan|list|changes?|moving|move|going|again|happens?)\\b", t) { return ask(summary()) }
         return nil
     }
 

@@ -692,7 +692,7 @@ final class Organizer: ObservableObject {
                 if let s = try? await ai.ask(r.pickPrompt(lines), images: []) { ScanLog.raw(s); hits = Request.parsePick(s, count: lines.count) }
             }
             guard var hits, !Task.isCancelled else { return nil }
-            if hits.count == lines.count && hits.count > 4 { hits = await doubted(r, lines) }
+            if hits.count == lines.count && hits.count > 1 { hits = await doubted(r, lines) }
             out += lines.indices.filter(hits.contains).map { $0 + start }
         }
         return out

@@ -84,7 +84,11 @@ struct Request {
     /// What one folder for all of them would be called.
     var groupName: String? {
         for s in [inName, nameStart] where !s.isEmpty { return Rules.titleCase(Rules.cleanName(s, maxLength: 40)) }
-        if !about.isEmpty, !either { return Rules.titleCase(Rules.cleanName(about.replacingOccurrences(of: " or ", with: " and "), maxLength: 40)) }
+        if either, !about.isEmpty, let kinds {
+            let all = [kinds] + about.components(separatedBy: " or "), name = Dialog.list(all)
+            return Rules.titleCase(Rules.cleanName(name.count <= 40 ? name : Dialog.list(Array(all.prefix(2))), maxLength: 40))
+        }
+        if !about.isEmpty { return Rules.titleCase(Rules.cleanName(about.replacingOccurrences(of: " or ", with: " and "), maxLength: 40)) }
         return kinds.map { Rules.titleCase(Rules.cleanName($0, maxLength: 40)) }
     }
 
