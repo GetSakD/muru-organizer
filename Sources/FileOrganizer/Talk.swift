@@ -177,7 +177,7 @@ final class Talk: ObservableObject {
     private func saw(_ was: Phase, _ now: Phase) {
         guard let dialog, !isBusy, state != .thinking, !lines.isEmpty else { return }
         switch (was, now) {
-        case (.applying, .done(let what)): dialog.tell(what + " Say undo if you want it all back.")
+        case (.applying, .done(let what)): dialog.tell(what + Dialog.undoHint(what))
         case (.review, .idle): dialog.tell("Okay, nothing was moved. What should I do instead?")
         case (.done, .idle) where state == .off: clear(); return
         default: return

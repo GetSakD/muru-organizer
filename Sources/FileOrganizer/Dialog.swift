@@ -14,13 +14,14 @@ final class Dialog {
     struct Answer { var say: String; var over = false }
 
     /// What a plain "yes" would answer.
-    private enum Question { case none, apply, undo(String), place(String), start(Request), rule(String, then: Request?), show(Lookup.Hit), trash }
+    private enum Question { case none, apply, undo(String), place(String), start([Request]), rule(String, then: Request?), show(Lookup.Hit), trash }
 
     private(set) var lines: [Line] = []
     private var question = Question.none
     private var lastPlace: URL?
     /// What the plan was made for, so "also the STL files" adds to it.
-    private var asked: Request?
+    private var steps: [Request] = []
+    private var asked: Request? { steps.count == 1 ? steps[0] : nil }
     /// The next plan is this one with a change, and `back` is what they want in it now even if they took it out before.
     private var changing = false
     private var back = ""
@@ -159,11 +160,19 @@ final class Dialog {
         case .place(let what):
             if Self.isNo(t) { return Answer(say: "Okay. What else can I do?") }
             if !Self.isAside(t), let r = Self.request(what, in: t) { return await start(r) }
-        case .start(let r):
-            if Self.isYes(t) { return r.action == .storage ? Answer(say: await space(r)) : await organize(r) }
+        case .start(let all):
+            let r = all[0]
+            if Self.isYes(t) { return all.count > 1 ? await organize(all) : r.action == .storage ? Answer(say: await space(r)) : await organize(all) }
             if Self.isNo(t) { return Answer(say: "Okay, I won't. What should I do instead?") }
+            let agrees = Rx.has("(?i)^\\W*(?:yes|yeah|yep|yup|sure|ok|okay|right|correct|exactly|that(?:'s| is) (?:right|correct))\\b", said)
+            if all.count > 1 {
+                if agrees, Request(Rx.replace("(?i)^\\W*(?:(?:yes|yeah|yep|yup|sure|ok|okay|right|correct|exactly|that(?:'s| is) (?:right|correct))\\b\\W*)+", in: said, with: "")).isEmpty { return await organize(all) }
+                var a = await other(said, t, reviewing: reviewing, waiting: all)
+                if case .none = question, !a.over { question = .start(all); a.say += " And should I still do all of what you said before?" }
+                return a
+            }
             if r.action == .storage, let better = Self.changedSpace(r, by: said) { return await start(better, .storage) }
-            if r.action == .storage, Rx.has("(?i)^\\W*(?:yes|yeah|yep|yup|sure|ok|okay|right|correct|exactly|that(?:'s| is) (?:right|correct))\\b", said) { return Answer(say: await space(r)) }
+            if r.action == .storage, agrees { return Answer(say: await space(r)) }
             if let rule = CustomRules.fromWords(t) { return askRule(rule, then: r) }
             if r.action != .storage, Rx.has("(?i)^(?:how many|which|what(?:'s| is| are)?)\\b(?: (?:ones?|files?|will|would|are|is|do|does|you|it|they|that|those|these|happens?|going|gonna|to|be|move|moved|organi[sz]e|sort|in|there|exactly))*$", t) {
                 return await describe(r)
@@ -171,7 +180,7 @@ final class Dialog {
             if Self.isAside(t) || Self.corrected(r, by: t).map({ !Self.isClear($0) || t.split(separator: " ").count > 6 }) ?? true, org.ai.isReady || Self.isAside(t) {
                 // an answer to something else, and then back to what was open
                 var a = await other(said, t, reviewing: reviewing, about: r)
-                if case .none = question, !a.over { question = .start(r); a.say += " And should I still do this: \(Self.short(r))?" }
+                if case .none = question, !a.over { question = .start([r]); a.say += " And should I still do this: \(Self.short(r))?" }
                 return a
             }
             if let better = Self.corrected(r, by: t) { return await start(better) }
@@ -184,9 +193,8 @@ final class Dialog {
                 return Answer(say: done + " " + next.say)
             }
         case .trash:
-            if Self.isYes(t) { return Answer(say: await andNext(await trash())) }
-            if Self.isNo(t) { return Answer(say: await andNext("Okay, nothing went to the Trash. The list stays on the Storage page.")) }
-            org.nextAsk = nil
+            if Self.isYes(t) { return Answer(say: await trash()) }
+            if Self.isNo(t) { return Answer(say: "Okay, nothing went to the Trash. The list stays on the Storage page.") }
         case .show(let hit):
             if Self.isYes(t) || Rx.has("(?i)^(?:open|show)\\b(?:\\s+(?:me|it|that|the|file|first|one|please))*$", t) {
                 org.reveal(hit.url)
@@ -205,7 +213,7 @@ final class Dialog {
     }
 
     /// Something said that isn't an answer to the open question.
-    private func other(_ said: String, _ t: String, reviewing: Bool, about open: Request? = nil) async -> Answer {
+    private func other(_ said: String, _ t: String, reviewing: Bool, about open: Request? = nil, waiting: [Request]? = nil) async -> Answer {
         if reviewing {
             if Self.isApply(t) { return Answer(say: await apply()) }
             if Rx.has("(?i)\\b(cancel|never ?mind|forget it|drop (?:it|that|the plan))\\b", t), Self.isNo(t) {
@@ -230,6 +238,18 @@ final class Dialog {
         let r = org.understood(t)
         if r.action == .find { return Answer(say: reviewing ? "Let's finish this plan first. Say yes to apply it, or cancel to drop it." : await look(for: r)) }
         let isQuestion = Rx.has("(?i)^(?:what|why|how|when|which|who|where|did|is|are|was|were|does|do you)\\b", t)
+        // "do the same for Downloads", after something with several parts
+        if steps.count > 1, let place = Request.same(t).flatMap({ Request($0).place }) { return await start(steps.map { var r = $0; r.place = place; return r }) }
+        // a message with several parts, or with words that aren't clear, is read as a whole by the AI
+        let several = reviewing ? steps : waiting ?? []
+        if !isQuestion, several.count > 1 || open == nil && (r.next != nil || r.cant != nil && (!r.isEmpty || t.split(separator: " ").count > 5) || !Self.isClear(r)) && !(reviewing && r.next == nil) {
+            if typing, !org.ai.isReady, org.ai.downloadProgress == nil { await org.ai.ready() }
+            if org.ai.isReady, let a = await read(said, r, reviewing: reviewing, now: several.isEmpty ? reviewing ? steps : nil : several) { return a }
+        }
+        // "and the photos in Trip" is one more step
+        if reviewing, steps.count == 1, steps[0].into != nil, r.next == nil, let to = r.into, to != steps[0].into, r.kinds != nil || !r.about.isEmpty, Rx.has("(?i)^\\W*(?:and|also|plus|then|oh)\\b", said) { return await start(steps + [r]) }
+        if !isQuestion, several.count > 1, !r.isEmpty, r.action == .organize { return await start(Rx.has("(?i)^\\W*(?:and|also|plus|add|then)\\b", said) ? several + [r] : split(r)) }
+        if r.next != nil, !isQuestion { return await start(split(r)) }
         if r.action == .storage && !isQuestion || Rx.has("(?i)^(?:what|which|do i have|are there|is there).*\\b(?:duplicates?|taking up|(?:largest|biggest) files?)\\b", t) {
             return await start(r, .storage)
         }
@@ -252,9 +272,23 @@ final class Dialog {
             : "My AI is still getting ready, so I only understand simple requests. Try: organize the PDFs in Downloads.")
     }
 
+    /// The parts of a message, found without the AI.
+    private func split(_ r: Request) -> [Request] {
+        var all = [r]
+        while let next = all.last?.next, all.count < 12 {
+            all[all.count - 1].next = nil
+            var q = org.understood(next)
+            if q.place == nil { q.place = all[0].place }
+            all.append(q)
+        }
+        all[all.count - 1].next = nil
+        return all
+    }
+
     /// Every word was understood without the AI: kinds of files, folders and dates.
     static func isClear(_ r: Request) -> Bool {
-        r.cant != nil || !r.fileNames.isEmpty || r.whole != nil || (r.about.isEmpty || r.category != nil && (r.into != nil || r.to != nil)) && r.notAbout.isEmpty && !r.saysNothing
+        if r.action == .storage { return r.unread.isEmpty }
+        return r.cant != nil || !r.fileNames.isEmpty || r.whole != nil || (r.about.isEmpty || r.category != nil && (r.into != nil || r.to != nil)) && r.notAbout.isEmpty && !r.saysNothing
     }
 
     /// Small talk, a question or another command, so not the name of a folder or a change to a request.
@@ -268,7 +302,7 @@ final class Dialog {
 
     /// "Which ones?" before anything was looked at.
     private func describe(_ r: Request) async -> Answer {
-        question = .start(r)
+        question = .start([r])
         let folder = r.folder(current: lastPlace ?? org.place.url) ?? lastPlace ?? org.place.url
         let (found, why) = await Organizer.fitting(r, in: folder, openFolders: org.openFolders)
         guard !found.isEmpty else { return Answer(say: (why ?? "I can't find any files like that in \(Place(folder).name).") + " What should I look for instead?") }
@@ -296,19 +330,15 @@ final class Dialog {
             : "I'm not sure, but it could be \(one). \(l.hits.count - 1 == 1 ? "One more is" : "\(l.hits.count - 1) more are") on the screen. Should I show it to you?"
     }
 
+    /// Undo is about files that moved. The Trash has its own way back.
+    static func undoHint(_ done: String) -> String { done.contains("to the Trash") ? " Say undo to put the moved files back. What's in the Trash can be put back from there." : " Say undo if you want it all back." }
+
     private func apply() async -> String {
-        let n = org.plan.filter(\.include).count
+        let n = org.plan.filter(\.include).count + org.trashTicked.count
         guard n > 0 else { return "Everything in the plan is unticked, so there is nothing to move." }
         await org.apply()
-        if case .done(let msg) = org.phase { return org.nextAsk != nil ? await andNext(msg) : msg + (org.lastRun != nil ? " Say undo if you want it all back." : "") }
+        if case .done(let msg) = org.phase { return msg + (org.lastRun != nil ? Self.undoHint(msg) : "") }
         return "Done."
-    }
-
-    /// Goes on with the second half of what they asked for.
-    private func andNext(_ msg: String) async -> String {
-        guard let next = org.nextAsk else { return msg }
-        org.nextAsk = nil
-        return msg + " Now the next part. " + (await start(org.understood(next))).say
     }
 
     private func askUndo() -> String {
@@ -332,14 +362,13 @@ final class Dialog {
         if let p = r.place, r.folder(current: org.place.url) == nil { return "I couldn't find a folder called \(p), so I didn't look anywhere. Which folder do you mean?" }
         let folder = spaceFolder(r)
         org.section = .storage
-        if typing { org.place = folder }
-        org.nextAsk = r.next
+        if typing { org.visit(folder.url) }
         let looking = "Looking for \(Self.inside(r.clutterText(in: folder.url == Place.everything.url ? "your home folder" : folder.name))). This can take a minute." + (r.cant.map { " " + $0 } ?? "")
         await tell(typing ? note(looking) : looking)
         if Task.isCancelled { return "Okay, I stopped." }
         let found = await findSpace(folder.url, r)
         if r.toTrash, found.ticked > 0 { question = .trash; return found.say }
-        return await andNext(found.say)
+        return found.say
     }
 
     /// "Everything in Downloads" in the middle of a sentence.
@@ -395,43 +424,67 @@ final class Dialog {
     private func start(_ r: Request, _ action: Request.Action = .organize) async -> Answer {
         var r = r
         r.action = action
-        if r.cant != nil && r.isEmpty { return await organize(r) }          // it can't do that, and says so
+        if r.cant != nil && r.isEmpty && action != .storage { return await organize([r]) }          // it can't do that, and says so
         if typing, action == .organize {
             if case .done = org.phase { org.reset() }
-            return await organize(r)
+            return await organize([r])
         }
         if action == .organize, r.place == nil, lastPlace == nil {
             question = .place(r.text)
             return Answer(say: "Which folder should I look in? Desktop, Downloads, or another one?")
         }
         if typing, action == .storage { return Answer(say: await space(r)) }        // looking changes nothing, so there is nothing to ask first
-        question = .start(r)
+        question = .start([r])
         if action == .storage {
             if r.clutter.isEmpty { r.clutter = Request.allClutter }
-            question = .start(r)
+            question = .start([r])
             let then = !r.toTrash || r.clutter == [.large] ? "" : r.clutter == [.duplicates] ? " and move the extra copies to the Trash, so one of each stays" : r.clutter == [.asked] ? " and move them to the Trash" : " and move what you don't need to the Trash"
             return Answer(say: "You want me to look for \(Self.inside(r.clutterText(in: spaceFolder(r).name == "Everything" ? "your whole home folder" : spaceFolder(r).name)))\(then).\(r.cant.map { " " + $0 } ?? "") Is that right?")
         }
         let what = r.summary(in: r.place ?? lastPlace.map { Place($0).name } ?? org.place.name)
         let sorted = r.cant != nil ? " " + r.cant! : r.into == nil && r.to == nil && !r.byTopic && !r.stay && r.byDate == nil && r.kinds != nil ? " They'd be sorted by topic, unless you say together." : ""
-        let then = r.next.map { " After that comes: \($0)." } ?? ""
-        return Answer(say: "You want me to organize \(what.hasPrefix("Everything") ? "e" + what.dropFirst() : "the " + what).\(sorted)\(then) Is that right?")
+        return Answer(say: "You want me to organize \(what.hasPrefix("Everything") ? "e" + what.dropFirst() : "the " + what).\(sorted) Is that right?")
     }
 
-    private func organize(_ r: Request) async -> Answer {
+    /// Several steps make one plan.
+    private func start(_ all: [Request]) async -> Answer {
+        guard all.count != 1 else { return await start(all[0], all[0].action) }
+        if typing {
+            if case .done = org.phase { org.reset() }
+            return await organize(all)
+        }
+        if all.contains(where: { $0.place == nil }), lastPlace == nil {
+            question = .place(all[0].text)
+            return Answer(say: "Which folder should I look in? Desktop, Downloads, or another one?")
+        }
+        question = .start(all)
+        return Answer(say: "You want me to do \(all.count) things. \(listed(all)) Is that right?")
+    }
+
+    /// "1. … 2. …", so a part that is missing or wrong is easy to see
+    private func listed(_ all: [Request]) -> String {
+        let here = lastPlace.map { Place($0).name } ?? org.place.name
+        // what it can't do is said with the plan
+        return all.filter { $0.cant == nil || !$0.isEmpty || $0.action == .storage }.enumerated().map { "\($0 + 1). \($1.line(in: typing ? org.place.name : here))." }.joined(separator: typing ? "\n" : " ")
+    }
+
+    private func organize(_ all: [Request]) async -> Answer {
+        let r = all[0]
         let left = Set(changing ? org.plan.filter { !$0.include && !$0.unsure }.map(\.source.path) : []), again = back
         (changing, back) = (false, "")
         org.section = .cleanUp
-        if r.place == nil, let lastPlace, !typing { org.place = Place(lastPlace) }
-        if r.cant == nil || !r.isEmpty {
+        if all.contains(where: { $0.place == nil }), let lastPlace, !typing { org.place = Place(lastPlace) }
+        if all.count > 1 {
+            await tell(typing ? note("This is what I understood:\n\(listed(all))\nI'm making one plan for all of it, and nothing moves yet.") : "Okay, I'm looking. Nothing moves yet.")
+        } else if r.cant == nil || !r.isEmpty {
             if typing {
                 let what = r.summary(in: r.place ?? org.place.name)
                 await tell(note("\(what). \(r.cant.map { $0 + " " } ?? "")I'm looking for them now, and nothing moves yet."))
             } else { await tell("Okay, I'm looking. Nothing moves yet.") }
         }
         if Task.isCancelled { return Answer(say: "Okay, I stopped.") }       // End was pressed while it was talking
-        asked = r
-        org.ask(r)
+        steps = all
+        org.ask(all)
         await org.scanDone()
         // what they took out of the plan stays out when they add something to it
         for i in org.plan.indices where left.contains(org.plan[i].source.path) { org.plan[i].include = false }
@@ -443,13 +496,13 @@ final class Dialog {
             }
             return Answer(say: org.askProblem)
         }
-        lastPlace = org.root
+        if steps.count == 1 || lastPlace == nil { lastPlace = typing ? org.place.url : org.root }
         switch org.phase {
         case .review: return Answer(say: ask(summary()))
         case .done(let msg):
             // nothing to do is an answer, not a page
-            if typing, !org.didMove { let next = org.nextAsk; org.reset(); org.nextAsk = next }
-            return Answer(say: await andNext(msg.replacingOccurrences(of: "\n", with: " ")))
+            if typing, !org.didMove { org.reset() }
+            return Answer(say: msg.replacingOccurrences(of: "\n", with: " "))
         default: return Answer(say: "Okay, I stopped. Nothing was moved.")
         }
     }
@@ -473,7 +526,7 @@ final class Dialog {
         let staying = on.filter { $0.source.deletingLastPathComponent().path == $0.destDir.path }.count
         let moving = on.filter { $0.source.deletingLastPathComponent().path != $0.destDir.path }
         let oneType = Set(moving.map(\.type)).count == 1
-        let groups = Dictionary(grouping: moving) { oneType ? target($0) : $0.type }.map { ($0.key, $0.value.count) }.sorted { ($0.1, $1.0) > ($1.1, $0.0) }
+        let groups = Dictionary(grouping: moving) { steps.count > 1 ? $0.destDir.lastPathComponent : oneType ? target($0) : $0.type }.map { ($0.key, $0.value.count) }.sorted { ($0.1, $1.0) > ($1.1, $0.0) }
         var s = ""
         if !groups.isEmpty {
             var parts = groups.prefix(4).enumerated().map { i, g in i == 0 ? "\(files(g.1)) \(g.1 == 1 ? "goes" : "go") to \(g.0)" : "\(g.1) to \(g.0)" }
@@ -485,6 +538,12 @@ final class Dialog {
         if staying > 0 || asked?.naming != nil, let p = on.first(where: { $0.newName != $0.source.lastPathComponent }) { s += " \(on.count == 1 ? "" : "For example, ")\(p.source.lastPathComponent) becomes \(p.newName)." }
         let unsure = on.filter(\.unsure).count
         if unsure > 0 { s += " I wasn't sure about \(unsure == 1 ? "one of them" : "\(unsure) of them")." }
+        let gone = org.trash.all.filter { org.trashTicked.contains($0.id) }
+        if !gone.isEmpty {
+            s += (s.isEmpty ? "" : " ") + "\(files(gone.count)) \(gone.count == 1 ? "goes" : "go") to the Trash\(gone.count > 3 ? "" : ": " + Self.list(gone.map(\.url.lastPathComponent)))."
+            if !org.trash.duplicates.isEmpty { s += " One of each stays." }
+        }
+        if !org.problems.isEmpty { s += (s.isEmpty ? "" : " ") + org.problems.joined(separator: " ") }
         return s.isEmpty ? "Everything in the plan is unticked." : s
     }
 
@@ -541,7 +600,7 @@ final class Dialog {
         guard !hits.isEmpty else { return lost(what) }
         for i in on { org.plan[i].include = false }
         let left = org.plan.filter(\.include).count
-        if left == 0 { return "Okay, then nothing is left to move. Tell me what you'd like instead, or say cancel." }
+        if left == 0, org.trashTicked.isEmpty { return "Okay, then nothing is left to move. Tell me what you'd like instead, or say cancel." }
         return ask("Okay, \(on.count == 1 ? name(org.plan[on[0]]) + " stays where it is" : files(on.count) + " stay where they are"). That leaves \(left).")
     }
 
@@ -588,7 +647,46 @@ final class Dialog {
 
     // MARK: the AI, for everything else
 
-    /// The AI reads the whole message. nil if it can't be asked.
+    /// The AI reads the whole message and says all of its steps. nil if it can't be asked, or if the words themselves say it better.
+    private func read(_ said: String, _ rules: Request, reviewing: Bool, now: [Request]?) async -> Answer? {
+        let here = org.place
+        let folders = ((try? FileManager.default.contentsOfDirectory(at: here.url, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? [])
+            .filter { Inventory.isDir($0) && !Inventory.isBundle($0) }.map(\.lastPathComponent).sorted()
+        let before = lines.dropLast(), earlier = before.filter(\.mine).suffix(6).map(\.text).joined(separator: " ")
+        let talk = before.suffix(6).map { ($0.mine ? "They: " : "You: ") + String($0.text.prefix(300)).replacingOccurrences(of: "\n", with: " ") }.joined(separator: " / ")
+        var best: Steps?
+        for _ in 0..<2 {
+            let prompt = Steps.prompt(said, folder: here.name, folders: Array(folders.prefix(25)), talk: talk, now: now.map(Steps.state), missed: best?.missed ?? [])
+            guard let out = try? await org.ai.ask(prompt, images: [], instructions: Steps.instructions, maxTokens: 500) else { return nil }
+            ScanLog.raw("read: " + out)
+            guard let s = Steps(out, said: said, earlier: earlier, folder: here.name, folders: folders) else { continue }
+            if best == nil || s.missed.count < best!.missed.count && !s.all.isEmpty { best = s }
+            if best!.missed.isEmpty { break }
+        }
+        let clear = split(rules)
+        guard let best else { return nil }
+        // the words say everything, and the AI left something out
+        let nothing = best.all.isEmpty && !best.undo && best.skip.isEmpty
+        if now == nil, nothing || !best.missed.isEmpty, clear.allSatisfy({ Self.isClear($0) && (nothing || $0.cant == nil) }), !rules.isEmpty || rules.action == .storage { return await start(clear) }
+        if best.undo, best.all.isEmpty { return Answer(say: askUndo()) }
+        if !best.skip.isEmpty, best.all.isEmpty { let what = best.skip.joined(separator: " and "); return Answer(say: skip(await find(what), what)) }
+        guard !best.all.isEmpty else {
+            if reviewing { question = .apply }
+            if best.say.isEmpty { return nil }
+            // it asks something, or it isn't about files: anything else it says isn't its job
+            return Answer(say: best.say.contains("?") && !Rx.has("(?i)only organi[sz]e", best.say) || best.say.hasPrefix("I haven't") ? best.say : Understood.onlyFiles)
+        }
+        changing = reviewing && now != nil
+        var all = best.all
+        if !best.missed.isEmpty {
+            var no = Request("")
+            no.cant = "I didn't get this part: \(Self.list(best.missed.map { "“\($0)”" }))."
+            if all.count == 1 { all[0].cant = no.cant } else { all.append(no) }
+        }
+        return await start(all)
+    }
+
+    /// The AI answers a question, or changes a plan with one step. nil if it can't be asked.
     private func think(_ words: String, about request: Request?, reviewing: Bool) async -> Answer? {
         // of several requests in one message it reads the first, and the rest comes after that
         let whole = org.understood(words), said = request == nil ? whole.part ?? words : words

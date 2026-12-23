@@ -62,9 +62,9 @@ enum Snapshot {
         await take("6 plan with messages", folder)
         org.reset()
         talk.demo(.off, [])
-        await org.scan(folder: sample, request: Request("put the mp3 files in a folder called Songs"))
-        org.nextAsk = "put the photos in a folder called Trip"
-        await take("6 the next thing", folder)
+        await org.scan([(sample, Request("put the 3d print files in a folder called Prints and keep the names")), (sample, Request("delete the mp3 files")), (sample, Request("put everything else in a folder called Misc and keep the names"))], in: sample)
+        talk.demo(.off, ["put the 3d print files in Prints, delete the mp3 files and put everything else in Misc", "3 files go to Prints. Should I go ahead?"])
+        await take("6 several steps", folder)
         org.reset()
         org.find(Request("find the stl files in \(sample.path)"))
         await org.lookupDone()

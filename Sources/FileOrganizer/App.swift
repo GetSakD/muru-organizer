@@ -252,10 +252,6 @@ struct CleanUpView: View {
                 if org.didMove, org.lastRun?.undone != true { Button("Browse the New Folders") { org.reset(); org.section = .browse }.buttonStyle(.borderedProminent) }
                 Button(org.didMove ? "Done" : "OK") { org.reset() }
             }
-            if let next = org.nextAsk, org.lastRun?.undone != true || !org.didMove {
-                Button { org.reset(); talk.send(next, org, storage) } label: { Label("Next: \(next)", systemImage: "arrow.right.circle.fill").lineLimit(1) }
-                    .controlSize(.large).frame(maxWidth: 560)
-            }
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -425,7 +421,7 @@ func typeColor(_ path: String) -> NSColor {
 struct ReviewView: View {
     @EnvironmentObject var org: Organizer
     let rootName: String
-    private var count: Int { org.plan.filter(\.include).count }
+    private var count: Int { org.plan.filter(\.include).count + org.trashTicked.count }
     /// The app couldn't tell what it is, so it asks.
     private func asks(_ p: PlanItem) -> Bool { p.unsure && p.canChoose }
     private var groups: [DestGroup] {
@@ -460,6 +456,19 @@ struct ReviewView: View {
                         .padding(.vertical, 3)
                     }
                 }
+                if !org.trash.isEmpty {
+                    Section {
+                        ForEach(org.trash.duplicates.flatMap { set in set.map { ($0, set) } }, id: \.0.id) { f, set in TrashRow(file: f, set: set) }
+                        ForEach(org.trash.asked + org.trash.installers) { TrashRow(file: $0) }
+                    } header: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "trash.fill").foregroundStyle(.red)
+                            Text("To the Trash").font(.headline)
+                            Text("\(org.trashTicked.count)").foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 3)
+                    }
+                }
                 ForEach(groups) { g in
                     let path = g.path, idx = g.idx
                     Section {
@@ -482,12 +491,37 @@ struct ReviewView: View {
             HStack {
                 Button("Cancel", role: .cancel) { org.reset() }
                 Spacer()
-                Text("Nothing is deleted. Undo anytime in History.").foregroundStyle(.secondary).font(.callout)
+                Text(org.trashTicked.isEmpty ? "Nothing is deleted. Undo anytime in History." : "Undo brings moved files back. The rest can be put back from the Trash.").foregroundStyle(.secondary).font(.callout)
                 Button { Task { await org.apply() } } label: { Text("Apply \(count) Change\(count == 1 ? "" : "s")").padding(.horizontal, 10) }
                     .buttonStyle(.borderedProminent).controlSize(.large).disabled(count == 0)       // Return sends a message, so it can't move files
             }
             .padding()
         }
+    }
+}
+
+/// A file that goes to the Trash with the plan, or the copy of it that stays.
+struct TrashRow: View {
+    @EnvironmentObject var org: Organizer
+    let file: StoredFile
+    var set: [StoredFile] = []
+
+    var body: some View {
+        let on = org.trashTicked.contains(file.id), last = !on && !set.isEmpty && set.allSatisfy { $0.id == file.id || org.trashTicked.contains($0.id) }
+        HStack(spacing: 12) {
+            Toggle("", isOn: Binding(get: { on }, set: { if $0 { org.trashTicked.insert(file.id) } else { org.trashTicked.remove(file.id) } }))
+                .labelsHidden().toggleStyle(.checkbox).disabled(last).help(last ? "One copy always stays" : "Move to the Trash")
+            Image(nsImage: NSWorkspace.shared.icon(forFile: file.id)).resizable().frame(width: 28, height: 28)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(file.url.lastPathComponent).lineLimit(1).truncationMode(.middle)
+                Text(prettyPath(file.url.deletingLastPathComponent().path)).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
+            }
+            Spacer()
+            if last { Text("stays").font(.caption).foregroundStyle(.green) }
+            Button { NSWorkspace.shared.activateFileViewerSelecting([file.url]) } label: { Image(systemName: "magnifyingglass") }
+                .buttonStyle(.borderless).help("Show in Finder")
+        }
+        .padding(.vertical, 2)
     }
 }
 

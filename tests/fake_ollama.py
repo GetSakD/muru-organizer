@@ -37,6 +37,38 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         prompt = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["prompt"]
+        if '{"steps": [...]' in prompt:                # the whole message at once
+            said = re.search(r'The person just said: "(.+)"', prompt).group(1).lower()
+            now = re.search(r"which they may change: (.+)", prompt)
+            now = json.loads(now.group(1))["steps"] if now else []
+            again = "You read this message before" in prompt
+            r = {"steps": [], "say": "I moved everything!"}             # it can't, so the app must not repeat it
+            if "mess" in said:
+                r = {"steps": [{"do": "sort", "files": ["everything"], "in": "Downloads"}]}
+            elif "from my bank" in said:
+                r = {"steps": [{"do": "skip", "files": ["bank"]}]}
+            elif "weather" in said:
+                r = {"steps": [], "say": "It's sunny and 25 degrees!"}
+            elif "little robots" in said:
+                r = {"steps": [{"do": "move", "files": ["3D print files", "Bambu Studio files", "bank statements"], "in": "Pictures", "folder": "Robots"}]}
+            elif "homework" in said:                                    # a correction gives all the steps again
+                r = {"steps": now[:-1] + [dict(now[-1], files=now[-1]["files"] + ["laplace files"])]}
+            elif "apartment" in said:                                   # the real AI forgets one now and then
+                r = {"steps": [{"do": "move", "files": ["job application papers"] + (["apartment files"] if again else []), "in": "Important"}]}
+            elif "those things" in said:
+                r = {"steps": [], "say": "Which files do you mean?"}
+            elif "pasta thing" in said:                                 # one message with everything in it
+                r = {"steps": [
+                    {"do": "duplicates", "in": "", "trash": True, "keep": ""},
+                    {"do": "move", "files": ["pasta recipe"], "folder": "Kitchen"},
+                    {"do": "move", "files": ["pdfs"], "folder": "Papers"},
+                    {"do": "rename", "files": ["pdfs"], "name": "Paper 1, Paper 2 and so on"},
+                    {"do": "trash", "files": ["everything"]},           # nobody said that, so it can't be done
+                    {"do": "move", "files": ["everything else"], "folder": "Misc"}]}
+            elif "submarine" in said:
+                r = {"steps": [{"do": "move", "files": ["pdfs"], "folder": "Papers"}, {"do": "move", "files": ["text files"], "folder": "Notes"}]}
+            self.send({"response": json.dumps(r)})
+            return
         if "The person just said" in prompt:
             said = re.search(r'The person just said: "(.+)"', prompt).group(1).lower()
             r = {"say": "I moved everything!", "do": "answer"}          # it can't, so the app must not repeat it

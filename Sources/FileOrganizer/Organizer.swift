@@ -20,6 +20,8 @@ struct PlanItem: Identifiable {
     var canChoose = true         // false when a rule or a request already said where it goes
     var chosen: String? = nil    // the category picked in this review
     var given = false            // they said this name in their request
+    var root: URL? = nil         // the place it goes to and the folder it's from, if a plan has several
+    var from: URL? = nil
     var source: URL { unit.url }
     /// The new name, cleaned up and without the extension.
     var newStem: String {
@@ -209,31 +211,40 @@ final class Organizer: ObservableObject {
 
     /// The last thing they asked for, so "do the same for Downloads" works.
     private var lastAsk: Request?
-    /// The second half of a request, offered when the first one is done.
-    @Published var nextAsk: String?
-
+    /// "Do the same for Downloads"
     func understood(_ text: String) -> Request {
         if let lastAsk, let what = Request.same(text), let r = Dialog.corrected(lastAsk, by: what) { return r }
         return Request(Request.withFolder(text, near: place.url))
     }
 
+    /// The folder a request names. A folder inside the one on the screen is only for that request, so "in here" stays what it was.
+    func visit(_ folder: URL) {
+        let standard = Place.standard.contains { $0.url.path == folder.path }
+        if standard || !folder.path.hasPrefix(place.url.path + "/") { place = Place(folder) }
+    }
+
     /// Does what someone typed. Always shows the review, because words can be misunderstood.
-    func ask(_ r: Request) {
+    func ask(_ steps: [Request]) {
         let current = place.url
         askProblem = ""
-        if let cant = r.cant, r.isEmpty { askProblem = cant; return }
-        lastAsk = r
-        nextAsk = r.next
+        guard let first = steps.first else { return }
+        if steps.count == 1, let cant = first.cant, first.isEmpty, first.action != .storage { askProblem = cant; return }
+        lastAsk = steps.count == 1 ? first : nil
         scanTask = Task {
-            guard let folder = await Task.detached(operation: { r.folder(current: current) }).value else {
-                askProblem = "I couldn't find a folder called \(r.place ?? ""). Pick it in the message box, then ask again without the folder name."
-                return
+            var todo: [(URL, Request)] = [], problems: [String] = []
+            for r in steps {
+                if let cant = r.cant, r.isEmpty, r.action != .storage { problems.append(cant); continue }
+                guard let folder = await Task.detached(operation: { r.folder(current: current) }).value else {
+                    problems.append("I couldn't find a folder called \(r.place ?? "")." + (steps.count == 1 ? " Pick it in the message box, then ask again without the folder name." : ""))
+                    continue
+                }
+                if r.action == .storage { todo.append((folder, r)); continue }
+                do { todo.append((folder, try await Task.detached { try r.aimed(from: folder) }.value)) }
+                catch Request.Trouble.text(let why) { problems.append(why) } catch {}
             }
-            place = Place(folder)
-            do {
-                let aimed = try await Task.detached { try r.aimed(from: folder) }.value
-                await scan(folder: folder, request: aimed)
-            } catch Request.Trouble.text(let why) { askProblem = why } catch {}
+            guard let start = todo.first(where: { $0.1.action != .storage })?.0 ?? todo.first?.0 else { askProblem = problems.joined(separator: " "); return }
+            if steps.count == 1 { visit(start) }
+            await scan(todo, in: start, problems: problems)
         }
     }
 
@@ -312,30 +323,88 @@ final class Organizer: ObservableObject {
     /// macOS says the Mac is hot and slows it down. Going on would make it hotter and gain nothing.
     nonisolated static var isHot: Bool { [.serious, .critical].contains(ProcessInfo.processInfo.thermalState) }
 
+    /// What the plan puts in the Trash, and which of those are ticked.
+    @Published private(set) var trash = StorageReport()
+    @Published var trashTicked: Set<String> = []
+    /// Parts of a request that found nothing or can't be done, in full sentences.
+    private(set) var problems: [String] = []
+    /// The tests use a folder of their own.
+    var toTrash: @Sendable (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
+
     /// Fills `plan`. Nothing moves.
     func scan(folder: URL, extraRules: [String] = [], request: Request? = nil) async {
+        await scan([(folder, request)], in: folder, extraRules: extraRules)
+    }
+
+    /// One plan for all the steps. A file belongs to the first step that is about it, and "everything else" is what no step before it took.
+    func scan(_ steps: [(URL, Request?)], in folder: URL, extraRules: [String] = [], problems found: [String] = []) async {
         root = folder
+        target = folder
         closeLookup()
-        plan = []; progress = 0; found = 0; known = 0; byName = 0; minutesLeft = nil; current = ""
+        plan = []; progress = 0; self.found = 0; known = 0; byName = 0; minutesLeft = nil; current = ""
+        trash = StorageReport(); trashTicked = []; problems = found
         phase = .scanning; didMove = false
         await stopPreparing()
-        let open = openFolders
-        asked = request?.summary(in: folder.lastPathComponent) ?? ""; askProblem = ""
-        let courseList = courses
+        let several = steps.count > 1
+        asked = steps.compactMap { f, r in r.map { several ? $0.line(in: f.lastPathComponent) : $0.summary(in: f.lastPathComponent) } }.joined(separator: "\n")
+        askProblem = ""
+        memory.learnFromFinder(in: folder)
+        lessons = memory.corrected.suffix(12).map { "\"\($0.typed ?? $0.answer.title)\" goes in \($0.chosen!)" }
+
+        // what goes to the Trash isn't moved first
+        for (from, r) in steps { if let r, r.action == .storage { await findTrash(r, in: from); if Task.isCancelled { phase = .idle; return } } }
+        var taken = trashTicked, items: [PlanItem] = [], last = "", targets: [URL] = []
+        for (from, r) in steps where r?.action != .storage {
+            guard let (now, about, to, why) = await planned(r, in: from, extraRules: extraRules, without: taken) else { phase = .idle; return }
+            if let why { last = why; problems.append(several ? "This part has nothing to do: “\(r?.line(in: from.lastPathComponent) ?? "Everything")”. \(why.components(separatedBy: "\n")[0])" : why) }
+            targets.append(to)
+            for p in now {
+                // "put them in Prints" and then "name them by date" are about the same files
+                if let i = items.firstIndex(where: { $0.source.path == p.source.path }) { items[i].newName = p.newName; items[i].note = p.note }
+                else if !taken.contains(p.source.path) { items.append(p) }
+            }
+            taken.formUnion(about)
+        }
+        if let to = targets.first, targets.allSatisfy({ $0.path == to.path }) { target = to }
+        plan = items.map { var p = $0; if p.root?.path == target.path && !several { (p.root, p.from) = (nil, nil) }; return p }
+        progress = 1; current = ""
+        if !plan.isEmpty || !trashTicked.isEmpty { phase = .review; return }
+        phase = .done(several ? problems.joined(separator: " ") : last.isEmpty ? "Those files are already in the right place." : last)
+        if !several { problems = [] }
+    }
+
+    /// Copies, or files they described exactly.
+    private func findTrash(_ r: Request, in folder: URL) async {
+        let name = Place(folder).name
+        guard r.toTrash, r.clutter != [.large] else { problems.append("\(r.line(in: name)): ask for that on its own, and I'll show them on the Storage page."); return }
+        current = "\(r.clutterText(in: name))…"
+        guard let got = await Task.detached(operation: { StorageScan.run(folder, asked: r) }).value else { return }
+        if got.isEmpty { problems.append(got.words(r, in: name, ticked: [])); return }
+        // a file is in one list only
+        let had = Set(trash.all.map(\.id))
+        trash.duplicates += got.duplicates.filter { set in !set.contains { had.contains($0.id) } }
+        trash.installers += got.installers.filter { !had.contains($0.id) }
+        trash.asked += got.asked.filter { !had.contains($0.id) }
+        trashTicked = trash.spare
+    }
+
+    /// The part of the plan for one step, the files it is about, the place they go to, and why there is nothing if there is nothing. nil if it was cancelled.
+    private func planned(_ request: Request?, in folder: URL, extraRules: [String], without taken: Set<String>) async -> (items: [PlanItem], about: [String], to: URL, why: String?)? {
+        let open = openFolders, courseList = courses
+        let onlyNames = request.map { $0.stay && $0.naming != nil } ?? false
         // "leave zip files alone" needs no AI. Someone who asks for zip files now wants them sorted after all
         let (off, ruleList) = CustomRules.kinds(rules + extraRules)
         let leave = request?.kinds == nil ? off : []
         // someone asking for certain files means the sorted ones too
         let again = redo || request.map { $0.needsPick || !$0.fileNames.isEmpty || $0.into != nil || $0.kinds != nil || $0.stay || $0.to != nil || !$0.inName.isEmpty || !$0.nameStart.isEmpty || $0.count != nil || $0.bigger != nil || $0.smaller != nil } ?? false
         current = "Looking through \(folder.lastPathComponent)…"
+        let not = onlyNames ? trashTicked : taken      // a rename can be about files an earlier step moves
         let units = await Task.detached {
             (request?.scan(folder, openFolders: open, redo: again) ?? Inventory.scan(folder, openFolders: open, redo: again)).units
-                .filter { u in leave.allSatisfy { $0.fits(u) } }
+                .filter { u in leave.allSatisfy { $0.fits(u) } && !not.contains(u.url.path) }
                 .sorted { ($0.isFolder ? 0 : 1) < ($1.isFolder ? 0 : 1) }
         }.value
-        found = units.count
-        memory.learnFromFinder(in: folder)
-        lessons = memory.corrected.suffix(12).map { "\"\($0.typed ?? $0.answer.title)\" goes in \($0.chosen!)" }
+        found += units.count
         // "the ones about my old job" needs to know what's inside
         let inside = request.map { !$0.about.isEmpty && $0.category == nil || !$0.notAbout.isEmpty && $0.notCategory == nil } ?? false
         // "put the STL files together" with the names they have: there is nothing to find out
@@ -343,31 +412,28 @@ final class Organizer: ObservableObject {
         var answers = simple ? units.map { ($0, AIAnswer(confidence: 1), Self.date(of: $0)) }
             : await answer(units, in: folder, courses: courseList, rules: ruleList, inside: inside)
         remembered = memory.count
-        if Task.isCancelled { phase = .idle; return }
+        if Task.isCancelled { return nil }
         if !simple { answers = await settle(answers, courses: courseList, rules: ruleList) }
         if let request, let name = request.newName {
             if answers.count > 1 {
-                phase = .done("\(answers.count) files have “\(request.fileName)” in their name. Tell me the whole name of the one you mean.")
-                return
+                return ([], [], folder, "\(answers.count) files have “\(request.fileName)” in their name. Tell me the whole name of the one you mean.")
             }
             for i in answers.indices { answers[i].1.typed = name }
         }
         if let request, request.needsPick {
             guard let picked = await pick(request, from: answers, courses: courseList) else {
-                phase = Task.isCancelled ? .idle : .done("The AI couldn't tell which files you meant. Try again, or say it another way.")
-                return
+                return Task.isCancelled ? nil : ([], [], folder, "The AI couldn't tell which files you meant. Try again, or say it another way.")
             }
             answers = picked
         }
         let final = answers
-        target = request?.to.map { URL(fileURLWithPath: $0) } ?? folder
-        let to = target, loose = request?.loose ?? false
-        plan = await Task.detached { Planner.build(root: to, answers: final, courses: courseList, rules: ruleList, into: request?.into, keepNames: request?.keepNames ?? false, stay: request?.stay ?? false, byDate: request?.byDate, loose: loose, flat: request?.flat ?? false, naming: request?.naming) }.value
-        if request?.newName != nil { for i in plan.indices { plan[i].given = true } }
-        progress = 1; current = ""
-        if !plan.isEmpty { phase = .review; return }
-        phase = .done(request == nil ? "Nothing to organize here. It's already tidy."
-                      : answers.isEmpty ? "I didn't find any files like that.\nI looked for: \(request?.files(in: folder.lastPathComponent) ?? "")." : "Those files are already in the right place.")
+        let to = request?.to.map { URL(fileURLWithPath: $0) } ?? folder, loose = request?.loose ?? false
+        var items = await Task.detached { Planner.build(root: to, answers: final, courses: courseList, rules: ruleList, into: request?.into, keepNames: request?.keepNames ?? false, stay: request?.stay ?? false, byDate: request?.byDate, loose: loose, flat: request?.flat ?? false, naming: request?.naming) }.value
+        for i in items.indices { (items[i].root, items[i].from) = (to, folder); if request?.newName != nil { items[i].given = true } }
+        if Task.isCancelled { return nil }
+        let why = !items.isEmpty ? nil : request == nil ? "Nothing to organize here. It's already tidy."
+            : answers.isEmpty ? "I didn't find any files like that.\nI looked for: \(request?.files(in: folder.lastPathComponent) ?? "")." : "Those files are already in the right place."
+        return (items, answers.map(\.0.url.path), to, why)
     }
 
     /// An answer for every item: remembered, from the name, or from looking inside. It remembers each one right away, so a
@@ -975,6 +1041,14 @@ final class Organizer: ObservableObject {
         for p in plan where p.include && (p.given || p.newName != p.suggested) && !p.newStem.isEmpty { memory.rename(p.source, p.newStem) }
         for p in plan { if let c = p.chosen { memory.choose(p.source, c) } }
         let (list, folder, to, dir) = (plan.filter(\.include), root, target, Self.dataDir)
+        // the Trash first: a copy that goes isn't moved or renamed
+        var binned = ""
+        if !trashTicked.isEmpty {
+            let (ticked, report, move) = (trashTicked, trash, toTrash)
+            binned = await Task.detached { StorageScan.trash(ticked, in: report, move: move) }.value.words
+            (trash, trashTicked) = (StorageReport(), [])
+            if list.isEmpty { plan = []; lastRun = nil; didMove = false; phase = .done(binned); return }
+        }
         let step = max(list.count / 100, 1)
         let moved = await Task.detached {
             try? Applier.run(plan: list, from: folder, root: to, openLog: { try MoveLog(file: $0, in: dir) }, tell: { n in
@@ -982,7 +1056,7 @@ final class Organizer: ObservableObject {
             })
         }.value
         guard let (result, log) = moved else {
-            phase = .done("Nothing was moved, because the undo record couldn't be saved. Check that your disk isn't full.")
+            phase = .done((binned.isEmpty ? "" : binned + " ") + "Nothing was moved, because the undo record couldn't be saved. Check that your disk isn't full.")
             return
         }
         for m in result.record.moves { memory.moved(from: m.from, to: m.to) }
@@ -994,13 +1068,13 @@ final class Organizer: ObservableObject {
         plan = []
         let n = "\(result.moved) item\(result.moved == 1 ? "" : "s")"
         let named = didMove && result.record.moves.allSatisfy { ($0.from as NSString).deletingLastPathComponent == ($0.to as NSString).deletingLastPathComponent }
-        var msg = named ? "Gave \(n) \(result.moved == 1 ? "a better name" : "better names")." : to.path == folder.path ? "Organized \(n) into simple folders." : "Moved \(n) to \(to.lastPathComponent)."
+        var msg = named ? "Gave \(n) \(result.moved == 1 ? "a better name" : "better names")." : list.contains { $0.root != nil } ? "Organized \(n)." : to.path == folder.path ? "Organized \(n) into simple folders." : "Moved \(n) to \(to.lastPathComponent)."
         if result.failed > 0 {
             let some = result.failed == 1 ? "1 item stayed where it was, because \(result.reason)." : "\(result.failed) items stayed where they were, because \(result.reason)."
             msg = (result.moved == 0 ? "" : msg + " ") + some.replacingOccurrences(of: "because they're", with: result.failed == 1 ? "because it's" : "because they're")
                 .replacingOccurrences(of: "because they aren't", with: result.failed == 1 ? "because it isn't" : "because they aren't")
         }
-        phase = .done(msg)
+        phase = .done(binned.isEmpty ? msg : msg + " " + binned)
     }
 
     // MARK: - Undo / history
@@ -1095,7 +1169,7 @@ final class Organizer: ObservableObject {
             .sorted { $0.date > $1.date }
     }
 
-    func reset() { phase = .idle; plan = []; nextAsk = nil }
+    func reset() { phase = .idle; plan = []; trash = StorageReport(); trashTicked = []; problems = [] }
 }
 
 // MARK: - Scan log (Applications/File Organizer/Data/scan-log.txt), so speed and AI answers can be checked

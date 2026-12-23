@@ -223,7 +223,7 @@ says "organize the PDFs in Talking Files."; says "organize the Documents in Talk
 got="$(talk "organize the documents in my Talking Files folder" "together" "yes" "no" "stop")"; says "into a folder called Documents. Is that right?"; says "3 files go to Documents"
 got="$(talk "organize the documents in my Talking Files folder" "yes" "cancel" "do the same for downloads" "no" "stop")"; says "organize the Documents in Downloads"
 before2="$(cd "$D" && find . -type f | sort)"
-got="$(talk "from my Talking Files folder put the pdfs in a folder called Pages and the documents in a folder called Papers" "yes" "yes" "yes" "yes" "stop")"; says "After that comes: put the documents in a folder called Papers"; says "Now the next part"
+got="$(talk "from my Talking Files folder put the pdfs in a folder called Pages and the documents in a folder called Papers" "yes" "yes" "stop")"; says "You want me to do 2 things. 1. PDFs in Talking Files, into a folder called Pages"; says "3 files go to Papers. This part has nothing to do: “PDFs in Talking Files, into a folder called Pages”. I didn't find any files like that. Should I go ahead?"
 [ -d "$D/Papers" ] || { find "$D"; echo "$got"; exit 1; }
 "$BIN" --undo; [ "$(cd "$D" && find . -type f | sort)" = "$before2" ] || { find "$D" -type f; exit 1; }
 got="$(talk "always put receipts in Money" "no")"; says "I didn't add that rule."
@@ -263,7 +263,7 @@ echo "== files they describe exactly can go to the Trash too, and only those"
 rm "$D"/arm*; rm -f "$T/bin/"*; echo x > "$D/old.png"; echo x > "$D/new.png"; echo y > "$D/old.jpg"; touch -t 202501010900 "$D"/*.png "$D/old.jpg"; before="$(cd "$D" && ls)"
 got="$(binned "delete the png files" "no" "delete photos about the beach" "delete everything")"; says "I found 2 files"; says "nothing went to the Trash"; says "won't put them in the Trash"; says "say exactly which ones"
 [ "$(cd "$D" && ls)" = "$before" ] || { ls "$D"; exit 1; }
-got="$(binned "delete png files smaller than 1 mb with old in the name, then put the text files in a folder called Notes" "yes")"; says "Should I move the 1 ticked file to the Trash?"; says "Moved 1 file"; says "Now the next part"; says "to Notes"
+got="$(binned "delete png files smaller than 1 mb with old in the name, then put the text files in a folder called Notes" "yes")"; says "This is what I understood:"; says "1 file goes to the Trash: old.png."; says "to Notes"; says "Moved 1 file"
 [ "$(ls "$T/bin")" = old.png ] && [ -f "$D/new.png" ] && [ -f "$D/old.jpg" ] || { ls "$D" "$T/bin"; exit 1; }
 
 echo "== the copy that stays is the one they want"
@@ -279,6 +279,16 @@ got="$(binned "put school stuff in School, work stuff in Work and everything els
 
 echo "== a part it can't do is said, and the rest is done"
 got="$(binned "put the jpg files in a folder called Pics and then unzip the zips")"; says "I can't do this part: “unzip the zips”"; says "to Pics"
+echo "== one message with everything in it is one plan and one yes"
+rm -rf "$D"/*; rm -f "$T/bin/"*; for f in "Pasta Recipe.txt" lease.pdf ticket.pdf song.mp3 list.csv; do echo "$f" > "$D/$f"; done; cp "$D/lease.pdf" "$D/lease copy.pdf"; mkdir "$D/Old Stuff"; echo x > "$D/Old Stuff/keep.md"; touch -t 202501010900 "$D"/*.* "$D/Old Stuff/keep.md"; before="$(cd "$D" && find . -type f | sort)"
+all="ok so toss the extra copies, that pasta thing goes in Kitchen, the pdfs in Papers and call them Paper 1, Paper 2 and so on, whatever is left in Misc"
+got="$(binned "$all" "no")"; says "1. Duplicates in Talking Files, keeping one of each, to the Trash."; says "Everything else in Talking Files, into a folder called Misc."; says "2 files go to Misc, 2 to Papers and 1 to Kitchen."; says "1 file goes to the Trash: lease copy.pdf. One of each stays."
+[ "$(cd "$D" && find . -type f | sort)" = "$before" ] && [ -z "$(ls "$T/bin")" ] || { echo "it moved files without a yes"; exit 1; }
+got="$(binned "$all" "yes")"; says "Moved 1 file"
+[ "$(cd "$D" && find . -type f | sort)" = "$(printf './Kitchen/Pasta Recipe 2025-01-01.txt\n./Misc/List 2025-01-01.csv\n./Misc/Song 2025-01-01.mp3\n./Old Stuff/keep.md\n./Papers/Paper 1.pdf\n./Papers/Paper 2.pdf')" ] && [ "$(ls "$T/bin")" = "lease copy.pdf" ] || { find "$D" -type f; echo "$got"; exit 1; }
+"$BIN" --undo; [ "$(cd "$D" && find . -type f | sort)" = "$(echo "$before" | grep -v "lease copy")" ] || { find "$D" -type f; exit 1; }
+echo "== a part it didn't get is said, and nobody has to notice it's missing"
+got="$(binned "pdfs in Papers, text files in Notes, submarine blueprints in Dive" "no")"; says "I didn't get this part: “submarine blueprints in Dive”"; says "to Papers"
 rm -rf "$T/bin"
 rm -rf "$D"
 

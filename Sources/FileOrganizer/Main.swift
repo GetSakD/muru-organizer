@@ -79,6 +79,7 @@ enum Main {
             if let t = value("--trained") { org.ai.use(trained: URL(fileURLWithPath: t)) }
             if let f = value("--in") { org.place = Place(URL(fileURLWithPath: (f as NSString).expandingTildeInPath).standardizedFileURL) }
             await org.ai.ready()
+            if let bin = value("--trash") { org.toTrash = { try FileManager.default.moveItem(at: $0, to: URL(fileURLWithPath: bin).appendingPathComponent($0.lastPathComponent)) } }
             // for the tests: files go to the folder after --trash instead of the real Trash
             var found = StorageReport(), ticked: Set<String> = []
             let bin = value("--trash").map { URL(fileURLWithPath: $0) }

@@ -79,9 +79,13 @@ struct Understood {
         kind = Kind(rawValue: text("do").lowercased()) ?? .answer
         (files, except) = (Array(list("files").prefix(8)), Array(list("except").prefix(8)))
         (place, to, folder, sort) = (text("in"), text("to"), text("folder"), text("sort").lowercased())
-        say = Rx.replace("[*_#`]", in: String(text("say").prefix(400)), with: "")
-        // it can't do anything itself, so it can't have done anything
-        if Rx.has("(?i)\\bI(?:'ve|’ve| have)?(?: just| already)? (?:moved|deleted|organi[sz]ed|sorted|renamed|removed|cleaned|put)\\b", say) { say = "I haven't changed anything. Tell me which files and which folder, and I'll make a plan first." }
+        say = Self.honest(text("say"))
+    }
+
+    /// The AI can't do anything itself, so it can't have done anything.
+    static func honest(_ s: String) -> String {
+        let say = Rx.replace("[*_#`]", in: String(s.trimmingCharacters(in: .whitespacesAndNewlines).prefix(400)), with: "")
+        return Rx.has("(?i)\\bI(?:'ve|’ve| have)?(?: just| already)? (?:moved|deleted|organi[sz]ed|sorted|renamed|removed|cleaned|put)\\b", say) ? "I haven't changed anything. Tell me which files and which folder, and I'll make a plan first." : say
     }
 
     /// The AI sometimes leaves out one of the groups: "the apartment thing, and job application papers". If more were named than

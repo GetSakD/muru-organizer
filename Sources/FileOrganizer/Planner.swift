@@ -174,7 +174,7 @@ enum Applier {
                             moves: [], createdFolders: [], undone: false)
         let log = try openLog(rec.file)
         var res = Result(record: rec)
-        var touchedParents = Set<String>(), numbers: [String: Int] = [:]
+        var touchedParents: [String: String] = [:], numbers: [String: Int] = [:]
 
         for (n, item) in plan.enumerated() {
             tell(n)
@@ -182,6 +182,7 @@ enum Applier {
             guard fm.fileExists(atPath: src.path) else { res.stays(Disk.gone); continue }
             // keep the original extension no matter what was typed
             var name = item.newStem
+            let root = item.root ?? root
             guard !name.isEmpty else { res.stays("they have no name"); continue }
             let ext = item.unit.isFolder ? "" : Rules.fullExt(src)
             if !ext.isEmpty { name += "." + ext }
@@ -216,14 +217,14 @@ enum Applier {
                 } catch { trouble = Disk.reason(error) }
             }
             if let trouble { res.stays(trouble) } else { res.moved += 1 }
-            touchedParents.insert(src.deletingLastPathComponent().path)
+            touchedParents[src.deletingLastPathComponent().path] = (item.from ?? from).path
         }
 
         // folders emptied by this cleanup go away (undo brings their files back and recreates them)
         var removed: [String] = []
-        for parent in touchedParents.sorted(by: { $0.count > $1.count }) {
+        for (parent, from) in touchedParents.sorted(by: { $0.key.count > $1.key.count }) {
             var d = URL(fileURLWithPath: parent)
-            while d.path.hasPrefix(from.path + "/") {
+            while d.path.hasPrefix(from + "/") {
                 guard let items = try? fm.contentsOfDirectory(atPath: d.path),
                       items.allSatisfy({ $0 == ".DS_Store" || $0 == "Icon\r" || $0 == ".localized" }) else { break }
                 if (try? fm.removeItem(at: d)) != nil { removed.append(d.path) } else { break }
@@ -232,10 +233,14 @@ enum Applier {
         }
         rec.removedFolders = removed
         if res.failed > 0 { removeEmpty(rec.createdFolders) }       // made for something that then couldn't move
-        let tops = Set(plan.filter { $0.destDir.path != root.path }.map(\.type))
-        rec.marked = tops.map { root.appendingPathComponent($0) }
-            .filter { Inventory.isDir($0) && !FinderLook.isOurs($0) && !rec.createdFolders.contains($0.path) }.map(\.path)
-        for top in tops { FinderLook.decorate(root.appendingPathComponent(top), type: top) }
+        // the folders right inside each place that files went to
+        var tops: [(url: URL, type: String)] = []
+        for item in plan {
+            let root = item.root ?? root, url = root.appendingPathComponent(item.type)
+            if item.destDir.path != root.path, !tops.contains(where: { $0.url.path == url.path }) { tops.append((url, item.type)) }
+        }
+        rec.marked = tops.map(\.url).filter { Inventory.isDir($0) && !FinderLook.isOurs($0) && !rec.createdFolders.contains($0.path) }.map(\.path)
+        for top in tops { FinderLook.decorate(top.url, type: top.type) }
         // the map described the numbered folders; once they are gone it has nothing to describe
         let left = (try? fm.contentsOfDirectory(atPath: from.path)) ?? []
         if !left.contains(where: Taxonomy.isOldNumbered) { try? fm.removeItem(at: from.appendingPathComponent(Taxonomy.oldMap)) }
