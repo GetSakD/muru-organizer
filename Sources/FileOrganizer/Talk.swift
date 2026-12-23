@@ -1,5 +1,6 @@
 import SwiftUI
 import AVFoundation
+import Combine
 
 /// Says things out loud: with the natural voice, or with the one macOS has if that one isn't there.
 @MainActor
@@ -88,7 +89,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     nonisolated func audioPlayerDecodeErrorDidOccur(_ p: AVAudioPlayer, error: Error?) { report(p) }
 }
 
-/// A spoken conversation: it listens until the person is done, answers out loud, and listens again until they say stop.
+/// The conversation, written or spoken. Spoken: it listens until the person is done, answers out loud, and listens again until they say stop.
 /// The microphone is off while it talks or works, so it never hears itself.
 @MainActor
 final class Talk: ObservableObject {
@@ -118,12 +119,78 @@ final class Talk: ObservableObject {
     /// Once someone has used the microphone, it's ready right away the next time.
     func warmUp() async { if UserDefaults.standard.bool(forKey: "speechReady") { _ = await speech.prepare() } }
 
+    // MARK: writing
+
+    /// It reads a message or makes a plan for it.
+    @Published private(set) var isBusy = false
+    /// Nothing was said yet.
+    var isNew: Bool { lines.isEmpty && state == .off && !isBusy }
+
+    private func conversation(_ org: Organizer, _ storage: StorageCleaner) -> Dialog {
+        let d = dialog ?? Dialog(org: org, findSpace: { await storage.report(for: $0) }, tell: { [weak self] s in await self?.say(s) })
+        dialog = d
+        if watching == nil {
+            var was = org.phase
+            // right when it happens, so it's clear if the conversation did it or a button
+            watching = org.$phase.dropFirst().sink { [weak self] now in
+                MainActor.assumeIsolated { self?.saw(was, now) }
+                was = now
+            }
+        }
+        return d
+    }
+    private var watching: AnyCancellable?
+
+    /// A typed message. While someone talks with it, it counts as something they said.
+    func send(_ words: String, _ org: Organizer, _ storage: StorageCleaner) {
+        if state != .off { reply(words); return }
+        write(org, storage, words) { await $0.answer(words) }
+    }
+
+    /// A request from a button, already read.
+    func propose(_ r: Request, words: String, _ org: Organizer, _ storage: StorageCleaner) {
+        write(org, storage, words) { await $0.propose(r, words: words) }
+    }
+
+    private func write(_ org: Organizer, _ storage: StorageCleaner, _ words: String, _ next: @escaping (Dialog) async -> Dialog.Answer) {
+        guard !isBusy else { return }
+        if state != .off { end() }
+        let d = conversation(org, storage)
+        d.typing = true
+        lines = d.lines + [Dialog.Line(mine: true, text: words)]
+        (isBusy, asking) = (true, false)
+        Task {
+            _ = await next(d)
+            lines = d.lines
+            asking = d.waitsForYes && !d.asksToApply
+            isBusy = false
+        }
+    }
+
+    func clear() {
+        guard !isBusy else { return }
+        if state != .off { end() }
+        (dialog, lines, asking) = (nil, [], false)
+    }
+
+    /// Buttons on the screen change the plan too, so the conversation says what happened.
+    private func saw(_ was: Phase, _ now: Phase) {
+        guard let dialog, !isBusy, state != .thinking, !lines.isEmpty else { return }
+        switch (was, now) {
+        case (.applying, .done(let what)): dialog.tell(what + " Say undo if you want it all back.")
+        case (.review, .idle): dialog.tell("Okay, nothing was moved. What should I do instead?")
+        case (.done, .idle) where state == .off: clear(); return
+        default: return
+        }
+        (lines, asking) = (dialog.lines, false)
+    }
+
     /// The microphone button: starts the conversation, interrupts it, or says "I'm done talking".
     func press(_ org: Organizer, _ storage: StorageCleaner) {
         switch state {
         case .off:
-            let d = dialog ?? Dialog(org: org, findSpace: { await storage.report(for: $0) }, tell: { [weak self] s in await self?.say(s) })
-            dialog = d
+            let d = conversation(org, storage)
+            d.typing = false
             state = .preparing
             silent = false
             job = Task {
@@ -171,8 +238,9 @@ final class Talk: ObservableObject {
 
     /// For pictures of the window.
     func demo(_ s: State, _ said: [String]) {
-        lines = said.enumerated().map { Dialog.Line(mine: $0.offset % 2 == 1, text: $0.element) }
-        asking = said.last?.hasSuffix("ahead?") ?? false
+        let first = s == .off ? 0 : 1          // someone who writes starts, and someone who talks is greeted
+        lines = said.enumerated().map { Dialog.Line(mine: $0.offset % 2 == first, text: $0.element) }
+        asking = s != .off && said.last?.hasSuffix("ahead?") ?? false
         state = s
     }
 
@@ -193,6 +261,7 @@ final class Talk: ObservableObject {
     }
 
     private func say(_ text: String) async {
+        if isBusy { lines = dialog?.lines ?? []; if lines.last?.text != text { lines.append(Dialog.Line(mine: false, text: text)) } }
         guard state != .off, !Task.isCancelled else { return }
         lines = dialog?.lines ?? []
         if lines.last?.text != text { lines.append(Dialog.Line(mine: false, text: text)) }
@@ -219,9 +288,48 @@ final class Talk: ObservableObject {
     }
 }
 
-/// The conversation at the bottom of the window.
+/// What was said, with the newest at the bottom, and what belongs to it below that.
+struct Transcript<Extra: View>: View {
+    @EnvironmentObject var talk: Talk
+    @ObservedObject var voice: Voice
+    @ViewBuilder var extra: Extra
+
+    private func bubble(_ text: String, mine: Bool) -> some View {
+        Text(text).textSelection(.enabled)
+            .padding(.horizontal, 12).padding(.vertical, 7)
+            .background(mine ? Color.accentColor.opacity(0.2) : Color.secondary.opacity(0.15), in: RoundedRectangle(cornerRadius: 12))
+            .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
+            .padding(mine ? .leading : .trailing, 60)
+    }
+
+    var body: some View {
+        // It scrolls inside the space it gets. Text that sizes itself here made the window's content taller than the screen, which looked blank.
+        ScrollViewReader { reader in
+            ScrollView {
+                VStack(spacing: 8) {
+                    ForEach(talk.lines) { bubble($0.text, mine: $0.mine) }
+                    if talk.state == .listening, !voice.heard.isEmpty { bubble(voice.heard, mine: true).opacity(0.7) }
+                    if talk.isBusy {
+                        HStack(spacing: 8) { ProgressView().controlSize(.small); Text(talk.lines.last?.mine == true ? "Reading your message…" : "Working on it…").foregroundStyle(.secondary) }
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 12)
+                    }
+                    extra
+                    Color.clear.frame(height: 1).id("end")
+                }
+                .padding(.horizontal, 14).padding(.top, 10)
+            }
+            .onAppear { reader.scrollTo("end", anchor: .bottom) }
+            .onChange(of: talk.lines.count) { _, _ in reader.scrollTo("end", anchor: .bottom) }
+            .onChange(of: talk.isBusy) { _, _ in reader.scrollTo("end", anchor: .bottom) }
+            .onChange(of: voice.heard) { _, _ in reader.scrollTo("end", anchor: .bottom) }
+        }
+    }
+}
+
+/// The conversation at the bottom of the window: what was said last, and the box to answer in.
 struct TalkBar: View {
     @EnvironmentObject var org: Organizer
+    @EnvironmentObject var storage: StorageCleaner
     @EnvironmentObject var talk: Talk
     @ObservedObject var voice: Voice
     @ObservedObject var speech: Speech
@@ -238,52 +346,42 @@ struct TalkBar: View {
         case .off: return ""
         }
     }
-
-    private func bubble(_ text: String, mine: Bool) -> some View {
-        Text(text).textSelection(.enabled)
-            .padding(.horizontal, 12).padding(.vertical, 7)
-            .background(mine ? Color.accentColor.opacity(0.2) : Color.secondary.opacity(0.15), in: RoundedRectangle(cornerRadius: 12))
-            .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
-            .padding(mine ? .leading : .trailing, 60)
-    }
+    private var isCleanUp: Bool { (org.section ?? .cleanUp) == .cleanUp }
 
     var body: some View {
         VStack(spacing: 0) {
             Divider()
-            if !talk.lines.isEmpty {
-                // It scrolls inside a fixed height. Text that sizes itself here made the window's content taller than the screen, which looked blank.
-                ScrollViewReader { reader in
-                    ScrollView {
-                        VStack(spacing: 8) {
-                            ForEach(talk.lines) { bubble($0.text, mine: $0.mine) }
-                            if talk.state == .listening, !voice.heard.isEmpty { bubble(voice.heard, mine: true).opacity(0.7) }
-                            Color.clear.frame(height: 1).id("end")
-                        }
-                        .padding(.horizontal, 14).padding(.top, 10)
-                    }
-                    .frame(height: talk.lines.count == 1 && talk.lines[0].text.count < 80 ? 54 : 160)
-                    .onAppear { reader.scrollTo("end", anchor: .bottom) }
-                    .onChange(of: talk.lines.count) { _, _ in reader.scrollTo("end", anchor: .bottom) }
-                    .onChange(of: voice.heard) { _, _ in reader.scrollTo("end", anchor: .bottom) }
-                }
+            // the page itself shows the conversation while no plan is open
+            if !talk.lines.isEmpty, !(isCleanUp && org.phase == .idle) {
+                Transcript(voice: voice) { EmptyView() }
+                    .frame(height: talk.lines.count == 1 && talk.lines[0].text.count < 80 ? 54 : 130)
             }
-            HStack(spacing: 10) {
-                TalkButton(size: 34)
-                if case .loading(let f) = speech.state, talk.state == .preparing, f < 1 { ProgressView(value: f).frame(width: 90) }
-                Text(status).foregroundStyle(talk.state == .listening ? .primary : .secondary).lineLimit(2)
-                Spacer(minLength: 0)
-                if talk.asking, talk.state != .thinking {
-                    Button("No") { talk.reply("No") }
-                    Button("Yes") { talk.reply("Yes") }.buttonStyle(.borderedProminent)
+            if talk.state != .off {
+                HStack(spacing: 10) {
+                    TalkButton(size: 34)
+                    if case .loading(let f) = speech.state, talk.state == .preparing, f < 1 { ProgressView(value: f).frame(width: 90) }
+                    Text(status).foregroundStyle(talk.state == .listening ? .primary : .secondary).lineLimit(2)
+                    Spacer(minLength: 0)
+                    if talk.state != .thinking { yesOrNo }
+                    Button { talk.aloud.toggle() } label: { Image(systemName: talk.aloud ? "speaker.wave.2.fill" : "speaker.slash.fill") }
+                        .buttonStyle(.borderless).help(talk.aloud ? "Answer in text only" : "Answer out loud")
+                        .accessibilityLabel(talk.aloud ? "Answer in text only" : "Answer out loud")
+                    Button("End") { talk.end() }.help("Or say stop")
                 }
-                Button { talk.aloud.toggle() } label: { Image(systemName: talk.aloud ? "speaker.wave.2.fill" : "speaker.slash.fill") }
-                    .buttonStyle(.borderless).help(talk.aloud ? "Answer in text only" : "Answer out loud")
-                    .accessibilityLabel(talk.aloud ? "Answer in text only" : "Answer out loud")
-                Button("End") { talk.end() }.help("Or say stop")
+                .frame(height: 38).padding(.horizontal, 14).padding(.vertical, 10)
+            } else {
+                if talk.asking, !talk.isBusy { HStack { Spacer(); yesOrNo }.padding(.horizontal, 14).padding(.top, 8) }
+                MessageBox().frame(maxWidth: 760).padding(.horizontal, 14).padding(.vertical, 10)
             }
-            .frame(height: 38).padding(.horizontal, 14).padding(.vertical, 10)
         }
         .background(.bar)
+    }
+
+    @ViewBuilder private var yesOrNo: some View {
+        if talk.asking {
+            Button("No") { talk.send("No", org, storage) }
+            Button("Yes") { talk.send("Yes", org, storage) }.buttonStyle(.borderedProminent)
+        }
     }
 }
 
@@ -300,7 +398,7 @@ struct TalkButton: View {
                 .foregroundStyle(listening ? Color.red : Color.accentColor)
                 .symbolEffect(.pulse, isActive: listening)
         }
-        .buttonStyle(.plain).keyboardShortcut("l", modifiers: .command).disabled(talk.state == .thinking || talk.state == .preparing)
+        .buttonStyle(.plain).keyboardShortcut("l", modifiers: .command).disabled(talk.state == .thinking || talk.state == .preparing || talk.isBusy)
         .help(listening ? "I'm done talking (⌘L)" : "Talk with File Organizer (⌘L)")
         .accessibilityLabel(listening ? "I'm done talking" : "Talk with File Organizer")
     }

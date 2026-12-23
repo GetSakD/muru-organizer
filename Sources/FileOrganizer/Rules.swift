@@ -127,6 +127,7 @@ enum Rules {
         let small: Set<String> = ["a", "an", "and", "as", "at", "but", "by", "for", "in", "of", "on", "or", "the", "to", "vs", "with"]
         return s.split(separator: " ").enumerated().map { i, sub -> String in
             let w = String(sub)
+            if w == "3d" || w == "2d" { return w.uppercased() }
             if w.dropFirst().contains(where: { $0.isUppercase }) || w.contains(where: { $0.isNumber }) || w == w.uppercased() { return w }
             if i > 0 && small.contains(w.lowercased()) { return w.lowercased() }
             return w.prefix(1).uppercased() + w.dropFirst()

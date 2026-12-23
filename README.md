@@ -23,8 +23,8 @@ Needs macOS 14 or newer and an Apple chip (M1 or newer). The first time it opens
 
 ## Use
 
-1. Type what you want organized, or pick a folder and press **Organize**.
-2. Look over the plan. Change any name, or untick anything you want left alone.
+1. Write what you want organized in the message box, in your own words.
+2. Look over the plan. Change any name, untick anything you want left alone, or write what should be different: "also the STL files", "skip the resumes".
 3. Press **Apply**. Undo it anytime in **History**.
 
 ### Ask for exactly what you want
@@ -42,7 +42,7 @@ give my screenshots better names
 rename IMG_2041.jpg to Beach Day
 ```
 
-Before it starts, it shows what it understood and how many files that is, and asks what you didn't say: which folder, together or sorted by topic, and whether to give them clearer names. If it can't tell what a file is, it asks you in the review.
+The AI reads the whole message, typos and all, and goes straight to a plan. If it can't tell which files you mean, it asks. The folder in the message box is where it looks when you don't name one. It only organizes files: it won't answer anything else.
 
 ### Find any file
 

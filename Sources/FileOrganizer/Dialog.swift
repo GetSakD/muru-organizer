@@ -19,6 +19,10 @@ final class Dialog {
     private(set) var lines: [Line] = []
     private var question = Question.none
     private var lastPlace: URL?
+    /// What the plan was made for, so "also the STL files" adds to it.
+    private var asked: Request?
+    /// Typing goes straight to the plan. Someone who talks hears first what it understood, because words are easily misheard.
+    var typing = false
     private let org: Organizer
     private let findSpace: (URL) async -> String
     private let tell: (String) async -> Void
@@ -38,6 +42,21 @@ final class Dialog {
     }
 
     static let goAhead = "Should I go ahead?"
+
+    /// A plan on the screen has its own buttons for yes and no.
+    var asksToApply: Bool { if case .apply = question { return true } else { return false } }
+
+    /// Something that happened without the conversation, like a press on Apply.
+    func tell(_ s: String) { question = .none; lines.append(Line(mine: false, text: s)) }
+
+    /// A request that is already read, from a button.
+    func propose(_ r: Request, words: String) async -> Answer {
+        await org.stopPreparing()
+        lines.append(Line(mine: true, text: words))
+        var a = await start(r)
+        a.say = note(a.say)
+        return a
+    }
 
     func greeting() -> String {
         if case .review = org.phase { return note(ask("There's a plan with \(files(org.plan.filter(\.include).count)) on the screen.")) }
@@ -136,9 +155,9 @@ final class Dialog {
             if r.action != .storage, Rx.has("(?i)^(?:how many|which|what(?:'s| is| are)?)\\b(?: (?:ones?|files?|will|would|are|is|do|does|you|it|they|that|those|these|happens?|going|gonna|to|be|move|moved|organi[sz]e|sort|in|there|exactly))*$", t) {
                 return await describe(r)
             }
-            if Self.isAside(t) {
+            if Self.isAside(t) || Self.corrected(r, by: t).map({ !Self.isClear($0) || t.split(separator: " ").count > 6 }) ?? true, org.ai.isReady || Self.isAside(t) {
                 // an answer to something else, and then back to what was open
-                var a = await other(said, t, reviewing: reviewing)
+                var a = await other(said, t, reviewing: reviewing, about: r)
                 if case .none = question, !a.over { question = .start(r); a.say += " And should I still do this: \(Self.short(r))?" }
                 return a
             }
@@ -169,7 +188,7 @@ final class Dialog {
     }
 
     /// Something said that isn't an answer to the open question.
-    private func other(_ said: String, _ t: String, reviewing: Bool) async -> Answer {
+    private func other(_ said: String, _ t: String, reviewing: Bool, about open: Request? = nil) async -> Answer {
         if reviewing {
             if Self.isApply(t) { return Answer(say: await apply()) }
             if Rx.has("(?i)\\b(cancel|never ?mind|forget it|drop (?:it|that|the plan))\\b", t), Self.isNo(t) {
@@ -195,8 +214,20 @@ final class Dialog {
         if r.action == .storage && !isQuestion || Rx.has("(?i)^(?:what|which|do i have|are there|is there).*\\b(?:duplicates?|taking up|(?:largest|biggest) files?)\\b", t) {
             return await start(r, .storage)
         }
+        // what every word of is understood needs no AI
+        let now = open ?? (reviewing ? asked : nil)
+        if reviewing, let now, !isQuestion, t.split(separator: " ").count <= 6, let better = Self.corrected(now, by: t), Self.isClear(better) { return await start(better) }
+        if !isQuestion, Self.isClear(r), typing || Rx.has("(?i)\\b(?:\(Request.verbs))\\b", r.text) { return await start(r) }
+        if typing, !org.ai.isReady, org.ai.downloadProgress == nil { await org.ai.ready() }
+        if org.ai.isReady, let a = await think(said, about: now, reviewing: reviewing) { return a }
         if !isQuestion, Rx.has("(?i)\\b(?:\(Request.verbs))\\b", r.text) || r.to != nil || r.newName != nil || !r.notTypes.isEmpty || !r.notAbout.isEmpty { return await start(r) }
-        return await think(said)
+        return Answer(say: org.ai.isReady ? "Sorry, I didn't get that. Tell me which files, and where they should go."
+            : "My AI is still getting ready, so I only understand simple requests. Try: organize the PDFs in Downloads.")
+    }
+
+    /// Every word was understood without the AI: kinds of files, folders and dates.
+    static func isClear(_ r: Request) -> Bool {
+        r.cant != nil || !r.fileNames.isEmpty || r.whole != nil || r.about.isEmpty && r.notAbout.isEmpty && !r.saysNothing
     }
 
     /// Small talk, a question or another command, so not the name of a folder or a change to a request.
@@ -290,28 +321,19 @@ final class Dialog {
         guard new.action == r.action, !new.isEmpty, t.split(separator: " ").count <= 12 else { return nil }
         var all = r
         (all.cant, all.next) = (new.cant, new.next)
-        if new.place != nil { all.place = new.place }
-        if new.to != nil { all.to = new.to; all.loose = nil }
-        if new.dates != nil { all.dates = new.dates; all.datesText = new.datesText }
-        if new.notDates != nil { all.notDates = new.notDates; all.notDatesText = new.notDatesText }
-        if !new.notAbout.isEmpty { all.notAbout = new.notAbout }
-        if new.bigger != nil || new.smaller != nil { all.bigger = new.bigger; all.smaller = new.smaller }
-        if new.count != nil { all.count = new.count; all.oldest = new.oldest }
-        // "not the PDFs either"
-        all.notTypes = r.notTypes.union(new.notTypes).subtracting(new.types)
-        all.notExts = r.notExts.union(new.notExts).subtracting(new.exts)
-        if new.into != nil { all.into = new.into }
-        if new.keepNames { all.keepNames = true }
-        if !new.types.isEmpty || !new.exts.isEmpty || !new.about.isEmpty {
-            let more = Rx.has("(?i)^(?:and|also|plus)\\b|\\b(?:too|also|as well)\\W*$", said)
+        let named = r.into != nil && r.into == r.groupName         // the name was made up from the kind of files
+        if new.kinds != nil || !new.about.isEmpty {
+            let more = Rx.has("(?i)^(?:and|also|plus|add|include)\\b|\\b(?:too|also|as well)\\b", said)
             all.types = more ? r.types.union(new.types) : new.types
             all.exts = more ? r.exts.union(new.exts) : new.exts
-            all.about = new.about.isEmpty && more ? r.about : new.about
-            if r.into == r.groupName { all.into = new.into ?? all.groupName }        // the name was made up from the kind of files
+            all.apps = more ? r.apps.union(new.apps) : new.apps
+            if more, r.isEverything { return nil }
+            // "the PDFs" and "also the tax stuff" are two groups
+            all.about = !more ? new.about : [r.about, new.about].filter { !$0.isEmpty }.joined(separator: " or ")
+            all.either = more ? all.kinds != nil && !all.about.isEmpty : new.either
+            if named { all.into = new.into ?? all.groupName }
         }
-        if new.byDate != nil { all.byDate = new.byDate; all.into = nil } else if new.byTopic { all.into = nil; all.byDate = nil } else if new.together { all.into = new.kinds == nil && new.about.isEmpty && new.into == "All Files" ? all.groupName ?? new.into : new.into }
-        if new.stay { all.stay = true; all.into = nil }
-        if all.into != nil { all.byDate = nil }
+        all.take(new)
         all.text = "organize " + (all.place.map { all.summary(in: $0) } ?? Rx.replace(" in $", in: all.summary(in: ""), with: ""))
         return all
     }
@@ -321,6 +343,10 @@ final class Dialog {
         var r = r
         r.action = action
         if r.cant != nil && r.isEmpty { return await organize(r) }          // it can't do that, and says so
+        if typing, action == .organize {
+            if case .done = org.phase { org.reset() }
+            return await organize(r)
+        }
         if action == .organize, r.place == nil, lastPlace == nil {
             question = .place(r.text)
             return Answer(say: "Which folder should I look in? Desktop, Downloads, or another one?")
@@ -335,11 +361,15 @@ final class Dialog {
 
     private func organize(_ r: Request) async -> Answer {
         org.section = .cleanUp
-        if r.place == nil, let lastPlace { org.place = Place(lastPlace) }
+        if r.place == nil, let lastPlace, !typing { org.place = Place(lastPlace) }
         if r.cant == nil || !r.isEmpty {
-            await tell("Okay, I'm looking. Nothing moves yet.")
+            if typing {
+                let what = r.summary(in: r.place ?? org.place.name)
+                await tell(note("\(what). I'm looking for them now, and nothing moves yet."))
+            } else { await tell("Okay, I'm looking. Nothing moves yet.") }
         }
         if Task.isCancelled { return Answer(say: "Okay, I stopped.") }       // End was pressed while it was talking
+        asked = r
         org.ask(r)
         await org.scanDone()
         if !org.askProblem.isEmpty {
@@ -352,7 +382,10 @@ final class Dialog {
         lastPlace = org.root
         switch org.phase {
         case .review: return Answer(say: ask(summary()))
-        case .done(let msg): return Answer(say: await andNext(msg))
+        case .done(let msg):
+            // nothing to do is an answer, not a page
+            if typing, !org.didMove { let next = org.nextAsk; org.reset(); org.nextAsk = next }
+            return Answer(say: await andNext(msg.replacingOccurrences(of: "\n", with: " ")))
         default: return Answer(say: "Okay, I stopped. Nothing was moved.")
         }
     }
@@ -468,7 +501,7 @@ final class Dialog {
         if r.kinds == nil && r.about.isEmpty { return [] }
         let inType = org.plan.indices.filter { i in
             let p = org.plan[i]
-            return r.kinds == nil || r.types.contains(Taxonomy.typeName(for: p.unit)) || !p.unit.isFolder && r.exts.contains(p.source.pathExtension.lowercased())
+            return r.kinds == nil || r.isKind(p.unit)
         }
         if r.about.isEmpty { return inType }
         func words(_ s: String) -> [String] { Rx.all("[\\p{L}\\p{N}]+", in: s.lowercased()) }
@@ -484,71 +517,37 @@ final class Dialog {
 
     // MARK: the AI, for everything else
 
-    static let instructions = """
-    You are the friendly voice of File Organizer, a Mac app that sorts messy folders. You talk with the person out loud, so answer in one or two short, \
-    natural sentences without lists or symbols. Use only the facts you are given. If you don't know something, say so. You can't move, delete or undo anything \
-    yourself: the app does that after the person says yes, so never claim that you did it. Answer with JSON only.
-    """
-
-    private func think(_ said: String) async -> Answer {
-        guard org.ai.isReady else { return Answer(say: "My AI is still getting ready, so I only understand simple requests. Try: organize the PDFs in Downloads.") }
-        var facts = "Folders by file type: \(Taxonomy.types.map(\.name).joined(separator: ", ")). Categories inside them: \(Taxonomy.branches.map(\.name).joined(separator: ", ")).\n"
-        facts += "The app can sort files in a folder, find a file, find duplicates and huge files, undo a cleanup, and follow rules such as \"always put receipts in Money\".\n"
+    /// The AI reads the whole message. nil if it can't be asked.
+    private func think(_ said: String, about request: Request?, reviewing: Bool) async -> Answer? {
+        var facts = "The folder on the screen: \(org.place.name). Files are sorted into folders by type (\(Taxonomy.types.map(\.name).joined(separator: ", "))) with categories inside them (\(Taxonomy.branches.map(\.name).joined(separator: ", "))), or all together in one folder.\n"
+        facts += "The app can also find a file, find duplicates and huge files, undo a cleanup, and follow rules such as \"always put receipts in Money\". It shows a plan first, and nothing moves before they say yes. Everything stays on this Mac, and nothing is deleted.\n"
         facts += "It remembers \(org.remembered) files it has read. Last cleanup: \(lastCleanup())\n"
-        var reviewing = false
-        if case .review = org.phase {
-            reviewing = true
+        if reviewing {
             let near = org.plan.filter { p in Rx.all("\\p{L}{4,}", in: said.lowercased()).contains { p.newName.lowercased().contains($0) } }
             facts += "A plan is on the screen and waits for a yes. \(summary())\nSome files in it:\n"
             facts += (near + org.plan).prefix(15).map { "- \($0.newStem), goes to \($0.type) \($0.branch)\($0.include ? "" : ", unticked")" }.joined(separator: "\n") + "\n"
-        } else { facts += "No plan is open.\n" }
-        let talk = lines.suffix(9).dropLast().map { ($0.mine ? "Person: " : "You: ") + $0.text }.joined(separator: "\n")
-        let prompt = """
-        Facts:
-        \(facts)
-        The conversation so far:
-        \(talk.isEmpty ? "(it just started)" : talk)
-
-        The person just said: "\(said)"
-
-        Reply with ONLY one JSON object: {"say": "what you answer out loud", "do": "talk", "what": "", "to": ""}
-        "do" is one of:
-        - "talk": only answer, or ask a short question if it isn't clear what they want
-        - "organize": they want files sorted. "what" is the full request with the folder if they named one, like "organize the photos in Downloads"
-        \(reviewing ? """
-        - "skip": some files in the plan should stay where they are. "what" says which, like "resumes"
-        - "only": only some files in the plan should move. "what" says which
-        - "move": some files in the plan belong in another category. "what" says which, "to" is the category
-        """ : "")
-        """
-        guard let out = try? await org.ai.ask(prompt, images: [], instructions: Self.instructions, maxTokens: 220) else {
-            return Answer(say: "Sorry, I couldn't think of an answer. Can you say it another way?")
         }
-        ScanLog.raw("talk: " + out)
-        let a = Self.parse(out)
-        switch a.do {
-        case "organize" where !a.what.isEmpty: return await start(Request(a.what))
-        case "skip" where reviewing && !a.what.isEmpty: return Answer(say: skip(await find(a.what), a.what))
-        case "only" where reviewing && !a.what.isEmpty: return Answer(say: keep(only: await find(a.what), a.what))
-        case "move" where reviewing && !a.what.isEmpty:
-            let to = Planner.branchName(a.to, courses: org.courses, rules: []), hits = await find(a.what).filter { org.plan[$0].canChoose }
-            if !to.isEmpty { return Answer(say: hits.isEmpty ? lost(a.what) : move(hits, to: to)) }
+        let before = lines.dropLast()
+        let talk = before.suffix(8).map { ($0.mine ? "Person: " : "You: ") + $0.text }.joined(separator: "\n")
+        let prompt = Understood.prompt(said, facts: facts, request: request, reviewing: reviewing, talk: talk)
+        guard let out = try? await org.ai.ask(prompt, images: [], instructions: Understood.instructions, maxTokens: 260) else { return nil }
+        ScanLog.raw("read: " + out)
+        guard let u = Understood(out) else { return nil }
+        let what = u.files.joined(separator: " and ")
+        switch u.kind {
+        case .organize:
+            let r = u.request(said, changing: request, earlier: before.filter(\.mine).suffix(6).map(\.text).joined(separator: " "))
+            return r.isEmpty && !Rx.has("(?i)\\b(?:\(Request.verbs)|everything|all|mess)\\b", said) ? Answer(say: u.say.isEmpty ? "Which files do you mean, and where should they go?" : u.say) : await start(r)
+        case .skip where reviewing && !what.isEmpty: return Answer(say: skip(await find(what), what))
+        case .only where reviewing && !what.isEmpty: return Answer(say: keep(only: await find(what), what))
+        case .move where reviewing && !what.isEmpty:
+            let to = Planner.branchName(u.folder, courses: org.courses, rules: []), hits = await find(what).filter { org.plan[$0].canChoose }
+            if !to.isEmpty { return Answer(say: hits.isEmpty ? lost(what) : move(hits, to: to)) }
+        case .other:
+            if reviewing { question = .apply }
+            return Answer(say: Understood.onlyFiles)
         default: break
         }
-        return Answer(say: a.say.isEmpty ? "Sorry, I didn't get that. You can say something like: organize the PDFs in Downloads." : a.say)
-    }
-
-    /// Reads the AI's answer. If it says it did something, that is replaced, because it can't.
-    static func parse(_ s: String) -> (say: String, do: String, what: String, to: String) {
-        var o: [String: Any] = [:]
-        if let a = s.firstIndex(of: "{"), let b = s.lastIndex(of: "}"), a < b {
-            o = (try? JSONSerialization.jsonObject(with: Data(s[a...b].utf8)) as? [String: Any]) ?? [:]
-        }
-        func text(_ k: String) -> String { ((o[k] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
-        var say = text("say")
-        if o.isEmpty && !s.contains("{") { say = s.trimmingCharacters(in: .whitespacesAndNewlines) }
-        say = Rx.replace("[*_#`]", in: String(say.prefix(400)), with: "")
-        if Rx.has("(?i)\\bI(?:'ve|’ve| have)?(?: just| already)? (?:moved|deleted|organi[sz]ed|sorted|renamed|removed|cleaned|put)\\b", say) { say = "I haven't changed anything. Tell me which files and which folder, and I'll make a plan first." }
-        return (say, text("do").lowercased(), text("what"), text("to"))
+        return Answer(say: u.say.isEmpty ? "Sorry, I didn't get that. Tell me which files, and where they should go." : u.say)
     }
 }

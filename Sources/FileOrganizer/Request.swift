@@ -27,6 +27,8 @@ struct Request {
     var notTypes: Set<String> = []
     var exts: Set<String> = []              // exact kinds of file, like stl
     var notExts: Set<String> = []
+    var apps: Set<String> = []              // programs whose files are meant, like Bambu Studio
+    var either = false                      // "the PDFs and the tax stuff": one of the two is enough
     var dates: ClosedRange<Date>?
     var datesText = ""
     var notDates: ClosedRange<Date>?        // "but keep the ones from 2025 where they are"
@@ -58,18 +60,21 @@ struct Request {
     var cant: String?                       // the part it can't do, said in full
 
     var isEmpty: Bool {
-        place == nil && to == nil && whole == nil && types.isEmpty && notTypes.isEmpty && exts.isEmpty && notExts.isEmpty && dates == nil && about.isEmpty && into == nil
+        place == nil && to == nil && whole == nil && types.isEmpty && notTypes.isEmpty && exts.isEmpty && notExts.isEmpty && apps.isEmpty && dates == nil && about.isEmpty && into == nil
             && !together && !byTopic && !keepNames && !stay && !looseOnly && byDate == nil && inName.isEmpty && nameStart.isEmpty
             && bigger == nil && smaller == nil && count == nil && notDates == nil && notAbout.isEmpty && fileNames.isEmpty
     }
+
+    /// No kind of file or topic was named.
+    var isEverything: Bool { kinds == nil && about.isEmpty }
 
     /// True if someone has to know what the files are about, so the AI picks them.
     var needsPick: Bool { !about.isEmpty || !notAbout.isEmpty }
 
     /// "STL files", "PDFs and Photos". nil if it can be any kind.
-    var kinds: String? { Self.name(exts, types) }
-    private static func name(_ exts: Set<String>, _ types: Set<String>) -> String? {
-        var left = exts, all: [String] = []
+    var kinds: String? { Self.name(exts, types, apps) }
+    private static func name(_ exts: Set<String>, _ types: Set<String>, _ apps: Set<String> = []) -> String? {
+        var left = exts, all = apps.sorted().map { $0 + " files" }
         for (_, name, group) in programs where !group.isEmpty && left.isSuperset(of: group) { all.append(name); left.subtract(group) }
         left = left.filter { e in !same.contains { $0.contains(e) && $0[0] != e && exts.contains($0[0]) } }       // jpg stands for jpeg too
         all = left.sorted().map { $0.uppercased() + " files" } + all + types.sorted()
@@ -79,7 +84,7 @@ struct Request {
     /// What one folder for all of them would be called.
     var groupName: String? {
         for s in [inName, nameStart] where !s.isEmpty { return Rules.titleCase(Rules.cleanName(s, maxLength: 40)) }
-        if !about.isEmpty { return Rules.titleCase(Rules.cleanName(about, maxLength: 40)) }
+        if !about.isEmpty, !either { return Rules.titleCase(Rules.cleanName(about.replacingOccurrences(of: " or ", with: " and "), maxLength: 40)) }
         return kinds.map { Rules.titleCase(Rules.cleanName($0, maxLength: 40)) }
     }
 
@@ -96,7 +101,7 @@ struct Request {
         if let not = Self.name(notExts, notTypes) { s += " except " + not }
         if !inName.isEmpty { s += " with “\(inName)” in the name" }
         if !nameStart.isEmpty { s += " whose name starts with “\(nameStart)”" }
-        if !about.isEmpty { s += " about “\(about)”" }
+        if !about.isEmpty { s += (either ? ", and everything" : "") + " about “\(about.replacingOccurrences(of: " or ", with: "” or “"))”" + (either ? "," : "") }
         if !notAbout.isEmpty { s += ", except what is about “\(notAbout)”," }
         if let bigger { s += " of \(Self.size(bigger)) or more" }
         if let smaller { s += " under \(Self.size(smaller))" }
@@ -169,7 +174,29 @@ struct Request {
         ("illustrator (?:files?|docs?|documents?)", "Illustrator files", ["ai"]),
         ("(?:text|txt) (?:files?|docs?|documents?)", "Text files", ["txt"]),
         ("(?:e-?books?|epubs?)(?: files?)?", "Ebooks", ["epub"]),
+        ("3-?d[ -]?(?:prints?|printing|printed|printable|printer)(?: (?:files?|models?|stuff|things?|parts?|projects?))?|3-?d models?(?: files?)?", "3D print files", ["stl", "3mf", "obj", "step", "stp", "gcode"]),
     ]
+    /// Programs whose files are known by their ending or by the program's name in theirs.
+    private static let programFiles: [(String, String, Set<String>, String)] = [
+        ("bam?bu(?:[ -]?labs?)?(?:[ -]?studios?)?", "Bambu Studio", ["3mf", "gcode"], "bambu"),
+        ("orca[ -]?slicer", "OrcaSlicer", ["3mf", "gcode"], "orca"),
+        ("prusa[ -]?slicer", "PrusaSlicer", ["3mf", "gcode"], "prusa"),
+        ("(?:ultimaker )?cura", "Cura", ["3mf", "gcode"], "cura"),
+        ("(?:autodesk )?fusion(?: ?360)?", "Fusion 360", ["f3d"], "fusion"),
+        ("(?:auto ?cad)", "AutoCAD", ["dwg", "dxf"], "autocad"),
+        ("blender", "Blender", ["blend"], "blender"),
+        ("figma", "Figma", ["fig"], "figma"),
+        ("(?:adobe )?in ?design", "InDesign", ["indd"], "indesign"),
+        ("(?:adobe )?premiere(?: pro)?", "Premiere", ["prproj"], "premiere"),
+        ("(?:adobe )?after ?effects", "After Effects", ["aep"], "after effects"),
+    ]
+    static func endings(_ apps: Set<String>) -> Set<String> { programFiles.filter { apps.contains($0.1) }.reduce(into: []) { $0.formUnion($1.2) } }
+    /// True if the item is one of the kinds or belongs to one of the programs that were asked for.
+    func isKind(_ u: OrgUnit) -> Bool {
+        let ext = u.isFolder ? "" : u.url.pathExtension.lowercased()
+        if exts.contains(ext) || !types.isEmpty && types.contains(Taxonomy.typeName(for: u)) { return true }
+        return Self.programFiles.contains { apps.contains($0.1) && ($0.2.contains(ext) || u.url.lastPathComponent.lowercased().contains($0.3)) }
+    }
 
     /// Words with a typo that would change what the request means: "gorup the pdfs in my downlaods togther".
     private static let spelled = ["organize", "downloads", "download", "desktop", "documents", "document", "pictures", "screenshots", "screenshot", "together",
@@ -534,12 +561,17 @@ struct Request {
             var rest = g[1]
             while let e = Rx.groups("(?i)" + Self.extPattern, in: rest), let at = rest.range(of: e[0]) { notExts.formUnion(Self.ext(e)); rest.replaceSubrange(at, with: " ") }
             for (words, _, group) in Self.programs where Rx.has("(?i)\\b(?:\(words))\\b", rest) { notExts.formUnion(group); rest = Rx.replace("(?i)\\b(?:\(words))\\b", in: rest, with: " ") }
+            for (words, _, group, _) in Self.programFiles where Rx.has("(?i)\\b(?:\(words)) (?:files?|projects?|stuff|ones?)\\b", rest) { notExts.formUnion(group) }
             for (words, type) in Self.typeWords where Rx.has("(?i)\\b(?:\(words))\\b", rest) { notTypes.insert(type) }
             if notTypes.isEmpty && notExts.isEmpty {                    // it was about something else, so the AI decides
                 let sure = Rx.has("(?i)^(?:except|but not|other than|besides|apart from)", g[0]) || Rx.has("(?i)^\\s*(?:for\\s+)?(?:the\\s+|any\\s+)*(?:ones?|files?|those|anything|everything|stuff|things)\\b", g[1])
                 let what = Self.meaning(Rx.replace("(?i)^\\s*(?:for\\s+)?(?:(?:the|any|my|all)\\s+)*(?:ones?|those)\\b", in: g[1], with: " "))
                 if sure && !what.isEmpty { notAbout = what } else { t += g[0] }
             }
+        }
+        let whole = t
+        for (words, name, _, _) in Self.programFiles {
+            while take("\\b(?:\(words))(?:[ -](?:files?|projects?|stuff|things?|ones?|prints?|models?))\\b|(?<=\\b(?:from|with|in|made in|made with) )(?:\(words))\\b") != nil { apps.insert(name) }
         }
         for (words, _, group) in Self.programs.reversed() { while take("\\b(?:\(words))\\b") != nil { exts.formUnion(group) } }
         while let g = take(Self.extPattern) { exts.formUnion(Self.ext(g)) }
@@ -552,6 +584,7 @@ struct Request {
         }
 
         about = Self.meaning(t)
+        if !about.isEmpty, action == .organize, kinds != nil { either = Self.areTwo(whole) }
         if !fileNames.isEmpty { (types, exts, about, notAbout, count) = ([], [], "", "", nil) }
         if action == .find {
             if !fileNames.isEmpty { about = fileNames.joined(separator: " ") }
@@ -571,6 +604,23 @@ struct Request {
             next = (kinds ?? (about.isEmpty ? nil : "the ones about " + about)).map { "put everything except \($0)" + goal }
             if next == nil { cant = "Tell me about the rest after this, because I do one at a time." }
         }
+    }
+
+    /// "the PDFs and the tax stuff" are two groups of files. "The PDFs about taxes and school" and "beach and mountain photos" are one.
+    private static func areTwo(_ s: String) -> Bool {
+        let parts = Rx.replace("(?i),|\\b(?:and|plus|as well as|also)\\b", in: s, with: "\n").split(separator: "\n").map(String.init)
+        guard parts.count > 1 else { return false }
+        var kind = false, topic = false
+        for p in parts {
+            guard !Rx.has("(?i)^\\W*(?:(?:the )?ones? )?(?:about|of|from|with|for|in|on|that|which)\\b", p) else { return false }
+            var left = p
+            for w in programFiles.map(\.0) + programs.map(\.0) + typeWords.map(\.0) { left = Rx.replace("(?i)\\b(?:\(w))\\b", in: left, with: " ") }
+            left = Rx.replace("(?i)" + extPattern, in: left, with: " ")
+            let hasKind = left != p, hasTopic = !meaning(left).isEmpty
+            if hasKind && hasTopic { return false }
+            if hasKind { kind = true } else if hasTopic { topic = true }
+        }
+        return kind && topic
     }
 
     /// The words that say what files are about. Drops the filler at both ends, but keeps what's between: "that lab with the robot".
@@ -719,12 +769,8 @@ struct Request {
         if !inName.isEmpty && name.range(of: inName, options: [.caseInsensitive, .diacriticInsensitive]) == nil { return false }
         if !fileNames.isEmpty && !fileNames.contains(where: { Planner.normalize(name).contains(Planner.normalize($0)) }) { return false }
         if !nameStart.isEmpty && name.range(of: nameStart, options: [.caseInsensitive, .diacriticInsensitive, .anchored]) == nil { return false }
-        if !exts.isEmpty && !exts.contains(ext) && !types.contains(Taxonomy.typeName(for: u)) { return false }
-        if exts.isEmpty && !types.isEmpty || !notTypes.isEmpty {
-            let type = Taxonomy.typeName(for: u)
-            if exts.isEmpty && !types.isEmpty && !types.contains(type) { return false }
-            if notTypes.contains(type) { return false }
-        }
+        if !(either && !about.isEmpty), !(exts.isEmpty && types.isEmpty && apps.isEmpty), !isKind(u) { return false }
+        if !notTypes.isEmpty && notTypes.contains(Taxonomy.typeName(for: u)) { return false }
         if bigger != nil || smaller != nil {
             guard !u.isFolder, let size = try? URL(fileURLWithPath: u.url.path).resourceValues(forKeys: [.fileSizeKey]).fileSize else { return false }
             if Int64(size) < bigger ?? 0 || Int64(size) >= smaller ?? .max { return false }

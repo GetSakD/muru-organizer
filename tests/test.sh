@@ -212,7 +212,7 @@ trap 'kill $FAKE; rm -rf "$T" "$D"' EXIT; mkdir -p "$D"
 echo "Chase statement" > "$D/scan1.txt"; echo "hello" > "$D/Resume Old.txt"; echo "hello" > "$D/Garden Notes.txt"; touch -t 202612010900 "$D"/*; before="$(cd "$D" && ls)"
 talk() { printf '%s\n' "$@" | "$BIN" --talk --ollama fake; }
 got="$(talk "Can you organize the documents?" "the Talking Files folder" "yes" "how's the weather" "what's going to Money?" "why is the bank statement there" "yes, but not the resume" "who are you" "no wait" "stop")"
-says "Which folder should I look in?"; says "You want me to organize the Documents in Talking Files. They'd be sorted by topic, unless you say together. Is that right?"; says "to Work. Should I go ahead?"; says "I only know about files."; says "1 file goes to Money: Chase Bank Statement."; says "because"
+says "Which folder should I look in?"; says "You want me to organize the Documents in Talking Files. They'd be sorted by topic, unless you say together. Is that right?"; says "to Work. Should I go ahead?"; says "I only organize files"; says "1 file goes to Money: Chase Bank Statement."; says "because"
 says "Resume Old stays where it is. That leaves 2. Should I go ahead?"; says "I haven't changed anything."; says "nothing was moved"
 [ "$(cd "$D" && ls)" = "$before" ] || { echo "it moved files without a yes"; ls "$D"; exit 1; }
 got="$(talk "organize the documents in my Talking Files folder" "Now." "stop")"; says "I won't."
@@ -228,6 +228,18 @@ got="$(talk "from my Talking Files folder put the pdfs in a folder called Pages 
 "$BIN" --undo; [ "$(cd "$D" && find . -type f | sort)" = "$before2" ] || { find "$D" -type f; exit 1; }
 got="$(talk "always put receipts in Money" "no")"; says "I didn't add that rule."
 got="$(talk "undo that" "yes please")"; says "Put back 2 items"; [ "$(cd "$D" && ls)" = "$before" ] || { ls "$D"; exit 1; }
+
+echo "== typing goes straight to the plan, the AI reads the whole message, and it only organizes files"
+echo solid > "$D/arm.stl"; echo x > "$D/Bambu settings.json"; echo Laplace > "$D/hw3.txt"; echo x > "$D/song.mp3"; touch -t 202612010900 "$D"/*; before="$(cd "$D" && ls)"
+typed() { printf '%s\n' "$@" | "$BIN" --type --ollama fake --in "$D"; }
+got="$(typed "i need all the bambulab studio files and all the 3d print files into a 3d print folder" "no")"
+says "Bambu Studio files and 3D print files in Talking Files, into a folder called 3d print"; says "2 files go to 3D Print"
+got="$(typed "the ones i make my little robots with and my bank papers should all sit in a folder called Robots" "also my homework" "how's the weather" "yes")"
+says "Bambu Studio files and 3D print files, and everything about “bank statements”, in Talking Files, into a folder called Robots"; says "3 files go to Robots"; says "“bank statements” or “laplace”"; says "4 files go to Robots"; says "I only organize files"
+if echo "$got" | grep -qi "sunny"; then echo "it talked about something else"; exit 1; fi
+[ "$(ls "$D")" = "$(printf 'Garden Notes.txt\nResume Old.txt\nRobots\nsong.mp3')" ] || { ls "$D"; echo "$got"; exit 1; }
+got="$(typed "undo" "yes" "put those things over there" "the mp3 files" "cancel" "zip files")"; says "Which files do you mean?"; says "1 file goes to Music"; says "I dropped the plan"; says "I didn't find any files like that"
+[ "$(cd "$D" && ls)" = "$before" ] || { ls "$D"; exit 1; }
 rm -rf "$D"
 
 echo "== what can't be moved stays, the reason is given, and the rest still goes"

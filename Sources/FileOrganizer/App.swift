@@ -82,7 +82,7 @@ struct ContentView: View {
                 case .history: HistoryView()
                 case .settings: SettingsView()
                 }
-                if talk.state != .off { TalkBar(voice: talk.voice, speech: talk.speech) }
+                if talk.state != .off || (org.section ?? .cleanUp) == .cleanUp && !(talk.isNew && org.phase == .idle) { TalkBar(voice: talk.voice, speech: talk.speech) }
             }
         }
         .task {
@@ -161,11 +161,13 @@ struct PlacePicker: View {
 
 struct CleanUpView: View {
     @EnvironmentObject var org: Organizer
+    @EnvironmentObject var storage: StorageCleaner
+    @EnvironmentObject var talk: Talk
 
     var body: some View {
         VStack(spacing: 0) {
             switch org.phase {
-            case .idle: start
+            case .idle: if talk.isNew && org.lookup == nil { start } else { conversation }
             case .scanning: scanning
             case .review: ReviewView(rootName: org.place.name)
             case .applying: ProgressView("Moving files and coloring folders…", value: org.progress).frame(maxWidth: 360).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -175,48 +177,43 @@ struct CleanUpView: View {
         .navigationTitle("Clean Up")
     }
 
+    /// One box to write in, and nothing to fill in.
     private var start: some View {
-        ScrollView {
-          VStack(spacing: 20) {
-            Text("What can I do for you?").font(.largeTitle.weight(.semibold))
-            AskBox().frame(maxWidth: 640)
-            if let r = org.toCheck { CheckCard(hasTopic: !r.about.isEmpty).id(r.text).frame(maxWidth: 640) }
-            if let l = org.lookup { FoundCard(lookup: l).frame(maxWidth: 640) }
-            if org.toCheck == nil && org.lookup == nil {
-                NewsCard().frame(maxWidth: 640)
-                wholeFolder
-            }
-            AIBadge()
-          }
-          .padding(40).frame(maxWidth: .infinity)
-        }
-    }
-
-    /// Hidden while a request is checked, which has its own folder menu.
-    @ViewBuilder private var wholeFolder: some View {
-        HStack {
-            VStack { Divider() }
-            Text("or a whole folder").foregroundStyle(.secondary)
-            VStack { Divider() }
-        }
-        .frame(maxWidth: 640)
-        HStack(spacing: 8) {
-            PlacePicker(place: $org.place)
-            Button { org.startScan(folder: org.place.url) } label: { Label("Organize \(org.place.name)", systemImage: "wand.and.stars") }
-                .buttonStyle(.borderedProminent)
-        }
-        ForEach(org.ready) { r in
-            Button { org.place = r.place; org.startScan(folder: r.place.url) } label: {
-                Label("\(r.count) item\(r.count == 1 ? " is" : "s are") ready to sort in \(r.place.name)", systemImage: "tray.full")
+        VStack(spacing: 18) {
+            Spacer()
+            Image(nsImage: NSApplication.shared.applicationIconImage).resizable().frame(width: 72, height: 72).accessibilityHidden(true)
+            Text("What should I organize?").font(.title.weight(.semibold))
+            if talk.state == .off { MessageBox(lines: 2).frame(maxWidth: 680) }
+            HStack(spacing: 16) {
+                Button("Organize everything in \(org.place.name)") { org.startScan(folder: org.place.url) }
+                ForEach(org.ready.prefix(2)) { r in
+                    Button { org.place = r.place; org.startScan(folder: r.place.url) } label: {
+                        Text("\(r.count) new in \(r.place.name)")
+                    }
+                    .help("These are named and ready to sort")
+                }
             }
             .buttonStyle(.link)
+            Text("You see the plan before anything moves.").font(.callout).foregroundStyle(.secondary)
+            Spacer()
+            AIBadge()
         }
-        VStack(alignment: .leading) {
-            Toggle("Open my folders and re-sort what's inside (projects, shoots, models and apps always stay whole)", isOn: $org.openFolders)
-            Toggle("Also redo files that earlier cleanups already sorted", isOn: $org.redo)
+        .padding(30).frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var conversation: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Spacer()
+                Button { talk.clear(); org.closeLookup() } label: { Label("New Request", systemImage: "square.and.pencil") }.disabled(talk.isBusy)
+            }
+            .padding(.horizontal, 14).padding(.top, 10)
+            Transcript(voice: talk.voice) {
+                if let l = org.lookup { FoundCard(lookup: l) }
+            }
+            .frame(maxWidth: 760)
         }
-        .toggleStyle(.checkbox).foregroundStyle(.secondary)
-        Text("You review everything before it moves.").foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var scanning: some View {
@@ -256,7 +253,7 @@ struct CleanUpView: View {
                 Button(org.didMove ? "Done" : "OK") { org.reset() }
             }
             if let next = org.nextAsk, org.lastRun?.undone != true || !org.didMove {
-                Button { org.reset(); org.check(org.understood(next)) } label: { Label("Next: \(next)", systemImage: "arrow.right.circle.fill").lineLimit(1) }
+                Button { org.reset(); talk.send(next, org, storage) } label: { Label("Next: \(next)", systemImage: "arrow.right.circle.fill").lineLimit(1) }
                     .controlSize(.large).frame(maxWidth: 560)
             }
             Spacer()
@@ -265,198 +262,62 @@ struct CleanUpView: View {
     }
 }
 
-/// Three new things to try after an update. Gone for good once it's closed or one of them is used.
-struct NewsCard: View {
-    @EnvironmentObject var org: Organizer
-    @AppStorage("newsSeen") private var seen = ""
-    private static let version = "8"
-    private static let examples = ["photos to Pictures and PDFs to Documents", "everything in Downloads but the zip files", "where's my resume?"]
-
-    var body: some View {
-        if seen != Self.version {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("New: try one of these").font(.callout.weight(.medium))
-                    Spacer()
-                    Button { seen = Self.version } label: { Image(systemName: "xmark") }
-                        .buttonStyle(.plain).foregroundStyle(.secondary).help("Hide this").accessibilityLabel("Hide this")
-                }
-                ForEach(Self.examples, id: \.self) { e in
-                    Button {
-                        seen = Self.version
-                        let r = org.understood(e)
-                        if r.action == .find { org.find(r) } else { org.check(r) }
-                    } label: { Label(e, systemImage: "arrow.right").font(.callout) }
-                    .buttonStyle(.link)
-                }
-            }
-            .padding(12).background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 10))
-        }
-    }
-}
-
-/// Ask for something once: "organize the PDFs in Downloads from last week".
-struct AskBox: View {
+/// Where people write: a message, the folder it's about, and a button to send it.
+struct MessageBox: View {
     @EnvironmentObject var org: Organizer
     @EnvironmentObject var storage: StorageCleaner
     @EnvironmentObject var talk: Talk
+    var lines = 1
     @State private var text = ""
-    @State private var added = ""
+    @FocusState private var writing: Bool
 
-    private func go() {
-        added = ""
-        guard !text.trimmingCharacters(in: .whitespaces).isEmpty else { return }
-        if let rule = CustomRules.fromWords(text) {
-            org.addRule(rule)
-            org.askProblem = ""
-            (added, text) = (rule, "")
-            return
-        }
-        let r = org.understood(text)
-        switch r.action {
-        case .undo:
-            if let last = org.history.first(where: { !$0.undone }) { org.showDetails(of: last) } else { org.askProblem = "There is nothing to undo." }
-        case .storage:
-            storage.scan(r.place.flatMap { p in Place.standard.first { $0.name == p } }?.url ?? Place.everything.url)
-            org.section = .storage
-        case .organize: org.check(r)
-        case .find: org.find(r)
-        }
+    private var isEmpty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var works: Bool { talk.isBusy || org.isBusy }
+    private var example: String {
+        if talk.isNew { return "Put my school PDFs in one folder…" }
+        if case .review = org.phase { return "Change the plan, or ask about it…" }
+        return "Send a message"
+    }
+
+    private func send() {
+        guard !isEmpty, !works else { return }
+        talk.send(text, org, storage)
+        text = ""
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 10) {
+            TextField("Message", text: $text, prompt: Text(""), axis: .vertical)
+                .textFieldStyle(.plain).font(.title3).lineLimit(lines...6).labelsHidden().focused($writing).onSubmit(send)
+                .background(alignment: .topLeading) {       // a plain field shows its own example as dark as typed text
+                    if text.isEmpty { Text(example).font(.title3).foregroundStyle(Color(nsColor: .placeholderTextColor)).lineLimit(1).accessibilityHidden(true) }
+                }
             HStack(spacing: 8) {
-                if talk.state == .off { TalkButton(size: 30) }
-                TextField("What to organize", text: $text, prompt: Text(""))
-                    .textFieldStyle(.plain).font(.title3).onSubmit(go)
-                    .background(alignment: .leading) {      // a plain field shows its own example as dark as typed text
-                        if text.isEmpty {
-                            Text(talk.state == .off ? "organize the PDFs in Downloads from last week" : "or type it here")
-                                .font(.title3).foregroundStyle(Color(nsColor: .placeholderTextColor)).lineLimit(1).accessibilityHidden(true)
-                        }
-                    }
-                Button("Go", action: go).buttonStyle(.borderedProminent)
-                    .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
-            }
-            .frame(minHeight: 36)           // the same without the microphone, which moves to the bottom while talking
-            .padding(12).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
-            if !added.isEmpty {
-                Text("From now on: \(added). You can remove it in Settings.").font(.callout).foregroundStyle(.green)
-            } else if org.askProblem.isEmpty {
-                Text("Say what to organize and where. Or ask for a file: where's my passport?")
-                    .font(.caption).foregroundStyle(.secondary)
-            } else {
-                Text(org.askProblem).font(.callout).foregroundStyle(.orange)
-            }
-        }
-    }
-}
-
-/// What the app understood, with everything that can be meant in two ways as a question. Nothing starts before "Yes".
-struct CheckCard: View {
-    @EnvironmentObject var org: Organizer
-    @State var hasTopic: Bool               // from the start, so the field stays while someone empties it to type something else
-    @State private var found: [URL]?
-    @State private var waiting: String?     // files that fit but can't be sorted right now
-
-    /// Only shown while there is a request to check.
-    private var r: Request { org.toCheck ?? Request("") }
-    private func bind<T>(_ path: WritableKeyPath<Request, T>) -> Binding<T> {
-        Binding(get: { r[keyPath: path] }, set: { org.toCheck?[keyPath: path] = $0 })
-    }
-    private enum Goal { case loose, together, byTopic, byMonth, byYear, stay }
-    private var goal: Binding<Goal> {
-        Binding(get: { r.stay ? .stay : r.to != nil && r.loose == true ? .loose : r.into != nil ? .together : r.byDate == .month ? .byMonth : r.byDate == .year ? .byYear : .byTopic }, set: {
-            org.toCheck?.into = $0 == .together ? r.groupName ?? "All Files" : nil
-            org.toCheck?.stay = $0 == .stay
-            if r.to != nil { org.toCheck?.loose = $0 == .loose }
-            org.toCheck?.byDate = $0 == .byMonth ? .month : $0 == .byYear ? .year : nil
-            if $0 == .stay { org.toCheck?.keepNames = false }       // or there would be nothing to do
-        })
-    }
-    private var what: String {
-        r.files(in: org.place.name, topic: false)
-    }
-    private var count: String {
-        guard let found else { return "Counting the files…" }
-        if found.isEmpty { return waiting == nil ? "I can't find any. Is it another folder?" : "Nothing I can sort right now." }
-        let names = found.prefix(3).map(\.lastPathComponent).joined(separator: ", ")
-        return !r.needsPick ? "\(found.count) found: \(names)\(found.count > 3 ? "…" : "")" : "I'll look through \(found.count) and pick the ones you mean."
-    }
-    /// Counts again when the folder or the kind of files changes, not while a name is typed.
-    private var counted: String { org.place.id + what + (r.to ?? "") }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Did I get this right?").font(.headline)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(what).font(.title3.weight(.medium))
-                if let cant = r.cant { Text(cant).font(.callout).foregroundStyle(.orange) }
-                Text(count).font(.callout).foregroundStyle(found?.isEmpty == true ? .orange : .secondary).lineLimit(2)
-                if let waiting { Text(waiting).font(.callout).foregroundStyle(.orange) }
-                if let next = r.next { Text("After that: \(next)").font(.callout).foregroundStyle(.secondary).lineLimit(2) }
-            }
-            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 8) {
-                if r.whole == nil { GridRow { Text(r.to == nil ? "Which folder?" : "From"); PlacePicker(place: $org.place) } }
-                if let to = r.to {
-                    GridRow {
-                        Text("To")
-                        PlacePicker(place: Binding(get: { Place(URL(fileURLWithPath: to)) }, set: { org.toCheck?.to = $0.url.path }))
-                    }
-                    // two folders can share a name
-                    if !Place.standard.contains(where: { $0.url.path == to }) {
-                        GridRow { Color.clear.frame(width: 1, height: 1); Text(prettyPath(to)).font(.caption).foregroundStyle(.secondary) }
-                    }
-                }
-            }
-            if hasTopic {
-                HStack { Text("Only files about"); TextField("anything", text: bind(\.about)).textFieldStyle(.roundedBorder) }
-            }
-            if r.whole == nil {
-                Picker("Where should they go?", selection: goal) {
-                    if let to = r.to { Text("Right in \(Request.placeName(to))").tag(Goal.loose) }
-                    Text("Together in one folder").tag(Goal.together)
-                    Text("Sorted by topic").tag(Goal.byTopic)
-                    Text("Sorted by month").tag(Goal.byMonth)
-                    Text("Sorted by year").tag(Goal.byYear)
-                    if r.to == nil { Text("Nowhere, only give them better names").tag(Goal.stay) }
-                }
-                .pickerStyle(.radioGroup)
-            }
-            if r.into != nil {
-                HStack {
-                    Text("Folder name")
-                    TextField("Folder name", text: Binding(get: { r.into ?? "" }, set: { org.toCheck?.into = $0 })).textFieldStyle(.roundedBorder).labelsHidden()
-                }
-            }
-            if !r.stay && r.whole == nil { Toggle("Give them clearer names", isOn: Binding(get: { !r.keepNames }, set: { org.toCheck?.keepNames = !$0 })).toggleStyle(.checkbox) }
-            HStack {
-                Text("Everything else stays where it is.").font(.callout).foregroundStyle(.secondary)
+                if talk.state == .off { TalkButton(size: 26) }
+                PlacePicker(place: $org.place).disabled(works).help("Where I look when you don't name a folder")
                 Spacer()
-                Button("Cancel", role: .cancel) { org.toCheck = nil }
-                Button("Yes, Show Me the Plan") {
-                    var ok = r
-                    if let name = ok.into { ok.into = Rules.cleanName(name, maxLength: 60) }
-                    org.toCheck = nil
-                    org.ask(ok)
+                if org.phase == .scanning {
+                    round("stop.fill", "Stop") { org.cancelScan() }
+                } else {
+                    round("arrow.up", "Send", action: send).disabled(isEmpty || works)
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(found?.isEmpty != false || r.to == org.place.url.path || r.into.map { Rules.cleanName($0, maxLength: 60).isEmpty } == true)
             }
         }
-        .padding(16).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
-        .task(id: counted) {
-            found = nil; waiting = nil
-            let (urls, later) = await Organizer.fitting(r, in: org.place.url, openFolders: org.openFolders)
-            if !Task.isCancelled { found = urls; waiting = later }
-        }
+        .padding(14).background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 18))
+        .onAppear { writing = true }
+    }
+
+    private func round(_ icon: String, _ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: icon).font(.body.weight(.semibold)).frame(width: 28, height: 28).background(Color.accentColor.opacity(isEmpty && icon != "stop.fill" ? 0.25 : 1), in: Circle()).foregroundStyle(.white) }
+            .buttonStyle(.plain).help(label).accessibilityLabel(label)
     }
 }
 
 /// The files someone was looking for.
 struct FoundCard: View {
     @EnvironmentObject var org: Organizer
+    @EnvironmentObject var storage: StorageCleaner
+    @EnvironmentObject var talk: Talk
     let lookup: Lookup
 
     private var title: String {
@@ -472,7 +333,7 @@ struct FoundCard: View {
                 Spacer()
                 // "find all the STL files" is one step away from putting them together
                 if !lookup.hits.isEmpty, lookup.request.kinds != nil, lookup.request.about.isEmpty {
-                    Button("Organize These") { var r = lookup.request; r.action = .organize; org.check(r) }
+                    Button("Organize These") { var r = lookup.request; r.action = .organize; talk.propose(r, words: "Organize these", org, storage) }
                 }
                 Button("Close") { org.closeLookup() }.keyboardShortcut(.cancelAction)
             }
@@ -622,7 +483,7 @@ struct ReviewView: View {
                 Spacer()
                 Text("Nothing is deleted. Undo anytime in History.").foregroundStyle(.secondary).font(.callout)
                 Button { Task { await org.apply() } } label: { Text("Apply \(count) Change\(count == 1 ? "" : "s")").padding(.horizontal, 10) }
-                    .buttonStyle(.borderedProminent).controlSize(.large).disabled(count == 0).keyboardShortcut(.defaultAction)
+                    .buttonStyle(.borderedProminent).controlSize(.large).disabled(count == 0)       // Return sends a message, so it can't move files
             }
             .padding()
         }
@@ -1015,6 +876,7 @@ struct SettingsView: View {
             Section("Cleaning") {
                 Toggle("Show the review before moving anything", isOn: $org.reviewFirst)
                 Toggle("Open my folders and re-sort what's inside", isOn: $org.openFolders)
+                Toggle("Also redo files that earlier cleanups already sorted", isOn: $org.redo)
                 Toggle("Get new files ready in the background", isOn: $org.prepareAhead)
                 Text("While the app is open and your Mac is plugged in with the lid open, it looks for new files in folders you organized before and works out their names and categories. Nothing moves until you say so.")
                     .font(.caption).foregroundStyle(.secondary)

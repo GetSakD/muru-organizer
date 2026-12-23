@@ -7,6 +7,7 @@ import Foundation
 ///   FileOrganizer --storage ~/Downloads
 ///   FileOrganizer --prepare [--ollama MODEL]   gets new files ready in folders that were organized before; moves nothing
 ///   FileOrganizer --talk [--ollama MODEL]      a conversation, typed instead of spoken
+///   FileOrganizer --type [--ollama MODEL] [--in FOLDER]      the same as typing in the window
 ///   FileOrganizer --voice-check                it listens to its own voice and prints what it heard
 ///   FileOrganizer --explain                    how it reads each request typed in; does nothing
 ///   FileOrganizer --find "where's my passport?"
@@ -18,7 +19,7 @@ enum Main {
     static func main() {
         let args = Array(CommandLine.arguments.dropFirst())
         if args.first == "--snapshot" { MainActor.assumeIsolated { Snapshot.start() }; return }
-        guard let first = args.first, ["--preview", "--clean", "--undo", "--update", "--storage", "--prepare", "--talk", "--voice-check", "--explain", "--find"].contains(first) else { FileOrganizerApp.main(); return }
+        guard let first = args.first, ["--preview", "--clean", "--undo", "--update", "--storage", "--prepare", "--talk", "--type", "--voice-check", "--explain", "--find"].contains(first) else { FileOrganizerApp.main(); return }
         Task { @MainActor in
             await terminal(args)
             exit(0)
@@ -72,11 +73,15 @@ enum Main {
             org.ready.forEach { print("\($0.count) ready in \($0.place.name)") }
             return
         }
-        if args[0] == "--talk" {
-            if args.count == 3, args[1] == "--ollama" { org.ai.ollamaOnly = args[2] }
+        if args[0] == "--talk" || args[0] == "--type" {
+            func value(_ flag: String) -> String? { args.firstIndex(of: flag).flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } }
+            org.ai.ollamaOnly = value("--ollama")
+            if let t = value("--trained") { org.ai.use(trained: URL(fileURLWithPath: t)) }
+            if let f = value("--in") { org.place = Place(URL(fileURLWithPath: (f as NSString).expandingTildeInPath).standardizedFileURL) }
             await org.ai.ready()
             let dialog = Dialog(org: org, findSpace: { _ in "Storage only works in the app's window." }, tell: { print($0) })
-            print(dialog.greeting())
+            dialog.typing = args[0] == "--type"
+            if !dialog.typing { print(dialog.greeting()) }
             while let words = readLine() {
                 print("> \(words)")
                 let a = await dialog.answer(words)

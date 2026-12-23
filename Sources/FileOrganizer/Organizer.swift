@@ -154,26 +154,6 @@ final class Organizer: ObservableObject {
         }
     }
 
-    /// What someone typed, as it was understood. Nothing starts until they say it's right.
-    @Published var toCheck: Request?
-
-    /// Shows what was understood first, so a mistake costs a click and not a long scan.
-    func check(_ r: Request) {
-        askProblem = ""
-        closeLookup()
-        if r.saysNothing {
-            askProblem = "Tell me which files and which folder, for example: group the STL files in Downloads together."
-            return
-        }
-        guard r.cant == nil || !r.isEmpty else { ask(r); return }
-        let current = place.url
-        Task {
-            guard let folder = await Task.detached(operation: { r.folder(current: current) }).value else { ask(r); return }
-            place = Place(folder)
-            do { toCheck = try await Task.detached { try r.aimed(from: folder) }.value } catch Request.Trouble.text(let why) { askProblem = why } catch {}
-        }
-    }
-
     /// The files that fit a request, before the AI has a look, and what to say about ones that can't be sorted right now.
     nonisolated static func fitting(_ r: Request, in folder: URL, openFolders: Bool) async -> ([URL], String?) {
         await Task.detached {
@@ -196,7 +176,6 @@ final class Organizer: ObservableObject {
     /// Shows what fits right away. If no name fits, the AI thinks of other words for it: "the thing I signed for my apartment" is a lease.
     func find(_ r: Request) {
         askProblem = ""
-        toCheck = nil
         looking?.cancel()
         looking = Task { await look(r) }
     }
@@ -247,7 +226,7 @@ final class Organizer: ObservableObject {
         nextAsk = r.next
         scanTask = Task {
             guard let folder = await Task.detached(operation: { r.folder(current: current) }).value else {
-                askProblem = "I couldn't find a folder called \(r.place ?? ""). Pick it below, then ask again without the folder name."
+                askProblem = "I couldn't find a folder called \(r.place ?? ""). Pick it in the message box, then ask again without the folder name."
                 return
             }
             place = Place(folder)
@@ -337,7 +316,7 @@ final class Organizer: ObservableObject {
     func scan(folder: URL, extraRules: [String] = [], request: Request? = nil) async {
         root = folder
         closeLookup()
-        toCheck = nil; plan = []; progress = 0; found = 0; known = 0; byName = 0; minutesLeft = nil; current = ""
+        plan = []; progress = 0; found = 0; known = 0; byName = 0; minutesLeft = nil; current = ""
         phase = .scanning; didMove = false
         await stopPreparing()
         let open = openFolders
@@ -347,7 +326,7 @@ final class Organizer: ObservableObject {
         let (off, ruleList) = CustomRules.kinds(rules + extraRules)
         let leave = request?.kinds == nil ? off : []
         // someone asking for certain files means the sorted ones too
-        let again = redo || request.map { $0.needsPick || !$0.fileNames.isEmpty || $0.into != nil || !$0.types.isEmpty || !$0.exts.isEmpty || $0.stay || $0.to != nil || !$0.inName.isEmpty || !$0.nameStart.isEmpty } ?? false
+        let again = redo || request.map { $0.needsPick || !$0.fileNames.isEmpty || $0.into != nil || $0.kinds != nil || $0.stay || $0.to != nil || !$0.inName.isEmpty || !$0.nameStart.isEmpty } ?? false
         current = "Looking through \(folder.lastPathComponent)…"
         let units = await Task.detached {
             (request?.scan(folder, openFolders: open, redo: again) ?? Inventory.scan(folder, openFolders: open, redo: again)).units
@@ -673,6 +652,13 @@ final class Organizer: ObservableObject {
             guard let all = want.about.isEmpty ? answers : await pick(want, from: answers, courses: courses), let out = await pick(not, from: all, courses: courses) else { return nil }
             let gone = Set(out.map(\.0.id))
             return all.filter { !gone.contains($0.0.id) }
+        }
+        if r.either, r.kinds != nil {               // these, and what is about that
+            var rest = r
+            (rest.either, rest.types, rest.exts, rest.apps, rest.text) = (false, [], [], [], "the files about \(r.about)")
+            guard let picked = await pick(rest, from: answers.filter { !r.isKind($0.0) }, courses: courses) else { return nil }
+            let ids = Set(picked.map(\.0.id))
+            return answers.filter { r.isKind($0.0) || ids.contains($0.0.id) }
         }
         // "my school stuff" is just a category, so there is nothing to ask
         if let b = r.category {
