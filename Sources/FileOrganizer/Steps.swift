@@ -9,13 +9,16 @@ struct Steps {
     var undo = false
     var missed: [String] = []           // parts of the message in their words
 
+    init(_ all: [Request] = []) { self.all = all }
+
     static let instructions = """
     You are the part of File Organizer, a Mac app, that reads what people write. Organizing files is the only thing the app does. \
     Read the WHOLE message first, work out everything they want, then write the steps in the order they should happen. \
     You never touch files yourself. Answer with JSON only.
     """
 
-    static func prompt(_ said: String, folder: String, folders: [String], talk: String, now: String?, missed: [String]) -> String {
+    /// `now` is a plan they may change, `have` the steps from a first reading that left out `missed`.
+    static func prompt(_ said: String, folder: String, folders: [String], talk: String, now: String?, have: String = "", missed: [String] = []) -> String {
         """
         They are looking at the folder: \(folder)
         Folders inside it: \(folders.isEmpty ? "none" : folders.joined(separator: ", "))
@@ -30,27 +33,26 @@ struct Steps {
         {"do":"sort","files":[],"except":[],"in":"","by":"topic, month or year"}
         {"do":"undo"}\(now == nil ? "" : "\n{\"do\":\"skip\",\"files\":[]} for files in the plan that should stay where they are")
         Rules: files that go to different folders are different steps. Files that go to the same folder are one step. "files" is ["everything"] for all files, \
-        ["everything else"] for what earlier steps leave over. Use "in" only when they name a folder the files are in. A folder that files go to is always "folder", never "in". \
-        "biggest", "older than", numbers and dates stay in the words of "files". Name every group of files they mention, never leave one out. \
+        ["everything else"] for what earlier steps leave over. Use "in" only when they name a folder the files are in, and then always: "the songs from Old" are the songs "in" Old. A folder that files go to is always "folder", never "in". \
+        "biggest", "older than", numbers and dates stay in the words of "files". Name every group of files they mention, never leave one out. What stays goes in "except", never in "files". \
         If it isn't about files, steps is [] and "say" is "I only organize files." \
         Files are in the folder they are looking at unless they name another, so never ask where the files are. They see the plan and say yes before anything happens, \
         so never ask for a confirmation or a detail you can leave empty. Only when no files and no folder are named at all is steps [] and "say" one short question.\(now == nil ? "" : " If they change the plan or add to it, write all its steps again with the change.")
 
         Examples (other folders, only to show the form):
-        "receipts go in Money, my drawings in Art, leave the rest" -> {"steps":[{"do":"move","files":["receipts"],"folder":"Money"},{"do":"move","files":["drawings"],"folder":"Art"}],"say":""}
+        "receipts go in Money, my drawings from Old Mac in Art, leave the rest" -> {"steps":[{"do":"move","files":["receipts"],"folder":"Money"},{"do":"move","files":["drawings"],"in":"Old Mac","folder":"Art"}],"say":""}
         "call everything in Holiday Day 1, Day 2 and so on" -> {"steps":[{"do":"rename","files":["everything"],"in":"Holiday","name":"Day 1, Day 2 and so on"}],"say":""}
         "toss the extra copies in Downloads, keep the newest, then my recipes and the shopping lists together in Kitchen but not the cake one" -> \
         {"steps":[{"do":"duplicates","in":"Downloads","trash":true,"keep":"the newest"},{"do":"move","files":["recipes","shopping lists"],"except":["cake recipe"],"folder":"Kitchen"}],"say":""}
         "the 3 oldest songs to Old Music, that thing for grandma goes in Family, and name the zips by date" -> \
         {"steps":[{"do":"move","files":["3 oldest songs"],"folder":"Old Music"},{"do":"move","files":["thing for grandma"],"folder":"Family"},{"do":"rename","files":["zips"],"name":"by date"}],"say":""}
-        "put those away" -> {"steps":[],"say":"Which files do you mean?"}\(missed.isEmpty ? "" : "\n\nYou read this message before and left out this part: \"\(missed.joined(separator: "\", \""))\". Write all the steps again with that part in them.")
+        "put those away" -> {"steps":[],"say":"Which files do you mean?"}\(missed.isEmpty ? "" : "\n\nYou read this message before and wrote \(have). This part isn't in it: \"\(missed.joined(separator: "\", \""))\". Now write ONLY the steps for that part, or no steps if it's in there after all.")
         """
     }
 
     /// nil if it can't be read. `folders` are the ones that are there, and `earlier` is what the person said before this.
     init?(_ s: String, said: String, earlier: String = "", folder current: String = "", folders: [String] = []) {
-        guard let a = s.firstIndex(of: "{"), let b = s.lastIndex(of: "}"), a < b,
-              let o = try? JSONSerialization.jsonObject(with: Data(s[a...b].utf8)) as? [String: Any], let list = o["steps"] as? [[String: Any]] else { return nil }
+        guard let a = s.firstIndex(of: "{"), let o = Self.object(String(s[a...])), let list = o["steps"] as? [[String: Any]] else { return nil }
         say = Understood.honest((o["say"] as? String) ?? "")
         let words = said + " " + earlier, known = Planner.normalize(words), whole = Request(said)
         func says(_ name: String) -> Bool { !Planner.normalize(name).isEmpty && known.contains(Planner.normalize(name)) }
@@ -66,6 +68,7 @@ struct Steps {
             func bare(_ s: String) -> String { Rx.replace("(?i)^(?:my|the|a|an) |\\s+folder$", in: s, with: "") }
             let what = text("do").lowercased(), files = texts("files"), except = texts("except")
             var place = bare(text("in")), goal = bare(text("folder"))
+            if Rx.fullMatch("(?i)(?:the )?(?:trash|bin|rubbish)(?: can)?", place) { place = "" }
             // it mixes these two up now and then: "to Big" is where files go
             if what == "move", goal.isEmpty, !place.isEmpty { (goal, place) = (place, "") }
             if !place.isEmpty, !says(place) || Planner.normalize(place) == Planner.normalize(current) { place = "" }
@@ -92,6 +95,8 @@ struct Steps {
                 }
             case "duplicates":
                 var r = Request("delete duplicates" + (text("keep").isEmpty ? "" : " but keep " + text("keep")))
+                // which copy stays is only up to them
+                if r.keepNewest, !Rx.has("(?i)\\b(?:new\\w*|latest|last|recent\\w*)\\b", words) { r.keepNewest = false }
                 let of = Self.requests(files.filter { !Rx.has("(?i)\\b(?:\(Request.doubles)|cop(?:y|ies))\\b|^(?:all|everything|files?)$", $0) })
                 if of.count == 1, of[0].about.isEmpty { (r.types, r.exts, r.apps) = (of[0].types, of[0].exts, of[0].apps); (r.dates, r.datesText) = (of[0].dates, of[0].datesText) }
                 if let keep = r.keepIn, !says(keep) { r.keepIn = nil }
@@ -111,10 +116,7 @@ struct Steps {
             for i in made.indices {
                 if !place.isEmpty { made[i].place = place }
                 if !except.isEmpty, made[i].notAbout.isEmpty, Rx.has("(?i)\\b(?:not|no|but|except|don'?t|without|leave|skip|ignore|keep|never|other than|besides|stay)\\b", words) {
-                    let e = Request.groups(except)
-                    made[i].notTypes = e.types.subtracting(made[i].types)
-                    made[i].notExts = e.exts.union(Request.endings(e.apps)).subtracting(made[i].exts)
-                    made[i].notAbout = e.about
+                    made[i].leave(out: except)
                 }
                 if made[i].action == .storage, !made[i].notAbout.isEmpty { made[i].cant = "I can't tell for sure which files are about “\(made[i].notAbout)”, so I won't put any of them in the Trash."; made[i].action = .organize }
                 // these are said once for all of them
@@ -138,23 +140,110 @@ struct Steps {
             if all[0].place == nil, let p = whole.place { all[0].place = p }
             if all[0].to == nil, let to = whole.to, all[0].into != nil { all[0].to = to }
         }
+        whereThey(said, folders)
+        for i in all.indices {
+            if let p = all[i].place, Rx.has("(?i)\\b(?:move|put|take|get|pull|send|throw|\\w+)\\b[^,;]*\\s(?:(?:from|out of) (?:my |the )?" + NSRegularExpression.escapedPattern(for: p) + "\\b|in (?:my |the )?" + NSRegularExpression.escapedPattern(for: p) + "(?: folder)? (?:in)?to\\b)", said) { all[i].takenOut = true }
+        }
         for i in all.indices where !all[i].notExts.isEmpty || !all[i].notTypes.isEmpty { all[i].notExts.subtract(all[i].exts) }
         for i in all.indices { all[i].text = "organize " + Rx.replace(" in $", in: all[i].summary(in: all[i].place ?? ""), with: "") }
-        if !all.isEmpty { missed = Self.missed(said, in: s) }
+        if !all.isEmpty { missed = Self.missed(said, in: s, all) }
+    }
+
+    /// "the photos from Trip" says where they are, and the AI forgets that now and then.
+    private mutating func whereThey(_ said: String, _ folders: [String]) {
+        let clauses = Self.parts(said)
+        for f in folders where !all.contains(where: { $0.place.map(Planner.normalize) == Planner.normalize(f) }) {
+            let name = NSRegularExpression.escapedPattern(for: f)
+            for c in clauses where Rx.has("(?i)\\b(?:from|in|inside|out of|within)\\s+(?:my |the |that )?\(name)\\b", c) {
+                let q = Request(c)
+                for i in all.indices where all[i].place == nil && !all[i].rest && all[i].into.map(Planner.normalize) != Planner.normalize(f) {
+                    let same = !all[i].types.isDisjoint(with: q.types) || !all[i].exts.isDisjoint(with: q.exts) || !all[i].about.isEmpty && all[i].about.components(separatedBy: " or ").contains { c.range(of: $0, options: .caseInsensitive) != nil }
+                    if same { all[i].place = f }
+                }
+            }
+        }
+    }
+
+    /// The answer as an object. It has a bracket too many or too few now and then.
+    static func object(_ s: String) -> [String: Any]? {
+        func read(_ s: String) -> [String: Any]? { try? JSONSerialization.jsonObject(with: Data(s.utf8)) as? [String: Any] }
+        if let b = s.lastIndex(of: "}"), let o = read(String(s[...b])) { return o }
+        for dropping in [true, false] {
+            var out = "", open: [Character] = [], quoted = false, escaped = false
+            for c in s {
+                if quoted {
+                    out.append(c)
+                    if escaped { escaped = false } else if c == "\\" { escaped = true } else if c == "\"" { quoted = false }
+                    continue
+                }
+                if c == "\"" { quoted = true }
+                if c == "{" || c == "[" { open.append(c) }
+                if c == "}" || c == "]" {
+                    let mine: Character = c == "}" ? "{" : "["
+                    if open.last != mine {
+                        guard !dropping, open.contains(mine) else { continue }
+                        while let last = open.last, last != mine { out.append(last == "{" ? "}" : "]"); open.removeLast() }
+                    }
+                    open.removeLast()
+                }
+                out.append(c)
+                if open.isEmpty { break }
+            }
+            for last in open.reversed() { out.append(last == "{" ? "}" : "]") }
+            if let o = read(out) { return o }
+        }
+        return nil
+    }
+
+    /// Steps for a part that was left out before.
+    mutating func add(_ more: [Request]) {
+        for r in more {
+            let line = r.line(in: "")
+            if all.contains(where: { $0.line(in: "") == line }) { continue }
+            if r.action == .storage, let i = all.firstIndex(where: { $0.action == .storage && $0.clutter == r.clutter && $0.place == r.place && r.clutter == [.duplicates] }) { all[i].toTrash = all[i].toTrash || r.toTrash; continue }
+            // the names were for these files, and not for the ones that should stay
+            if r.stay, let i = all.firstIndex(where: { a in a.stay && a.naming?.text == r.naming?.text && !a.about.isEmpty && all.contains { $0.notAbout == a.about } }) { all[i] = r; continue }
+            all.insert(r, at: all.firstIndex { $0.rest } ?? all.count)
+        }
+    }
+
+    /// The steps after they changed the plan. A step that is gone without a word about it was forgotten, so it stays.
+    static func kept(_ old: [Request], _ new: [Request], _ said: String) -> [Request] {
+        guard !Rx.has("(?i)\\b(?:forget|drop|don'?t|do not|skip|no|not|without|remove|cancel|leave|instead|only|just|never)\\b", said) else { return new }
+        var out = new
+        for (i, o) in old.enumerated() where !new.contains(where: { n in
+            n.action == o.action && (o.into != nil && n.into.map(Planner.normalize) == o.into.map(Planner.normalize) || o.action == .storage && n.clutter == o.clutter
+                || n.types.isSuperset(of: o.types) && n.exts.isSuperset(of: o.exts) && (o.about.isEmpty || n.about == o.about) && n.rest == o.rest && (n.naming == nil) == (o.naming == nil))
+        }) { out.insert(o, at: min(i, out.count)) }
+        return out
     }
 
     /// Groups of files. One that has its own dates, size or number is a request of its own.
     static func requests(_ files: [String]) -> [Request] {
         var plain: [String] = [], out: [Request] = []
-        for f in files {
-            let q = Request("organize " + f)
+        for whole in files {
+            let (f, except) = halves(whole)
+            var q = Request("organize " + f)
             if q.rest { out.append(q) }
+            else if !except.isEmpty {
+                if q.action != .organize || q.isEmpty || q.into != nil || q.to != nil { q = Request(""); q.about = f }
+                q.leave(out: except)
+                out.append(q)
+            }
             else if q.action == .organize, q.cant == nil, q.dates != nil || q.bigger != nil || q.smaller != nil || q.count != nil || !q.inName.isEmpty || !q.notInName.isEmpty || !q.nameStart.isEmpty || !q.fileNames.isEmpty { out.append(q) }
             else if !Rx.fullMatch("(?i)(?:everything|all(?: (?:the |my )?files)?|files?|anything)", f) { plain.append(f) }
         }
         if !plain.isEmpty || out.isEmpty { out.insert(plain.isEmpty ? Request("") : Request.groups(plain), at: 0) }
         for i in out.indices { (out[i].next, out[i].cant, out[i].action) = (nil, nil, .organize) }
         return out
+    }
+
+    /// "videos but the huge one" -> "videos" and ["the huge one"]. Without the words that say nothing.
+    static func halves(_ s: String) -> (String, [String]) {
+        var f = Rx.replace("(?i)^(?:(?:every|any)\\s*thing|all|stuff|things|files|whatever|the ones?|the files)\\s+(?:that\\s*'?s|that\\s+(?:is|are)|which\\s+(?:is|are)|what'?s)\\s+(?:(?:an?|in|about)\\s+)?(?=\\S)", in: s.replacingOccurrences(of: "’", with: "'"), with: "")
+        if let g = Rx.groups("(?i)^(\\S+ .+?|\\S{4,}?),?\\s+(?:like|such as|for example|e\\.?g\\.?)\\s+.+$", in: f), !Request("organize " + g[1]).isEmpty { f = g[1] }
+        guard !Rx.has("(?i)\\bin (?:the|their|its) (?:file ?)?names?\\b", f), let g = Rx.groups("(?i)^(.+?)[,\\s]+(?:but(?: not| without)?|except(?: for)?|besides|other than|apart from|without|minus|not|that (?:aren'?t|isn'?t|are not))\\s+(.+)$", in: f) else { return (f, []) }
+        return (g[1], g[2].components(separatedBy: " and "))
     }
 
     private static func naming(_ name: String) -> Request.Naming? {
@@ -171,24 +260,45 @@ struct Steps {
         each every both same only other another folder folders file files called named name names naming rename renamed renaming call move moved moving throw toss dump stick drop shove put
         delete deleted remove erase trash find search look looking show want wanted need needed should would could have that this them they their from into onto that's it's don't i'm
         gonna wanna gotta kinda like just also then goes going keep keeping leave leaving left rest else ones thing things something anything everything nothing sort sorted organize organized
-        group grouped tidy open sure make making made create copies copy copied extra original orginal orignal duplicate duplicates dupes some many much more most very specific messy mess
+        group grouped tidy open sure make making made create copies copy copied extra original orginal orignal duplicate duplicates dupes some many much more most very specific messy mess dont doesnt thats touch alone untouched stay stays belongs belong
         """.split(whereSeparator: \.isWhitespace).map(String.init))
 
-    /// Parts of a message that are in none of the steps. Kinds of files and numbers always count, and other words if a part has nothing else.
-    static func missed(_ said: String, in json: String) -> [String] {
+    /// The message cut at every comma, "and" and "then".
+    static func parts(_ said: String) -> [String] {
+        Rx.replace("(?i)[,;.!?]+(?=\\s|$)|\\b(?:and|then|also|plus|but)\\b", in: said, with: "\n").split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
+
+    /// The words of a part that say something, and that are in none of the steps.
+    private static func unknown(_ part: String, in json: String, _ all: [Request]) -> (gone: [String], count: Int) {
         let have = Rx.all("[\\p{L}\\p{N}]+", in: json.lowercased())
+        let types = Set(all.flatMap { $0.types.union($0.notTypes) }), exts = Set(all.flatMap { $0.exts.union($0.notExts).union(Request.endings($0.apps)) })
+        let twice = all.contains { $0.clutter.contains(.duplicates) }
         func known(_ w: String) -> Bool {
+            if twice, Rx.fullMatch("(?i)(?:\(Request.doubles)|cop(?:y|ies)|originals?|orginals?|extras?)", w) { return true }
             let stem = w.count > 4 ? String(w.prefix(max(4, w.count - 2))) : w
-            return have.contains { $0.hasPrefix(stem) || $0.count > 3 && w.hasPrefix($0) }
+            if have.contains(where: { $0.hasPrefix(stem) || $0.count > 3 && w.hasPrefix($0) }) { return true }
+            let q = Request("organize " + w)
+            return q.kinds != nil && q.types.isSubset(of: types) && q.exts.union(Request.endings(q.apps)).isSubset(of: exts)
         }
-        let parts = Rx.replace("(?i)[,;.!?]+(?=\\s|$)|\\b(?:and|then|also|plus|but)\\b", in: said, with: "\n").split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        return parts.filter { p in
-            let words = Rx.all("[\\p{L}\\p{N}'’]+", in: p.lowercased()).map { $0.replacingOccurrences(of: "’", with: "'") }.filter { !noise.contains($0) && !Request.filler.contains($0) }
-            let count = words.filter { $0.count > 3 || Int($0) != nil }
-            let gone = words.filter { !known($0) }
-            if gone.contains(where: { w in Int(w) != nil || Request("organize " + w).kinds != nil && !have.contains(where: { Request("organize " + $0).kinds == Request("organize " + w).kinds }) }) { return true }
-            return !count.isEmpty && count.allSatisfy { !known($0) }
+        let words = Rx.all("[\\p{L}\\p{N}'’]+", in: part.lowercased()).map { $0.replacingOccurrences(of: "’", with: "'") }.filter { !noise.contains($0) && !Request.filler.contains($0) }
+        return (words.filter { !known($0) }, words.filter { $0.count > 3 || Int($0) != nil }.count)
+    }
+
+    /// Parts of a message that are in none of the steps. Kinds of files and numbers always count, and other words if a part has nothing else.
+    static func missed(_ said: String, in json: String, _ all: [Request]) -> [String] {
+        // "school stuff like homework and that essay" is one part with examples
+        let said = Rx.replace("(?i)\\b(stuff|things|files|papers|everywhere)\\s+(?:like|such as)\\s+[^,;.]+", in: said, with: "$1")
+        return parts(said).filter { p in
+            if Rx.has("(?i)\\b(?:(?:any|every|no)?thing else|all else|the (?:rest|others?)|nothing)\\b", p), Rx.has("(?i)\\b(?:leave|keep|don'?t|do not|nothing|ignore|skip)\\b", p) { return false }
+            let (gone, count) = unknown(p, in: json, all)
+            if gone.contains(where: { Int($0) != nil || Request("organize " + $0).kinds != nil }) { return true }
+            return count > 0 && gone.filter { $0.count > 3 || Int($0) != nil }.count == count
         }
+    }
+
+    /// True if every word of a message is in these steps, so the AI isn't needed to read it.
+    static func covers(_ said: String, _ all: [Request]) -> Bool {
+        unknown(said, in: state(all), all).gone.isEmpty && !Rx.has("(?i)\\b(?:aren'?t|isn'?t|unless|if)\\b", said)
     }
 
     /// The steps the way the AI writes them, so it can change them.
@@ -214,7 +324,10 @@ struct Steps {
                 let what: String = r.action == .storage ? "trash" : r.stay ? "rename" : r.into == nil && (r.byDate != nil || r.to == nil) ? "sort" : "move"
                 o = ["do": what, "files": files]
             }
-            if !r.notAbout.isEmpty { o["except"] = r.notAbout.components(separatedBy: " or ") }
+            var except = r.notAbout.isEmpty ? [] : r.notAbout.components(separatedBy: " or ")
+            if let not = Request.name(r.notExts, r.notTypes) { except.append(not) }
+            if let t = r.notTop { except.append("the \(t.n) \(Request.rank(t))") }
+            if !except.isEmpty { o["except"] = except }
             if let p = r.place { o["in"] = p }
             if let f = r.into { o["folder"] = f + (r.to.map { " in " + Request.placeName($0) } ?? "") } else if let to = r.to { o["folder"] = Request.placeName(to) }
             if let d = r.byDate { o["by"] = d.rawValue }
@@ -238,6 +351,22 @@ extension Request {
         guard !name.isEmpty else { return }
         into = Taxonomy.type(name)?.name ?? name
         together = true
+    }
+
+    /// "but not the beach photo", "except the biggest one"
+    mutating func leave(out except: [String]) {
+        var others: [String] = []
+        for e in except {
+            if let g = Rx.groups("(?i)^(?:the |my )?(?:(\\d+|one|two|three|four|five) )?(biggest|largest|huge|heaviest|longest|smallest|tiniest|shortest|newest|latest|most recent|oldest)(?: \\w+)?$", in: e.trimmingCharacters(in: .whitespaces)) {
+                let w = g[2].lowercased(), n = Int(g[1]) ?? ["two": 2, "three": 3, "four": 4, "five": 5][g[1].lowercased()] ?? 1
+                notTop = Top(n: n, bySize: !["newest", "latest", "most recent", "oldest"].contains(w), oldest: ["smallest", "tiniest", "shortest", "oldest"].contains(w))
+            } else { others.append(e) }
+        }
+        guard !others.isEmpty else { return }
+        let e = Request.groups(others)
+        notTypes.formUnion(e.types.subtracting(types))
+        notExts.formUnion(e.exts.union(Request.endings(e.apps)).subtracting(exts))
+        if notAbout.isEmpty { notAbout = e.about }
     }
 
     /// One line for the list of what was understood: "Duplicates in Downloads, to the Trash"

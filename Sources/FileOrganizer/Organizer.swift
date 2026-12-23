@@ -232,13 +232,15 @@ final class Organizer: ObservableObject {
         lastAsk = steps.count == 1 ? first : nil
         scanTask = Task {
             var todo: [(URL, Request)] = [], problems: [String] = []
-            for r in steps {
+            for var r in steps {
                 if let cant = r.cant, r.isEmpty, r.action != .storage { problems.append(cant); continue }
                 guard let folder = await Task.detached(operation: { r.folder(current: current) }).value else {
                     problems.append("I couldn't find a folder called \(r.place ?? "")." + (steps.count == 1 ? " Pick it in the message box, then ask again without the folder name." : ""))
                     continue
                 }
                 if r.action == .storage { todo.append((folder, r)); continue }
+                // "from Trip into Vacation": out of Trip, and not into a folder in it
+                if r.takenOut, r.to == nil, r.into != nil, folder.path.hasPrefix(current.path + "/"), current.path != Rules.home.path { r.to = current.path }
                 do { todo.append((folder, try await Task.detached { try r.aimed(from: folder) }.value)) }
                 catch Request.Trouble.text(let why) { problems.append(why) } catch {}
             }
@@ -718,14 +720,17 @@ final class Organizer: ObservableObject {
             var want = r, not = r
             want.notAbout = ""
             (not.about, not.notAbout, not.text) = (r.notAbout, "", "the files about \(r.notAbout)")
-            guard let all = want.about.isEmpty ? answers : await pick(want, from: answers, courses: courses), var out = await pick(not, from: all, courses: courses) else { return nil }
-            // leaving out all of them can't be what they want, so then only the ones that have it in their name
-            if out.count == all.count, all.count > 1 {
-                let words = Rx.all("[\\p{L}\\p{N}]{3,}", in: r.notAbout.lowercased()).map { $0.count > 4 && $0.hasSuffix("s") ? String($0.dropLast()) : $0 }.filter { !["the", "and"].contains($0) }
-                for name in [{ $0.0.url.lastPathComponent }, { $0.1.title }] as [((OrgUnit, AIAnswer, Date)) -> String] where out.count == all.count {
-                    let named = all.filter { a in words.contains { name(a).lowercased().contains($0) } }
-                    if !named.isEmpty { out = named }
-                }
+            guard let all = want.about.isEmpty ? answers : await pick(want, from: answers, courses: courses) else { return nil }
+            var out: [(OrgUnit, AIAnswer, Date)] = []
+            for topic in r.notAbout.components(separatedBy: " or ") {
+                // "not the beach photo" is the one with beach in its name. The AI is only asked if no name says it
+                let words = Rx.all("[\\p{L}\\p{N}]{2,}", in: topic.lowercased()).filter { !Request.filler.contains($0) }.map { $0.count > 4 && $0.hasSuffix("s") ? String($0.dropLast()) : $0 }
+                let named = words.isEmpty ? [] : all.filter { a in words.allSatisfy { (a.0.url.lastPathComponent + " " + a.1.title + " " + (a.1.typed ?? "")).lowercased().contains($0) } }
+                if !named.isEmpty { out += named; continue }
+                not.about = topic
+                guard let some = await pick(not, from: all, courses: courses) else { return nil }
+                // leaving out all of them can't be what they want
+                if some.count < all.count || all.count == 1 { out += some }
             }
             let gone = Set(out.map(\.0.id))
             return all.filter { !gone.contains($0.0.id) }

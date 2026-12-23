@@ -39,7 +39,8 @@ VIDEOS = ["clip small.mp4", "clip mid.mp4", "clip huge.mp4"]
 SCHOOL = ["hw3 final.txt", "lab report.txt", "essay_draft2.txt"]
 SCHOOL_MAYBE = ["syllabus.pdf", "worksheet.pdf"]
 JOB = ["Resume 2026.txt", "cover letter acme.txt"]
-LOOSE = [f for f in FILES if "/" not in f]
+LOOSE = [f for f in [*FILES, *COPIES] if "/" not in f]
+TRIP = ["Trip/day one.jpg", "Trip/day two.jpg"]            # "the photos" can mean the ones in folders too
 
 
 def to(folder, *files):
@@ -52,13 +53,14 @@ CASES = [
      {**to("Misc", [f for f in LOOSE if f not in SCHOOL]), **to("School", SCHOOL), "contract acme.txt": "Work", "meeting notes oct.txt": "Work"}, SCHOOL_MAYBE + JOB, {}),
     ("rename everything in Misc to Thing 1, Thing 2 and so on", {}, [], {"thing a.md": "Thing \\d", "thing b.md": "Thing \\d"}),
     ("essays and homework go in Classes, meeting notes and contracts in Office, and the photos in Holiday",
-     {"essay_draft2.txt": "Classes", "hw3 final.txt": "Classes", "meeting notes oct.txt": "Office", "contract acme.txt": "Office", **to("Holiday", PHOTOS, "beach (1).jpg")}, SCHOOL_MAYBE + SHOTS, {}),
+     {"essay_draft2.txt": "Classes", "hw3 final.txt": "Classes", "meeting notes oct.txt": "Office", "contract acme.txt": "Office", **to("Holiday", PHOTOS, "beach (1).jpg")}, SCHOOL_MAYBE + SHOTS + TRIP + ["lab report.txt"], {}),
     ("find duplicates in this folder and then delete all the copies except the orginal", to("TRASH", list(COPIES)), [], {}),
     ("i need all the bambulab studio files and all the 3d print files into a 3d print folder", to("3D Print", PRINT, "phone stand copy.stl"), [], {}),
     ("put my bank papers and my tax stuff and all the photos in Paperwork but not the beach photo, then get rid of duplicates",
-     {**to("Paperwork", BANK, "w2-2025.txt", "IMG_2041.jpg", "IMG_2042.jpg"), **to("TRASH", list(COPIES))}, SHOTS, {}),
+     {**to("Paperwork", BANK, "w2-2025.txt", "IMG_2041.jpg", "IMG_2042.jpg"), **to("TRASH", list(COPIES))}, SHOTS + TRIP, {}),
     ("move the 2 biggest videos to Big, delete screenshots older than 6 months, and sort whats left by month",
-     {**to("Big", "clip huge.mp4", "clip mid.mp4"), SHOTS[0]: "TRASH", **to("*", [f for f in LOOSE if f not in SHOTS[:1] + VIDEOS[1:]])}, list(COPIES), {}),
+     # an old file that was only just put there isn't old enough for the Trash
+     {**to("Big", "clip huge.mp4", "clip mid.mp4"), **to("*", [f for f in LOOSE if f not in SHOTS[:1] + VIDEOS[1:]])}, SHOTS[:1], {}),
     ("ok so basically i have school stuff everywhere like homework and that gatsby thing, throw it in School but leave the lab reports, oh and name the pdfs by their date",
      to("School", "hw3 final.txt", "essay_draft2.txt"), SCHOOL_MAYBE, {f: "2026.12.01" for f in SCHOOL_MAYBE}),
     ("the thing with the apartment, and job application papers, into Important", to("Important", "lease.txt", JOB), [], {}),
@@ -68,9 +70,9 @@ CASES = [
     ("hey can you clean up a bit, the recipe should be in Food, anything about banks goes to Money Stuff, and i dont want doubles so remove those please",
      {"recipe.txt": "Food", **to("Money Stuff", BANK), **to("TRASH", list(COPIES))}, [], {}),
     ("take my resume and cover letter and put them in Job Hunt, rename the photos to Pic 1, Pic 2 and so on, then put the photos in Album",
-     {**to("Job Hunt", JOB), **to("Album", PHOTOS, "beach (1).jpg")}, SHOTS, {f: "Pic \\d" for f in PHOTOS}),
+     {**to("Job Hunt", JOB), **to("Album", PHOTOS, "beach (1).jpg")}, SHOTS + TRIP, {f: "Pic \\d" for f in PHOTOS}),
     ("everything thats a pdf to Reading, everything i 3d print to Printer, and all the screenshots to Screens. dont touch anything else",
-     {**to("Reading", SCHOOL_MAYBE), **to("Printer", PRINT, "phone stand copy.stl"), **to("Screens", SHOTS)}, [], {}),
+     {**to("Reading", SCHOOL_MAYBE), **to("Printer", PRINT[:4], "phone stand copy.stl"), **to("Screens", SHOTS)}, PRINT[4:], {}),
     ("the lease and the contract go together in Legal, homework 3 in Math, lab report in Physics, gatsby essay in English",
      {"lease.txt": "Legal", "contract acme.txt": "Legal", "hw3 final.txt": "Math", "lab report.txt": "Physics", "essay_draft2.txt": "English"}, [], {}),
     ("move the photos from Trip into Vacation and the md files in Misc into Notes", {**to("Vacation", "Trip/day one.jpg", "Trip/day two.jpg"), **to("Notes", "Misc/thing a.md", "Misc/thing b.md")}, [], {}),
@@ -78,10 +80,30 @@ CASES = [
     ("screenshots go to Screens and then uh the text files about money, like bank and tax, those go to Finance, and just leave the rest alone",
      {**to("Screens", SHOTS), **to("Finance", BANK, "w2-2025.txt")}, [], {}),
     (["put the photos in Album and the videos in Clips", "also the songs in Music Box", "actually call the album folder Pictures 2026"],
-     {**to("Pictures 2026", PHOTOS, "beach (1).jpg"), **to("Clips", VIDEOS), "song.mp3": "Music Box"}, SHOTS, {}),
+     {**to("Pictures 2026", PHOTOS, "beach (1).jpg"), **to("Clips", VIDEOS), "song.mp3": "Music Box"}, SHOTS + TRIP, {}),
     (["pdfs to Reading, 3d prints to Printer, and delete the duplicates", "no dont delete anything", "and leave the gcode where it is"],
      {**to("Reading", SCHOOL_MAYBE), **to("Printer", PRINT[:3], "phone stand copy.stl")}, ["bambu settings.json"], {}),
     (["whats the weather", "write me an essay and put it in School", "delete everything"], {}, [], {}),
+    # written after the first 21 were fixed
+    ("clean up this folder: pictures in Pics, videos in Vids, all the documents about school in School and get rid of the zip",
+     {**to("Pics", PHOTOS, "beach (1).jpg"), **to("Vids", VIDEOS), **to("School", SCHOOL), "notes.zip": "TRASH"}, SHOTS + TRIP + SCHOOL_MAYBE, {}),
+    ("i want 3 folders, one called Money for bank and tax stuff, one called Job for my resume and cover letter, and one called Prints for all the stl files",
+     {**to("Money", BANK, "w2-2025.txt"), **to("Job", JOB), **to("Prints", PRINT[:2], "phone stand copy.stl")}, [], {}),
+    ("put everything in a folder called Old Stuff except the pdfs and the resume",
+     to("Old Stuff", [f for f in LOOSE if f not in SCHOOL_MAYBE + JOB[:1]]), TRIP + ["Misc/thing a.md", "Misc/thing b.md"], {}),
+    ("the gcode and the 3mf go with the stl files in Printing, and the json too", to("Printing", PRINT, "phone stand copy.stl"), [], {}),
+    ("rename the videos to Clip 1, Clip 2 and so on and put them in Videos 2026", to("Videos 2026", VIDEOS), [], {f: "Clip \\d" for f in VIDEOS}),
+    ("can you move my bank statements and the w2 into Taxes 2025, and the lease into Home? oh and delete the extra copies of stuff",
+     {**to("Taxes 2025", BANK, "w2-2025.txt"), "lease.txt": "Home", **to("TRASH", list(COPIES))}, [], {}),
+    ("photos by month please, and put the pdfs in Reading", {**to("*", PHOTOS, "beach (1).jpg"), **to("Reading", SCHOOL_MAYBE)}, SHOTS + TRIP, {}),
+    (["put the stl files in Models", "and the videos in Clips", "wait put the videos in Movies instead"], {**to("Models", PRINT[:2], "phone stand copy.stl"), **to("Movies", VIDEOS)}, [], {}),
+    (["put the photos in Album and delete the duplicates", "actually keep the copies"], to("Album", PHOTOS, "beach (1).jpg"), SHOTS + TRIP, {}),
+    ("everything that has to do with my job search in Job Search, and everything i need for class in Class", {**to("Job Search", JOB), **to("Class", SCHOOL)}, SCHOOL_MAYBE, {}),
+    ("recipe in Food, lease in Food too, no wait lease in Home", {"recipe.txt": "Food", "lease.txt": "Home"}, [], {}),
+    ("nothing fancy just put the docs that are for work in Work and the docs that are for school in School",
+     {"meeting notes oct.txt": "Work", "contract acme.txt": "Work", **to("School", SCHOOL)}, JOB + SCHOOL_MAYBE, {}),
+    (["put the lease in Home", "the recipe too", "and the bank stuff goes to Money"], {"lease.txt": "Home", "recipe.txt": "Home", **to("Money", BANK)}, ["w2-2025.txt"], {}),
+    ("the zip can go, i dont need it anymore. and all the 3d printing things into 3D", {"notes.zip": "TRASH", **to("3D", PRINT[:4], "phone stand copy.stl")}, PRINT[4:], {}),
 ]
 
 

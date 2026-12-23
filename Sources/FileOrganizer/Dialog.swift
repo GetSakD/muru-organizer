@@ -233,6 +233,9 @@ final class Dialog {
         if typing, Rx.has("(?i)\\b(?:is (?:it|this|that) safe|(?:will|do|can|could|would) (?:you|it|this) (?:ever )?(?:delete|remove|lose|break|upload|send))\\b", t) { return Answer(say: Self.safe) }
         if Rx.has("(?i)^what (?:did|have) you (?:just )?(?:do|done|move|moved|change|changed|organi[sz]ed?)\\b", t) { return Answer(say: lastCleanup()) }
         if let rule = CustomRules.fromWords(t) { return askRule(rule) }
+        if let a = await spare(said, t, reviewing: reviewing, waiting: waiting) { return a }
+        let several = reviewing ? steps : waiting ?? []
+        if let a = await renameFolder(t, in: several, reviewing: reviewing) { return a }
         if reviewing, let s = await change(t) { return Answer(say: s) }
 
         let r = org.understood(t)
@@ -240,15 +243,14 @@ final class Dialog {
         let isQuestion = Rx.has("(?i)^(?:what|why|how|when|which|who|where|did|is|are|was|were|does|do you)\\b", t)
         // "do the same for Downloads", after something with several parts
         if steps.count > 1, let place = Request.same(t).flatMap({ Request($0).place }) { return await start(steps.map { var r = $0; r.place = place; return r }) }
+        if !isQuestion, let more = await added(said, r, to: several) { (changing, back) = (reviewing, "\u{1}"); return await start(more) }
         // a message with several parts, or with words that aren't clear, is read as a whole by the AI
-        let several = reviewing ? steps : waiting ?? []
-        if !isQuestion, several.count > 1 || open == nil && (r.next != nil || r.cant != nil && (!r.isEmpty || t.split(separator: " ").count > 5) || !Self.isClear(r)) && !(reviewing && r.next == nil) {
+        let unsure = r.next != nil || r.cant != nil && (!r.isEmpty || t.split(separator: " ").count > 5) || !Self.isClear(r) || !Steps.covers(said, split(r))
+        if !isQuestion, several.count > 1 || open == nil && unsure && !(reviewing && r.next == nil) {
             if typing, !org.ai.isReady, org.ai.downloadProgress == nil { await org.ai.ready() }
-            if org.ai.isReady, let a = await read(said, r, reviewing: reviewing, now: several.isEmpty ? reviewing ? steps : nil : several) { return a }
+            if org.ai.isReady, let a = await read(said, r, reviewing: reviewing, now: several.isEmpty ? nil : several) { return a }
         }
-        // "and the photos in Trip" is one more step
-        if reviewing, steps.count == 1, steps[0].into != nil, r.next == nil, let to = r.into, to != steps[0].into, r.kinds != nil || !r.about.isEmpty, Rx.has("(?i)^\\W*(?:and|also|plus|then|oh)\\b", said) { return await start(steps + [r]) }
-        if !isQuestion, several.count > 1, !r.isEmpty, r.action == .organize { return await start(Rx.has("(?i)^\\W*(?:and|also|plus|add|then)\\b", said) ? several + [r] : split(r)) }
+        if !isQuestion, several.count > 1, !r.isEmpty, r.action == .organize { return await start(split(r)) }
         if r.next != nil, !isQuestion { return await start(split(r)) }
         if r.action == .storage && !isQuestion || Rx.has("(?i)^(?:what|which|do i have|are there|is there).*\\b(?:duplicates?|taking up|(?:largest|biggest) files?)\\b", t) {
             return await start(r, .storage)
@@ -270,6 +272,83 @@ final class Dialog {
         if !isQuestion, Rx.has("(?i)\\b(?:\(Request.verbs))\\b", r.text) || r.to != nil || r.newName != nil || !r.notTypes.isEmpty || !r.notAbout.isEmpty { return await start(r) }
         return Answer(say: org.ai.isReady ? "Sorry, I didn't get that. Tell me which files, and where they should go."
             : "My AI is still getting ready, so I only understand simple requests. Try: organize the PDFs in Downloads.")
+    }
+
+    /// "No, don't delete anything": that's done at once, and never asked about.
+    private func spare(_ said: String, _ t: String, reviewing: Bool, waiting: [Request]?) async -> Answer? {
+        let no = "(?i)(?:^|[\\s,;.])(?:(?:no|but|and|please|actually|wait|oh)\\b[ ,]*)*\\b(?:don'?t|do not|never|not|without|stop|no)\\s+(?:\\w+\\s+){0,2}?(?:delet\\w*|trash\\w*|remov\\w*|toss\\w*|throw\\w*(?: away| out)?|bin|eras\\w*|get(?:ting)? rid of)\\b\\s*([^,;.]*?)(?=$|[,;.]|\\s+(?:and|but|then)\\b)"
+        let copies = "(?i)\\b(?:keep|leave)\\s+(?:all\\s+|both\\s+)?(?:of\\s+)?(?:the\\s+|my\\s+)?(?:extra\\s+)?(?:cop(?:y|ies)|\(Request.doubles))\\b()"
+        let ns = said.replacingOccurrences(of: "’", with: "'") as NSString
+        guard reviewing && !org.trash.isEmpty || waiting?.contains(where: { $0.action == .storage }) == true,
+              let m = [no, copies].lazy.compactMap({ Rx.re($0).firstMatch(in: ns as String, range: NSRange(location: 0, length: ns.length)) }).first else { return nil }
+        let what = ns.substring(with: m.range(at: 1)), rest = Self.plain(ns.replacingCharacters(in: m.range, with: " "))
+        // "don't delete the beach one" is about that one. Anything it can't place means all of them
+        let words = Rx.all("[\\p{L}\\p{N}]{3,}", in: what.lowercased()).filter { !["the", "any", "anything", "them", "those", "these", "that", "this", "all", "copies", "copy", "duplicates", "files", "file", "stuff", "things", "one", "ones", "yet", "please", "everything"].contains($0) && !Rx.fullMatch("(?i)(?:\(Request.doubles))", $0) }
+        let some = words.isEmpty ? [] : org.trash.all.filter { f in org.trashTicked.contains(f.id) && words.contains { f.url.lastPathComponent.lowercased().contains($0) } }
+        var say = ""
+        if reviewing, !some.isEmpty {
+            org.trashTicked.subtract(some.map(\.id))
+            say = "Okay, \(Self.list(some.map(\.url.lastPathComponent))) \(some.count == 1 ? "stays" : "stay")."
+        } else {
+            say = "Okay, nothing goes to the Trash."
+        }
+        let left = (waiting ?? steps).filter { $0.action != .storage }
+        if some.isEmpty {
+            guard !left.isEmpty else { org.reset(); return Answer(say: say + (waiting == nil ? " So there's nothing left to do." : " What should I do instead?")) }
+            // the copies can go where the others go now, so the plan is made again
+            (changing, back) = (reviewing, "\u{1}")
+            await tell(say)
+            let a = await start(left)
+            guard case .review = org.phase, rest.split(separator: " ").count > 1 else { return a }
+        }
+        // "no, don't delete anything, and leave the essay"
+        if rest.split(separator: " ").count > 1 {
+            let a = await other(rest, rest, reviewing: true)
+            return some.isEmpty ? a : Answer(say: say + " " + a.say, over: a.over)
+        }
+        if org.plan.contains(where: \.include) || !org.trashTicked.isEmpty { return Answer(say: ask(say + " " + summary())) }
+        org.reset()
+        return Answer(say: say + " So there's nothing left to do.")
+    }
+
+    /// "Call the album folder Pictures 2026", when that folder is in the plan.
+    private func renameFolder(_ t: String, in all: [Request], reviewing: Bool) async -> Answer? {
+        for (i, r) in all.enumerated() {
+            guard let into = r.into else { continue }
+            let old = "(?:the |my |that )?(?:folder )?[\"“']?" + NSRegularExpression.escapedPattern(for: into) + "[\"”']?(?: folder| one)?"
+            guard let g = Rx.groups("(?i)^(?:(?:no|wait|oh|actually|and|but|please|can you)\\b[ ,]*)*(?:(?:call|name|rename|make|change)\\s+\(old)\\s+(?:(?:in)?to |as )?|\(old)\\s+(?:should|must|has to) be (?:called |named )?)[\"“']?([^,;\"”]+?)[\"”']?(?: instead)?$", in: t) else { continue }
+            let name = Rules.cleanName(g[1], maxLength: 60)
+            guard !name.isEmpty, !Rx.has("(?i)^(?:in|on|by|with|and)\\b", name) else { continue }
+            var new = all
+            for j in new.indices where new[j].into.map(Planner.normalize) == Planner.normalize(into) { new[j].send(to: name) }
+            new[i].send(to: name)
+            (changing, back) = (reviewing, "\u{1}")
+            return await start(new)
+        }
+        return nil
+    }
+
+    /// "Also the songs in Music Box" is one more step of the plan, and nothing in it changes. nil if it isn't that.
+    private func added(_ said: String, _ r: Request, to all: [Request]) async -> [Request]? {
+        guard !all.isEmpty, !Rx.has("(?i)^\\W*(?:no|nope|not|instead|actually|wait)\\b|\\binstead\\b", said) else { return nil }
+        let also = Rx.has("(?i)^\\W*(?:(?:oh|ok|okay)\\b[ ,]*)*(?:and|also|plus|then|add|oh)\\b", said)
+        func whole(_ s: Request) -> Bool { s.into != nil || s.to != nil || s.naming != nil || s.byDate != nil || s.action == .storage }
+        var new = split(r)
+        if !new.allSatisfy({ whole($0) && Self.isClear($0) && $0.cant == nil }) || !Steps.covers(said, new) {
+            guard new.allSatisfy(whole) || also && Rx.has("(?i)\\b(?:in|into|to|goes?|called|named|by)\\b", said), org.ai.isReady, let s = await steps(from: said, now: nil), s.missed.isEmpty, !s.all.isEmpty, s.all.allSatisfy(whole) else { return nil }
+            new = s.all
+        }
+        // the same files again, to another place, is a change and not one more
+        let again = new.contains { n in all.contains { o in
+            n.action != .storage && o.action != .storage && n.naming == nil && !o.rest && !n.rest
+                && (n.isEverything || o.isEverything || !n.types.isDisjoint(with: o.types) || !n.exts.isDisjoint(with: o.exts) || !Set(n.about.components(separatedBy: " or ")).subtracting([""]).isDisjoint(with: o.about.components(separatedBy: " or ")))
+        } }
+        if again || !also && new.contains(where: { n in all.contains { $0.into != nil && $0.into.map(Planner.normalize) == n.into.map(Planner.normalize) } }) { return nil }
+        // it looks where the others look
+        if let p = all[0].place { for i in new.indices where new[i].place == nil { new[i].place = p } }
+        var s = Steps(all)
+        s.add(new)
+        return s.all
     }
 
     /// The parts of a message, found without the AI.
@@ -647,27 +726,35 @@ final class Dialog {
 
     // MARK: the AI, for everything else
 
-    /// The AI reads the whole message and says all of its steps. nil if it can't be asked, or if the words themselves say it better.
-    private func read(_ said: String, _ rules: Request, reviewing: Bool, now: [Request]?) async -> Answer? {
+    /// What the AI makes of a whole message. If it left something out, it's asked for that part.
+    private func steps(from said: String, now: [Request]?) async -> Steps? {
         let here = org.place
         let folders = ((try? FileManager.default.contentsOfDirectory(at: here.url, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? [])
             .filter { Inventory.isDir($0) && !Inventory.isBundle($0) }.map(\.lastPathComponent).sorted()
         let before = lines.dropLast(), earlier = before.filter(\.mine).suffix(6).map(\.text).joined(separator: " ")
         let talk = before.suffix(6).map { ($0.mine ? "They: " : "You: ") + String($0.text.prefix(300)).replacingOccurrences(of: "\n", with: " ") }.joined(separator: " / ")
-        var best: Steps?
-        for _ in 0..<2 {
-            let prompt = Steps.prompt(said, folder: here.name, folders: Array(folders.prefix(25)), talk: talk, now: now.map(Steps.state), missed: best?.missed ?? [])
+        func ask(have: String = "", missed: [String] = []) async -> Steps? {
+            let prompt = Steps.prompt(said, folder: here.name, folders: Array(folders.prefix(25)), talk: talk, now: now.map(Steps.state), have: have, missed: missed)
             guard let out = try? await org.ai.ask(prompt, images: [], instructions: Steps.instructions, maxTokens: 500) else { return nil }
             ScanLog.raw("read: " + out)
-            guard let s = Steps(out, said: said, earlier: earlier, folder: here.name, folders: folders) else { continue }
-            if best == nil || s.missed.count < best!.missed.count && !s.all.isEmpty { best = s }
-            if best!.missed.isEmpty { break }
+            return Steps(out, said: said, earlier: earlier, folder: here.name, folders: folders)
         }
+        guard var s = await ask() else { return nil }
+        if !s.missed.isEmpty, let more = await ask(have: Steps.state(s.all), missed: s.missed) {
+            s.add(more.all)
+            s.missed = Steps.missed(said, in: Steps.state(s.all), s.all)
+        }
+        return s
+    }
+
+    /// The AI reads the whole message and says all of its steps. nil if it can't be asked, or if the words themselves say it better.
+    private func read(_ said: String, _ rules: Request, reviewing: Bool, now: [Request]?) async -> Answer? {
+        let best = await steps(from: said, now: now)
         let clear = split(rules)
         guard let best else { return nil }
         // the words say everything, and the AI left something out
         let nothing = best.all.isEmpty && !best.undo && best.skip.isEmpty
-        if now == nil, nothing || !best.missed.isEmpty, clear.allSatisfy({ Self.isClear($0) && (nothing || $0.cant == nil) }), !rules.isEmpty || rules.action == .storage { return await start(clear) }
+        if now == nil, nothing || !best.missed.isEmpty, clear.allSatisfy({ Self.isClear($0) && (nothing || $0.cant == nil) }), !rules.isEmpty || rules.cant != nil || rules.action == .storage { return await start(clear) }
         if best.undo, best.all.isEmpty { return Answer(say: askUndo()) }
         if !best.skip.isEmpty, best.all.isEmpty { let what = best.skip.joined(separator: " and "); return Answer(say: skip(await find(what), what)) }
         guard !best.all.isEmpty else {
@@ -676,8 +763,8 @@ final class Dialog {
             // it asks something, or it isn't about files: anything else it says isn't its job
             return Answer(say: best.say.contains("?") && !Rx.has("(?i)only organi[sz]e", best.say) || best.say.hasPrefix("I haven't") ? best.say : Understood.onlyFiles)
         }
-        changing = reviewing && now != nil
-        var all = best.all
+        (changing, back) = (reviewing && now != nil, "\u{1}")
+        var all = now.map { Steps.kept($0, best.all, said) } ?? best.all
         if !best.missed.isEmpty {
             var no = Request("")
             no.cant = "I didn't get this part: \(Self.list(best.missed.map { "“\($0)”" }))."

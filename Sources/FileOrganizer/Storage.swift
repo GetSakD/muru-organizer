@@ -90,8 +90,9 @@ enum StorageScan {
 
         var report = StorageReport(skippedSmall: asked != nil && smallest > 1)
         if let asked, asked.filters {
+            let here = Request.spellings(root)
             files = files.filter { f in
-                asked.fits(OrgUnit(url: f.url, kind: .file)) && (!asked.looseOnly || f.url.deletingLastPathComponent().path == root.path)
+                asked.fits(OrgUnit(url: f.url, kind: .file)) && (!asked.looseOnly || here.contains(f.url.deletingLastPathComponent().path))
             }
             // what belongs to a project or an app's data isn't clutter
             if what != [.large] { files.removeAll { $0.inside != nil } }

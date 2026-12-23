@@ -46,7 +46,7 @@ enum Snapshot {
     private static func screens(_ talk: Talk, _ org: Organizer, _ folder: URL) async {
         let sample = folder.appendingPathComponent("Sample")
         try? FileManager.default.createDirectory(at: sample, withIntermediateDirectories: true)
-        for n in ["bracket v2.stl", "hinge_final.stl", "phone stand.stl", "Water Bill.pdf", "IMG_2041.jpg", "IMG_2042.jpg", "notes.txt"] {
+        for n in ["bracket v2.stl", "hinge_final.stl", "phone stand.stl", "Water Bill.pdf", "IMG_2041.jpg", "IMG_2042.jpg", "notes.txt", "old song.mp3"] {
             let f = sample.appendingPathComponent(n)
             try? Data(n.utf8).write(to: f)
             try? FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-3 * 86_400)], ofItemAtPath: f.path)
@@ -63,9 +63,10 @@ enum Snapshot {
         org.reset()
         talk.demo(.off, [])
         await org.scan([(sample, Request("put the 3d print files in a folder called Prints and keep the names")), (sample, Request("delete the mp3 files")), (sample, Request("put everything else in a folder called Misc and keep the names"))], in: sample)
-        talk.demo(.off, ["put the 3d print files in Prints, delete the mp3 files and put everything else in Misc", "3 files go to Prints. Should I go ahead?"])
+        talk.demo(.off, ["put the 3d print files in Prints, delete the mp3 files and put everything else in Misc", "4 files go to Misc and 3 to Prints. 1 file goes to the Trash: old song.mp3. Should I go ahead?"])
         await take("6 several steps", folder)
         org.reset()
+        talk.demo(.off, [])
         org.find(Request("find the stl files in \(sample.path)"))
         await org.lookupDone()
         await take("7 found", folder)

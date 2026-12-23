@@ -40,6 +40,7 @@ struct Request {
     var newName: String?                    // the name it should get: "rename IMG_2041.jpg to Beach Day"
     var into: String?                       // the folder it should go in
     var to: String?                         // the other place the files should move to, like Documents
+    var takenOut = false                    // "from Trip into Vacation": the new folder is next to Trip, not in it
     var whole: String?                      // a folder that moves in one piece: "move my Robotics folder to Documents"
     var loose: Bool?                        // right in that place, not in folders by type. nil: whatever fits the place
     var together = false                    // all in one folder
@@ -57,6 +58,8 @@ struct Request {
     var count: Int?                         // only this many: "the 5 newest PDFs"
     var oldest = false                      // the oldest ones instead of the newest
     var bySize = false                      // the biggest ones, or the smallest with `oldest`
+    struct Top { var n: Int, bySize: Bool, oldest: Bool }
+    var notTop: Top?                        // "all my videos but the biggest one"
     var flat = false                        // no categories inside the folders
     var notInName = ""                      // files without this in their name
     var naming: Naming?                     // an exact way to name them
@@ -146,7 +149,7 @@ struct Request {
 
     /// "STL files", "PDFs and Photos". nil if it can be any kind.
     var kinds: String? { Self.name(exts, types, apps) }
-    private static func name(_ exts: Set<String>, _ types: Set<String>, _ apps: Set<String> = []) -> String? {
+    static func name(_ exts: Set<String>, _ types: Set<String>, _ apps: Set<String> = []) -> String? {
         var left = exts, all = apps.sorted().map { $0 + " files" }
         for (_, name, group) in programs where !group.isEmpty && left.isSuperset(of: group) { all.append(name); left.subtract(group) }
         left = left.filter { e in !same.contains { $0.contains(e) && $0[0] != e && exts.contains($0[0]) } }       // jpg stands for jpeg too
@@ -187,6 +190,7 @@ struct Request {
         if let to { s += ", moved to \(Self.placeName(to))" }
         if !datesText.isEmpty { s += ", \(datesText)" }
         if let count { s += ", only the \(count == 1 ? "" : "\(count) ")\(bySize ? oldest ? "smallest" : "biggest" : oldest ? "oldest" : "newest")\(count == 1 ? " one" : "")" }
+        if let notTop { s += ", but not the \(notTop.n == 1 ? "" : "\(notTop.n) ")\(Self.rank(notTop))\(notTop.n == 1 ? " one" : " ones")" }
         if notDates != nil { s += ", except what is \(notDatesText)" }
         if looseOnly && !rest { s += ", without the folders in it" }
         if stay { s += ", " + (naming?.text ?? "only better names") }
@@ -196,6 +200,8 @@ struct Request {
         if let naming { s += stay ? "" : ", " + naming.text } else if keepNames { s += ", keeping their names" } else if rename && to != nil { s += ", with better names" }
         return s
     }
+
+    static func rank(_ t: Top) -> String { t.bySize ? (t.oldest ? "smallest" : "biggest") : (t.oldest ? "oldest" : "newest") }
 
     static func size(_ n: Int64) -> String { n >= 1_000_000_000 && n % 100_000_000 == 0 ? "\(n % 1_000_000_000 == 0 ? "\(n / 1_000_000_000)" : String(format: "%.1f", Double(n) / 1e9)) GB" : n >= 1_000_000 ? "\(n / 1_000_000) MB" : "\(n / 1000) KB" }
 
@@ -327,7 +333,7 @@ struct Request {
     /// Words that say nothing about which files are meant.
     static let filler: Set<String> = Set("""
         a an the my me i im i'm all any every each everything anything of in on at from to into inside within under for and or with by that this these those
-        there here it its is are was were be been have has had do does did can could would will you your u please pls hey hi ok okay so just only
+        thats that's there here it its is are was were be been have has had do does did can could would will you your u please pls hey hi ok okay so just only
         go ahead want wanna need like lets let's get got make sure organize organise orangize organized organizing sort sorted sorting tidy clean cleanup
         cleaning up out put move file files folder folders stuff things thing items item new old recent some which what where when then now also them
         hello contents content separately other others more many lot lots thanks thank find gather collect combine show nevermind mind never leave rest
@@ -338,6 +344,12 @@ struct Request {
     private static let months = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"]
 
     init(_ typed: String, now: Date = Date()) {
+        // "…, rename the photos to Pic 1, Pic 2 and so on, then put them in Album": the names end there, and the rest is another part
+        if let (names, others) = Self.numbered(typed) {
+            self = Request(names, now: now)
+            (part, next) = (names, others)
+            return
+        }
         text = CustomRules.tidy(typed)
         var t = " " + text.replacingOccurrences(of: "’", with: "'") + " "
 
@@ -585,9 +597,12 @@ struct Request {
         let before = "(?:[,;.\\s]|\\b(?:and|but|then|so)\\b)*"
         if take(before + "\\bnothing else\\b(?: at all)?") != nil { onlyThat = true }
         while take(before + "\\b(?:leave|keep|ignore|skip|(?:don't|dont|do not) (?:touch|move|change))\\s+(?:(?:all\\s+)?(?:of\\s+)?the\\s+(?:rest|others?)|\\w*thing\\s+else|all\\s+else|(?:all|any)\\s+others?)(?:\\s+(?:files?|folders?|stuff|things))?(?:\\s+(?:untouched|alone|unchanged|as (?:it|they) (?:is|are)|as is|the same|where (?:it is|they are)|in place|out))?") != nil {}
-        if take("\\b(?:everything else|all else|(?:(?:all|everything) )?(?:of )?the rest(?: of (?:it|them|the files|my files))?|(?:all )?the others?(?: files| ones)?|(?:everything |all )?(?:that'?s|that is|what'?s|what is|whatever is|whatever's|whats|thats) (?:left|over)(?: over)?)\\b") != nil {
+        let theRest = "\\b(?:everything else|all else|(?:(?:all|everything) )?(?:of )?the rest(?: of (?:it|them|the files|my files))?|(?:all )?the others?(?: files| ones)?|(?:everything |all )?(?:that'?s|that is|what'?s|what is|whatever is|whatever's|whats|thats) (?:left|over)(?: over)?)\\b"
+        if let at = Rx.re("(?i)" + theRest).firstMatch(in: t, range: NSRange(location: 0, length: (t as NSString).length)) {
             // "leave the zips and organize the rest": that's everything except the zips
-            if !Rx.has("(?i)\\b(?:leave|keep|ignore|skip|except|without|but not|(?:don't|dont|do not) (?:touch|move|change|open))\\b", t) { (rest, looseOnly) = (true, true) }
+            let first = (t as NSString).substring(to: at.range.location)
+            _ = take(theRest)
+            if !Rx.has("(?i)\\b(?:leave|keep|ignore|skip|except|without|but not|(?:don't|dont|do not) (?:touch|move|change|open))\\b", first) { (rest, looseOnly) = (true, true) }
             t = " all files " + t
         }
         if take(before + "\\b(?:(?:don't|dont|do not|without) (?:renam\\w+(?: (?:them|it|any(?:thing)?))?|chang\\w+ (?:the |their |any )?(?:file ?)?names?)|keep(?:ing)? (?:the |their )?(?:\\w+ )?(?:file ?)?names?)(?: the same| as they are)?\\b(?:\\s+(?:of|for)\\s+(?:the |my |all )*\\w+)?") != nil { keepNames = true }
@@ -1032,19 +1047,33 @@ struct Request {
 
     /// The items that fit, before the AI has a look.
     func pick(from units: [OrgUnit], in folder: URL) -> [OrgUnit] {
-        let all = units.filter { fits($0) && (!looseOnly || !$0.isFolder && $0.url.deletingLastPathComponent().path == folder.path) }
+        let here = Self.spellings(folder)
+        var all = units.filter { fits($0) && (!looseOnly || !$0.isFolder && here.contains($0.url.deletingLastPathComponent().path)) }
+        if let notTop, all.count > notTop.n {
+            let out = Set(Self.ranked(all, notTop).prefix(notTop.n).map(\.id))
+            all.removeAll { out.contains($0.id) }
+        }
         if !fileNames.isEmpty {
             let exact = all.filter { [$0.url.lastPathComponent, $0.url.deletingPathExtension().lastPathComponent].contains { n in fileNames.contains { $0.caseInsensitiveCompare(n) == .orderedSame } } }
             return exact.isEmpty || fileNames.count > 1 ? all : exact
         }
         guard let count, all.count > count, !needsPick else { return all }
-        if bySize {
+        return Array(Self.ranked(all, Top(n: count, bySize: bySize, oldest: oldest)).prefix(count))
+    }
+
+    /// The biggest, newest and so on first.
+    private static func ranked(_ all: [OrgUnit], _ by: Top) -> [OrgUnit] {
+        if by.bySize {
             func size(_ u: OrgUnit) -> Int { u.isFolder ? 0 : (try? URL(fileURLWithPath: u.url.path).resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0 }
-            let sized = zip(all, all.map(size)).filter { !$0.0.isFolder }.sorted { oldest ? $0.1 < $1.1 : $0.1 > $1.1 }
-            return sized.prefix(count).map(\.0)
+            return zip(all, all.map(size)).filter { !$0.0.isFolder }.sorted { by.oldest ? $0.1 < $1.1 : $0.1 > $1.1 }.map(\.0)
         }
-        let dated = zip(all, all.parallel { Rules.fileDate($0.url) }).sorted { oldest ? $0.1 < $1.1 : $0.1 > $1.1 }
-        return dated.prefix(count).map(\.0)
+        return zip(all, all.parallel { Rules.fileDate($0.url) }).sorted { by.oldest ? $0.1 < $1.1 : $0.1 > $1.1 }.map(\.0)
+    }
+
+    /// One folder can have two paths: /var is a link to /private/var.
+    static func spellings(_ folder: URL) -> Set<String> {
+        let real = folder.resolvingSymlinksInPath().path
+        return [folder.path, real, "/private" + real]
     }
 
     /// True if the type and date fit. The AI isn't needed for this.
@@ -1136,7 +1165,10 @@ struct Request {
         var r = Inventory.scan(folder, openFolders: openFolders, redo: redo, quiet: Self.quiet)
         r.units = pick(from: r.units, in: folder)
         // what is already there doesn't move
-        if let to, to.hasPrefix("/") { r.units.removeAll { $0.url.path.hasPrefix(to + "/") } }
+        if let to, to.hasPrefix("/") {
+            let there = folder.path.hasPrefix(to + "/") ? to + "/" + (into ?? "") + "/" : to + "/"
+            r.units.removeAll { $0.url.path.hasPrefix(there) && !(into == nil && folder.path.hasPrefix(to + "/")) }
+        }
         return r
     }
 
@@ -1163,6 +1195,19 @@ struct Request {
     private static func full(_ path: String) -> String { path.hasPrefix("~") ? Rules.home.path + path.dropFirst() : path }
 
     static let pickSize = 40
+
+    private static func numbered(_ typed: String) -> (String, String)? {
+        let names = "(?i)\\b(?:rename|name|call|number)\\s+(?:(?!\\b(?:put|move|rename|name|call)\\b)[^,;])*?\\s(?:to|as|like|with|into)\\s+[\"“]?([^,;\"”]*?[^,;\"”\\d\\s-])[ -]*0*1[\"”]?\\s*(?:,|\\band\\b)[\\s,]*(?:and\\s+)?[\"“]?\\1[ -]*0*2\\b[\"”]?(?:[\\s,]*(?:(?:and\\s+)?[\"“]?\\1[ -]*0*\\d+\\b[\"”]?|and so (?:on|forth)|etc\\b\\.?|\\.\\.+|…))*"
+        let ns = typed as NSString
+        guard let m = Rx.re(names).firstMatch(in: typed, range: NSRange(location: 0, length: ns.length)) else { return nil }
+        let edge = CharacterSet(charactersIn: " ,;.\n")
+        let before = Rx.replace("(?i)(?:[\\s,]*\\b(?:and|then|also|oh)\\b)+\\s*$", in: ns.substring(to: m.range.location), with: "").trimmingCharacters(in: edge)
+        let after = Rx.replace("(?i)^(?:\\s*\\b(?:and|then|also|oh)\\b[\\s,]*)+", in: ns.substring(from: m.range.location + m.range.length).trimmingCharacters(in: edge), with: "")
+        guard Request.hasVerb(before) || Request.hasVerb(after) else { return nil }
+        return (ns.substring(with: m.range), [before, after].filter { !$0.isEmpty }.joined(separator: ", then "))
+    }
+
+    private static func hasVerb(_ s: String) -> Bool { Rx.has("(?i)\\b(?:\(verbs)|goes?|name|call)\\b", s) }
 
     /// Asks which files the request means, from what the app already knows about them.
     func pickPrompt(_ lines: [String]) -> String {
