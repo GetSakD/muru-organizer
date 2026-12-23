@@ -1209,22 +1209,53 @@ struct Request {
 
     private static func hasVerb(_ s: String) -> Bool { Rx.has("(?i)\\b(?:\(verbs)|goes?|name|call)\\b", s) }
 
-    /// Asks which files the request means, from what the app already knows about them.
-    func pickPrompt(_ lines: [String]) -> String {
-        """
-        A person said: "\(text)"
-        Which of these items do they mean? Their folder, file type and dates were already checked, so only judge what each item is about: \(about)
-        Each line is: number. what it is | category | first name | words from inside
+    /// Asks which files the request means, from what the app already knows about them. The AI is good with names and bad with numbers,
+    /// so it answers with names. The list comes first and stays the same for every topic, so it's only read once.
+    func pickPrompt(_ names: [String], _ lines: [String]) -> (list: String, question: String) {
+        ("""
+        Files on a computer. Each line is: what it is | category | first name | words from inside
 
-        \(lines.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n"))
-
-        Reply with ONLY a JSON array of the numbers that match, for example [2, 5]. If none match, reply [].
-        """
+        \(zip(names, lines).map { "- " + ([$0] + $1.components(separatedBy: " | ").dropFirst()).joined(separator: " | ") }.joined(separator: "\n"))
+        """, """
+        A person said: "the files about \(about)". Which of these files do they mean? Only the ones that really are about that.
+        Reply with ONLY a JSON array of what they are, copied from the start of their lines. If there are none, reply [].
+        """)
     }
 
-    /// nil if the answer can't be read.
+    /// Numbers in an answer. nil if it can't be read.
     static func parsePick(_ s: String, count: Int) -> Set<Int>? {
         guard let g = Rx.groups("\\[([\\d\\s,\"]*)\\]", in: s) else { return nil }
         return Set(Rx.all("\\d+", in: g[1]).compactMap { Int($0) }.filter { (1...count).contains($0) }.map { $0 - 1 })
+    }
+
+    /// What a line of the list starts with. Files with the same title get their first name added, so every one is different.
+    static func pickNames(_ lines: [String]) -> [String] {
+        let parts = lines.map { $0.components(separatedBy: " | ") }
+        let count = Dictionary(parts.map { ($0[0].lowercased(), 1) }, uniquingKeysWith: +)
+        return parts.map { p in count[p[0].lowercased()]! > 1 && p.count > 2 ? "\(p[0]) (\(p[2]))" : p[0] }.map { $0.replacingOccurrences(of: "\"", with: "'") }
+    }
+
+    /// nil if the answer can't be read.
+    static func parsePick(_ s: String, names: [String]) -> Set<Int>? {
+        guard let a = s.firstIndex(of: "["), let g = Rx.groups("(?s)^\\[(.*?)(?:\\]\\W*$|$)", in: String(s[a...])) else { return nil }
+        let low = names.map { Planner.normalize($0) }
+        var hits: Set<Int> = []
+        for said in Rx.all("\"[^\"]+\"", in: g[1]) {
+            let whole = said.trimmingCharacters(in: CharacterSet(charactersIn: "\"- ")), n = Planner.normalize(whole.components(separatedBy: " | ")[0])
+            if let i = low.firstIndex(of: n) { hits.insert(i) } else if n.count > 5 { hits.formUnion(low.indices.filter { low[$0].hasPrefix(n) || n.hasPrefix(low[$0]) && low[$0].count > 5 }) }
+        }
+        return hits
+    }
+
+    /// Files that have the topic in their title or name, so nobody has to guess about them.
+    static func named(_ topic: String, in lines: [String]) -> Set<Int> {
+        func stem(_ w: String) -> String { w.count < 4 ? w : w.hasSuffix("ies") ? w.dropLast(3) + "y" : Rx.has("(?:x|s|z|ch|sh)es$", w) ? String(w.dropLast(2)) : w.hasSuffix("s") && !w.hasSuffix("ss") ? String(w.dropLast()) : w }
+        func words(_ s: String) -> Set<String> { Set(Rx.all("[\\p{L}\\p{N}]+", in: s.lowercased()).map(stem)) }
+        let want = words(topic).subtracting(filler.union(["paper", "document", "photo", "picture", "about"]))
+        guard !want.isEmpty else { return [] }
+        return Set(lines.indices.filter { i in
+            let p = lines[i].components(separatedBy: " | ")
+            return want.isSubset(of: words(p[0] + " " + (p.count > 2 ? p[2] : "")))
+        })
     }
 }

@@ -792,16 +792,20 @@ final class Organizer: ObservableObject {
         var out: [Int] = []
         for start in stride(from: 0, to: all.count, by: Request.pickSize) {
             let lines = Array(all[start..<min(start + Request.pickSize, all.count)])
-            Prompt.lastBatchSize = 4           // room for the longest list of numbers
             var hits: Set<Int>?
-            for _ in 0..<2 where hits == nil && !Task.isCancelled {
-                if let s = try? await ai.ask(r.pickPrompt(lines), images: []) { ScanLog.raw(s); hits = Request.parsePick(s, count: lines.count) }
-            }
+            for _ in 0..<2 where hits == nil && !Task.isCancelled { hits = await which(r, lines) }
             guard var hits, !Task.isCancelled else { return nil }
             if hits.count == lines.count && hits.count > 1 { hits = await doubted(r, lines) }
-            out += lines.indices.filter(hits.contains).map { $0 + start }
+            out += lines.indices.filter(hits.union(Request.named(r.about, in: lines)).contains).map { $0 + start }
         }
         return out
+    }
+
+    private func which(_ r: Request, _ lines: [String]) async -> Set<Int>? {
+        let names = Request.pickNames(lines), ask = r.pickPrompt(names, lines)
+        guard let s = try? await ai.ask(ask.question, images: [], instructions: ask.list, maxTokens: 60 + 16 * lines.count) else { return nil }
+        ScanLog.raw("\(r.about): \(s)")
+        return Request.parsePick(s, names: names)
     }
 
     /// The AI picks every file when it can't find the ones that were meant. So it's asked again with two empty pages in between,
@@ -809,10 +813,7 @@ final class Organizer: ObservableObject {
     private func doubted(_ r: Request, _ lines: [String]) async -> Set<Int> {
         let half = lines.count / 2, blank = ["Blank Page | Documents | page one.txt | ", "Empty Page | Documents | page two.txt | "]
         let mixed = [blank[0]] + lines[..<half] + [blank[1]] + lines[half...]
-        if let s = try? await ai.ask(r.pickPrompt(mixed), images: []), let hits = Request.parsePick(s, count: mixed.count) {
-            ScanLog.raw("asked again: " + s)
-            if !hits.contains(0) && !hits.contains(half + 1) { return Set(hits.map { $0 <= half ? $0 - 1 : $0 - 2 }) }
-        }
+        if let hits = await which(r, mixed), !hits.contains(0) && !hits.contains(half + 1) { return Set(hits.map { $0 <= half ? $0 - 1 : $0 - 2 }) }
         let words = Rx.all("[\\p{L}\\p{N}]{4,}", in: r.about.lowercased()).map { $0.count > 4 && $0.hasSuffix("s") ? String($0.dropLast()) : $0 }
         return Set(lines.indices.filter { i in !words.isEmpty && words.contains { lines[i].lowercased().contains($0) } })
     }

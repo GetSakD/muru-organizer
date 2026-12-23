@@ -101,13 +101,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             hits = [int(n) for n, line in re.findall(r"^(\d+)\. (.+)$", prompt, re.M) if any(w in line.lower() for w in words)]
             self.send({"response": str(hits)})
             return
-        if "Which of these items" in prompt:
-            about = re.search(r"is about: (.+)", prompt).group(1).lower().split()
+        if "Which of these files do they mean" in prompt:
+            about = re.search(r'"the files about (.+?)"', prompt).group(1).lower().split()
             groups = " ".join(about).split(" or ")
-            hits = [int(n) for n, line in re.findall(r"^(\d+)\. (.+)$", prompt, re.M) if any(all(w.rstrip("s") in line.lower() for w in g.split()) for g in groups)]
+            lines = re.findall(r"^- (.+)$", prompt, re.M)
+            hits = [line.split(" | ")[0] for line in lines if any(all(w.rstrip("s") in line.lower() for w in g.split()) for g in groups)]
             if "scuba" in about:                        # the real AI picks every file when it finds none
-                hits = [int(n) for n in re.findall(r"^(\d+)\. ", prompt, re.M)]
-            self.send({"response": f"Sure! {hits}"})
+                hits = [line.split(" | ")[0] for line in lines]
+            self.send({"response": f"Sure! {json.dumps(hits)}"})
             return
         if "\nFiles:\n" in prompt:                    # only names: nothing was opened
             names = re.findall(r"^(\d+)\. (.+?) \(from the folder", prompt.partition("\nFiles:\n")[2], re.M)
