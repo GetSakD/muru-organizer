@@ -58,8 +58,9 @@ final class AIEngine: ObservableObject {
     var ollamaOnly: String?
 
     /// A folder with what the small Qwen learned from sorting files: only the trained part (`adapter_config.json` and
-    /// `adapters.safetensors`) or a whole trained model. Only for trying it out.
+    /// `adapters.safetensors`) or a whole trained model. It comes with the app; the setting is for trying another one.
     private var lessons = UserDefaults.standard.string(forKey: "trainedAdapter").map { URL(fileURLWithPath: $0, isDirectory: true) }
+        ?? Bundle.main.url(forResource: "Trained", withExtension: nil)
 
     /// The command line tool uses this one, always with the small Qwen it was trained on.
     func use(trained folder: URL) {

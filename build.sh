@@ -20,6 +20,8 @@ metallib="$(find "$products" -maxdepth 5 -name '*.metallib' | head -1)"
 [ -n "$metallib" ] || { echo "no GPU kernels were built"; exit 1; }
 cp "$metallib" "$APP/Contents/MacOS/mlx.metallib"
 cp "$metallib" "$APP/Contents/Resources/default.metallib"
+# what the small Qwen learned from sorting files
+[ -d Trained ] && cp -R Trained "$APP/Contents/Resources/"
 for s in 16 32 128 256 512; do
   sips -z $s $s icon.png --out ".build/AppIcon.iconset/icon_${s}x${s}.png" >/dev/null
   sips -z $((s*2)) $((s*2)) icon.png --out ".build/AppIcon.iconset/icon_${s}x${s}@2x.png" >/dev/null
