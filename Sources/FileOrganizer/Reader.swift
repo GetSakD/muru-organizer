@@ -114,8 +114,8 @@ enum Reader {
     }
 
     static func pdfImage(_ url: URL) -> CGImage? {
-        guard let page = PDFDocument(url: url)?.page(at: 0) else { return nil }
-        let img = page.thumbnail(of: NSSize(width: 1000, height: 1300), for: .mediaBox)
+        guard let doc = PDFDocument(url: url), let page = doc.page(at: 0) else { return nil }
+        let img = withExtendedLifetime(doc) { page.thumbnail(of: NSSize(width: 1000, height: 1300), for: .mediaBox) }     // a page can't be drawn without its document
         return img.cgImage(forProposedRect: nil, context: nil, hints: nil)
     }
 

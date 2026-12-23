@@ -1,7 +1,8 @@
 import SwiftUI
 import AppKit
 
-/// A check for layout mistakes: opens the window without the AI, goes through its screens with made-up files, and saves a picture of each.
+/// A check for layout mistakes: goes through the screens with made-up files and saves a picture of each, light and dark.
+/// It uses no AI, and its window is never shown.
 ///   FileOrganizer --snapshot FOLDER
 @MainActor
 enum Snapshot {
@@ -11,7 +12,23 @@ enum Snapshot {
         return URL(fileURLWithPath: a[i + 1], isDirectory: true)
     }()
 
-    static func run(_ talk: Talk, _ org: Organizer) async {
+    private static var window: NSWindow?
+
+    static func start() {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.prohibited)            // no Dock icon, and it can't come to the front
+        let org = Organizer(prepareAI: false), talk = Talk()
+        let view = ContentView()
+            .environmentObject(org).environmentObject(org.ai).environmentObject(Updater()).environmentObject(StorageCleaner()).environmentObject(talk)
+            .frame(minWidth: 1000, minHeight: 640)
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 760), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        w.contentView = NSHostingView(rootView: view)
+        window = w
+        Task { await run(talk, org) }
+        app.run()
+    }
+
+    private static func run(_ talk: Talk, _ org: Organizer) async {
         guard let folder else { return }
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         await take("1 before", folder)
@@ -74,17 +91,21 @@ enum Snapshot {
     }
 
     private static func take(_ name: String, _ folder: URL) async {
-        try? await Task.sleep(for: .seconds(1.5))
-        guard let w = NSApp.windows.first(where: { $0.contentView != nil && $0.frame.width > 300 }), let v = w.contentView,
-              let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { print("\(name): no window"); return }
-        if let g = NSGraphicsContext(bitmapImageRep: rep) {         // or white text ends up on nothing in dark mode
-            NSGraphicsContext.saveGraphicsState()
-            NSGraphicsContext.current = g
-            w.effectiveAppearance.performAsCurrentDrawingAppearance { NSColor.windowBackgroundColor.setFill(); v.bounds.fill() }
-            NSGraphicsContext.restoreGraphicsState()
+        for look in [NSAppearance.Name.aqua, .darkAqua] {
+            guard let w = window, let v = w.contentView else { return }
+            w.appearance = NSAppearance(named: look)
+            try? await Task.sleep(for: .seconds(look == .aqua ? 1 : 0.4))
+            v.layoutSubtreeIfNeeded()
+            guard let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { print("\(name): no picture"); continue }
+            if let g = NSGraphicsContext(bitmapImageRep: rep) {         // or white text ends up on nothing in dark mode
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = g
+                w.effectiveAppearance.performAsCurrentDrawingAppearance { NSColor.windowBackgroundColor.setFill(); v.bounds.fill() }
+                NSGraphicsContext.restoreGraphicsState()
+            }
+            v.cacheDisplay(in: v.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent(name + (look == .aqua ? "" : " dark") + ".png"))
         }
-        v.cacheDisplay(in: v.bounds, to: rep)
-        try? rep.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent(name + ".png"))
-        print("\(name): window \(w.frame.size), smallest \(w.contentMinSize), screen \(w.screen?.visibleFrame.size ?? .zero)")
+        print("\(name): \(window?.contentView?.fittingSize ?? .zero) needed")
     }
 }

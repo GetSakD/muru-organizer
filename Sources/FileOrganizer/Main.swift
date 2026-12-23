@@ -12,10 +12,12 @@ import Foundation
 ///   FileOrganizer --find "where's my passport?"
 ///   FileOrganizer --undo
 ///   FileOrganizer --update
+///   FileOrganizer --snapshot FOLDER            pictures of every screen, without opening a window
 @main
 enum Main {
     static func main() {
         let args = Array(CommandLine.arguments.dropFirst())
+        if args.first == "--snapshot" { MainActor.assumeIsolated { Snapshot.start() }; return }
         guard let first = args.first, ["--preview", "--clean", "--undo", "--update", "--storage", "--prepare", "--talk", "--voice-check", "--explain", "--find"].contains(first) else { FileOrganizerApp.main(); return }
         Task { @MainActor in
             await terminal(args)
