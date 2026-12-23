@@ -50,7 +50,25 @@ TOPICS = {
     "video": (["videos I edited", "my video projects"], ["Vlog Rough Cut {n}|Videos Projects|", "Short Film Final Edit|Videos Projects|", "Skate Video Edit {n}|Videos Projects|"], ["trip photos", "family", "music"]),
     "music": (["my songs", "music I made"], ["Guitar Demo {n}|Music Projects|", "Song Lyrics Draft|Documents Projects|verse chorus bridge", "Beat Idea {n}|Music Projects|"], ["video", "wedding", "logo"]),
 }
-TEST = ["pets", "taxes", "history", "wedding", "logo", "apartment", "fitness", "music"]        # never practised, only scored
+# wider requests: files count although their names share no word with the request
+WIDE = {
+    "applying for work": (["papers for applying to jobs", "everything for getting hired", "my career papers", "employment documents"], ["job", "resume"], ["pay", "college", "website"]),
+    "studies": (["school stuff", "my classes", "things I had to study", "coursework"], ["chemistry", "math", "biology", "language", "college"], ["history", "coding"]),
+    "going places": (["things from my travels", "everything from when I was away", "holiday things"], ["travel", "trip photos"], ["passport", "family", "language"]),
+    "spending": (["what I paid for", "where my money went", "household expenses"], ["receipts", "bills"], ["bank", "taxes", "pay", "insurance", "car", "apartment", "birthday", "fitness", "health", "wedding"]),
+    "making things": (["stuff I designed", "things I built or made", "my creative work"], ["website", "3d printing", "video", "coding"], ["logo", "music", "garden", "cooking", "trip photos", "resume", "history", "birthday"]),
+    "official": (["proof of who I am", "documents for the border"], ["passport"], ["travel", "car", "insurance", "health"]),
+}
+WIDE_TEST = {
+    "the place I live": (["papers about where I live", "my home paperwork"], ["apartment"], ["bills", "insurance", "receipts", "garden"]),
+    "staying in shape": (["exercise things", "getting in shape"], ["fitness"], ["health", "cooking", "bills"]),
+    "the animal": (["my animal", "things for the vet"], ["pets"], ["health", "family", "trip photos", "biology"]),
+    "the ceremony": (["getting married", "our big day"], ["wedding"], ["family", "birthday", "music", "apartment"]),
+}
+for wide in (WIDE, WIDE_TEST):
+    for t, (say, parts, near) in wide.items():
+        TOPICS[t] = (say, [f for k in parts for f in TOPICS[k][1]], parts + near)
+TEST = ["pets", "taxes", "history", "wedding", "logo", "apartment", "fitness", "music", *WIDE_TEST]        # never practised, only scored
 NOTHING = ["skydiving", "my boat", "beekeeping", "chess club", "the marathon in Boston", "knitting patterns", "stamp collecting", "horse riding lessons", "surfing", "astronomy"]
 NOTHING_TEST = ["my motorcycle", "pottery class", "fishing trips", "ballet"]
 SAY = ["organize {a}", "sort {a}", "{a}", "can you clean up {a}", "move {a}", "only {a}", "find {a} and sort them", "put {a} in order", "tidy up {a} please"]
@@ -78,11 +96,11 @@ def one(r, topics, nothing, size=None):
     t = None if r.random() < 0.2 else r.choice(topics)
     about = r.choice(nothing) if t is None else fill(r.choice(TOPICS[t][0]), r)
     near = {t, *(TOPICS[t][2] if t else [])} | {k for k, v in TOPICS.items() if t in v[2]}
-    others = [f for k, v in TOPICS.items() if k not in near for f in v[1]]
+    others = [f for k, v in TOPICS.items() if k not in near and k not in WIDE and k not in WIDE_TEST for f in v[1]]
     place = re.search("|".join(PLACES), about)
     right = []
     if t:
-        for _ in range(r.randint(1, min(8, n // 3))):
+        for _ in range(r.randint(1, min(12 if t in WIDE else 8, n // 3))):
             f = r.choice(TOPICS[t][1])
             right.append(line(f.replace("{p}", place[0]) if place else f, r, rules))
     rest = [line(r.choice(others), r, rules) for _ in range(n - len(right))]
@@ -134,6 +152,6 @@ if __name__ == "__main__":
         score(a[0], a[a.index("--adapter") + 1] if "--adapter" in a else None)
     else:
         r = random.Random(11)
-        write("picks.jsonl", [one(r, [t for t in TOPICS if t not in TEST], NOTHING) for _ in range(int(sys.argv[1]) if len(sys.argv) > 1 else 200)])
+        write("picks.jsonl", [one(r, [t for t in TOPICS if t not in TEST for _ in range(2 if t in WIDE else 1)], NOTHING) for _ in range(int(sys.argv[1]) if len(sys.argv) > 1 else 200)])
         r = random.Random(12)
         write("picks_test.jsonl", [one(r, TEST, NOTHING_TEST, 40) for _ in range(40)])
