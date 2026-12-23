@@ -271,6 +271,12 @@ rm -f "$T/bin/"*; mkdir "$D/Keep"; echo same > "$D/a.md"; echo same > "$D/Keep/a
 got="$(binned "delete the duplicate md files but keep the one in the Keep folder" "yes")"; says "the one in Keep"; says "Moved 1 file"
 [ -f "$D/Keep/a copy.md" ] && [ ! -e "$D/a.md" ] || { ls -R "$D"; exit 1; }
 
+echo "== a folder that is there is where they mean, without the word folder"
+mkdir "$D/Misc"; mv "$D/Keep/a copy.md" "$D/Misc/"
+got="$(binned "find duplicates in Keep" "find duplicates in Purple" "rename everything in Misc to Thing 1, Thing 2 and so on" "yes")"; says "duplicates in Keep"; says "couldn't find a folder called Purple"; says "a copy.md becomes Thing 1.md"
+[ -f "$D/Misc/Thing 1.md" ] && [ -f "$D/new.png" ] || { ls -R "$D"; exit 1; }
+got="$(binned "put school stuff in School, work stuff in Work and everything else in Misc")"; says "Everything about “school” in Talking Files, into a folder called School."
+
 echo "== a part it can't do is said, and the rest is done"
 got="$(binned "put the jpg files in a folder called Pics and then unzip the zips")"; says "I can't do this part: “unzip the zips”"; says "to Pics"
 rm -rf "$T/bin"

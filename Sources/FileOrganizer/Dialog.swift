@@ -254,7 +254,7 @@ final class Dialog {
 
     /// Every word was understood without the AI: kinds of files, folders and dates.
     static func isClear(_ r: Request) -> Bool {
-        r.cant != nil || !r.fileNames.isEmpty || r.whole != nil || r.about.isEmpty && r.notAbout.isEmpty && !r.saysNothing
+        r.cant != nil || !r.fileNames.isEmpty || r.whole != nil || (r.about.isEmpty || r.category != nil && (r.into != nil || r.to != nil)) && r.notAbout.isEmpty && !r.saysNothing
     }
 
     /// Small talk, a question or another command, so not the name of a folder or a change to a request.
@@ -324,11 +324,12 @@ final class Dialog {
         return "I moved \(files(last.moves.count)) in \((last.folder as NSString).lastPathComponent): \(Self.list(to))\(last.byFolder.count > 3 ? ", and some to other folders" : ""). It's all in History."
     }
 
-    private func spaceFolder(_ r: Request) -> Place { typing ? r.folder(current: org.place.url).map { Place($0) } ?? org.place : r.place.flatMap { p in Place.standard.first { $0.name == p } } ?? Place.everything }
+    private func spaceFolder(_ r: Request) -> Place { r.place != nil ? r.folder(current: org.place.url).map { Place($0) } ?? org.place : typing ? org.place : Place.everything }
 
     private func space(_ r: Request) async -> String {
         var r = r
         if r.clutter.isEmpty { r.clutter = Request.allClutter }
+        if let p = r.place, r.folder(current: org.place.url) == nil { return "I couldn't find a folder called \(p), so I didn't look anywhere. Which folder do you mean?" }
         let folder = spaceFolder(r)
         org.section = .storage
         if typing { org.place = folder }
@@ -588,7 +589,9 @@ final class Dialog {
     // MARK: the AI, for everything else
 
     /// The AI reads the whole message. nil if it can't be asked.
-    private func think(_ said: String, about request: Request?, reviewing: Bool) async -> Answer? {
+    private func think(_ words: String, about request: Request?, reviewing: Bool) async -> Answer? {
+        // of several requests in one message it reads the first, and the rest comes after that
+        let whole = org.understood(words), said = request == nil ? whole.part ?? words : words
         var facts = "The folder on the screen: \(org.place.name). Files are sorted into folders by type (\(Taxonomy.types.map(\.name).joined(separator: ", "))) with categories inside them (\(Taxonomy.branches.map(\.name).joined(separator: ", "))), or all together in one folder.\n"
         facts += "The app can also find a file, find duplicates and huge files, undo a cleanup, and follow rules such as \"always put receipts in Money\". It shows a plan first, and nothing moves before they say yes. Everything stays on this Mac. It can move duplicates, old installers and files they describe exactly to the Trash, after a yes.\n"
         facts += "Last cleanup: \(lastCleanup())\n"
@@ -607,7 +610,8 @@ final class Dialog {
         switch u.kind {
         case .organize:
             changing = reviewing && request != nil
-            let r = u.request(said, changing: request, earlier: before.filter(\.mine).suffix(6).map(\.text).joined(separator: " "))
+            var r = u.request(said, changing: request, earlier: before.filter(\.mine).suffix(6).map(\.text).joined(separator: " "))
+            if request == nil { (r.next, r.place) = (whole.next, r.place ?? whole.place) }
             return r.isEmpty && !Rx.has("(?i)\\b(?:\(Request.verbs)|everything|all|mess)\\b", said) ? Answer(say: u.say.isEmpty ? "Which files do you mean, and where should they go?" : u.say) : await start(r)
         case .skip where reviewing && !what.isEmpty: return Answer(say: skip(await find(what), what))
         case .only where reviewing && !what.isEmpty: return Answer(say: keep(only: await find(what), what))

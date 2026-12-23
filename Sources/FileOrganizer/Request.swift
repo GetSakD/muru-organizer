@@ -61,6 +61,7 @@ struct Request {
     var notInName = ""                      // files without this in their name
     var naming: Naming?                     // an exact way to name them
     var next: String?                       // what comes after it, in their words: "… and PDFs to Documents"
+    var part: String?                       // the words before `next`
     var cant: String?                       // the part it can't do, said in full
 
     /// What to look for when it's about space on the disk, and if they want it gone. `asked` is files they described: "screenshots older than a year".
@@ -518,6 +519,7 @@ struct Request {
         }
         else if next == nil, let g = Rx.groups("(?i)^(.*\\bby\\s+\\w+)\(between)((?!(?:by|then)\\b)(?:\\w+\\s+){1,3}by\\s+\\w+)\\W*$", in: t) { t = g[1] + " "; next = "sort " + g[2] }
         next = next.map { $0.trimmingCharacters(in: CharacterSet(charactersIn: " .!,")) }
+        if next != nil { part = t.trimmingCharacters(in: .whitespaces) }
         if take("\\bloose\\b|\\b(?:that (?:are|is) )?not in (?:a |any )?folders?\\b") != nil { looseOnly = true }
 
         // names someone chose stay as they typed them
@@ -718,6 +720,7 @@ struct Request {
         } else if let g = take("\\b(?:in|on|from|inside)\\s+(?:my |the )?([^,.]+?)\\s+folder\\b") { place = clean(g[1]) }
         else if let g = take("(?<=organize |organise |sort |clean |up |tidy )(?:my |the )(?!\\w+ (?:in|on|from) )([^,.]+?)\\s+folder\\b") { place = clean(g[1]) }
 
+        if let p = place, Rx.fullMatch("(?i)(?:this|that|the same|same|the current|current|this one)", p) { place = nil }
         if place == nil { place = front }
         if let p = place, let g = take("(?:\\b(?:and|or)|,)\\s+(?:(?:and|then|also)\\s+)*(?:(?:in|on|from|inside)\\s+)?(?:my |the )?(desktop|downloads)\\b") {
             // one folder at a time
@@ -793,6 +796,8 @@ struct Request {
             return
         }
         if action == .storage {
+            // "find duplicates in Robotics": it's never fine to look somewhere else and say nothing
+            if place == nil, let g = Rx.groups("(?i)\\b(?:in|inside|from)\\s+(?:my |the )?(?!(?:here|there|it|this|that|these|them|all|general|total|case|order|one|a|an|every|each|my|the)\\b)([\\p{L}\\p{N}&'-]+(?: [\\p{L}\\p{N}&'-]+){0,3})\\W*$", in: t.replacingOccurrences(of: "  ", with: " ")) { place = clean(g[1]) }
             (into, to, byDate, byTopic, together, stay, naming, keepNames, about, notAbout, fileNames, either) = (nil, nil, nil, false, false, false, nil, false, "", "", [], false)
             if clutter != [.duplicates] && clutter != [.large] { (types, exts, apps, dates, count) = ([], [], [], nil, nil) }
             if clutter == [.duplicates] { count = nil }
@@ -1058,6 +1063,22 @@ struct Request {
         if let notDates, notDates.lowerBound == .distantPast ? days.allSatisfy(notDates.contains) : days.contains(where: notDates.contains) { return false }
         guard let dates else { return true }
         return dates.lowerBound == .distantPast ? days.allSatisfy(dates.contains) : days.contains(where: dates.contains)
+    }
+
+    /// "rename everything in Misc": if there is a folder called Misc, that is where the files are. "Put them in Misc" says where they go.
+    static func withFolder(_ text: String, near current: URL) -> String {
+        let named = "(?i)\\b(?:in|inside|from)\\s+(?:my |the )?(?!(?:\(places)|a|an|one|it|them|there|here|this|that|folder)\\b)([\\p{L}\\p{N}&'-]+(?: [\\p{L}\\p{N}&'-]+){0,4}?)(?=\\s*(?:$|[,.!?]|\\b(?:to|into|in|on|by|and|then|but|with|without|except|that|which|from|so|older|newer|bigger|smaller)\\b))"
+        let ns = text as NSString
+        guard Request(text).place == nil, let m = Rx.re(named).firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) else { return text }
+        let before = ns.substring(to: m.range.location), after = ns.substring(from: m.range.location + m.range.length), at = m.range(at: 1), name = ns.substring(with: at)
+        if Rx.has("(?i)\\b(?:put|move|send|dump|group|collect|gather|throw|store|combine)\\b", before), !Rx.has("(?i)^\\W*(?:(?:in)?to\\b|in an?\\b)", after) { return text }
+        // also next to the folder they were in last
+        let near = [current] + (current.path.hasPrefix(Rules.home.path + "/") ? [current.deletingLastPathComponent()] : []) + Place.standard.map(\.url)
+        let there = near.contains { d in
+            ((try? FileManager.default.contentsOfDirectory(at: d, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? [])
+                .contains { Planner.normalize($0.lastPathComponent) == Planner.normalize(name) && Inventory.isDir($0) && !Inventory.isBundle($0) }
+        }
+        return there ? ns.substring(to: m.range.location) + "in my \(name) folder" + after : text
     }
 
     /// The folder it names. Looks in the usual places, a few levels down. nil if there is no such folder.

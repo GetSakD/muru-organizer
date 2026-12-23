@@ -214,7 +214,7 @@ final class Organizer: ObservableObject {
 
     func understood(_ text: String) -> Request {
         if let lastAsk, let what = Request.same(text), let r = Dialog.corrected(lastAsk, by: what) { return r }
-        return Request(text)
+        return Request(Request.withFolder(text, near: place.url))
     }
 
     /// Does what someone typed. Always shows the review, because words can be misunderstood.
