@@ -653,8 +653,10 @@ final class Organizer: ObservableObject {
             // leaving out all of them can't be what they want, so then only the ones that have it in their name
             if out.count == all.count, all.count > 1 {
                 let words = Rx.all("[\\p{L}\\p{N}]{3,}", in: r.notAbout.lowercased()).map { $0.count > 4 && $0.hasSuffix("s") ? String($0.dropLast()) : $0 }.filter { !["the", "and"].contains($0) }
-                let named = all.filter { a in words.contains { (a.0.url.lastPathComponent + " " + a.1.title).lowercased().contains($0) } }
-                if !named.isEmpty { out = named }
+                for name in [{ $0.0.url.lastPathComponent }, { $0.1.title }] as [((OrgUnit, AIAnswer, Date)) -> String] where out.count == all.count {
+                    let named = all.filter { a in words.contains { name(a).lowercased().contains($0) } }
+                    if !named.isEmpty { out = named }
+                }
             }
             let gone = Set(out.map(\.0.id))
             return all.filter { !gone.contains($0.0.id) }

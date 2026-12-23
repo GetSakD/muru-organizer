@@ -240,6 +240,8 @@ if echo "$got" | grep -qi "sunny"; then echo "it talked about something else"; e
 [ "$(ls "$D")" = "$(printf 'Garden Notes.txt\nResume Old.txt\nRobots\nsong.mp3')" ] || { ls "$D"; echo "$got"; exit 1; }
 got="$(typed "the thing with the apartment, and job application papers, into Important")"; says "“job application papers” or “apartment” in Talking Files, into a folder called Important"
 got="$(typed "move those" "put the documents in a folder called Papers" "also the mp3 files")"; says "Which files do you mean"; says "4 files go to Papers"; says "MP3 files and Documents"; says "5 files go to Papers"
+got="$(typed "put the documents in a folder called Papers" "skip the garden notes" "also the mp3 files" "also the garden notes" "what will happen to them")"; says "That leaves 3"; says "5 files go to Papers"
+[ "$(echo "$got" | grep -c "4 files go to Papers")" = 2 ] || { echo "$got"; exit 1; }
 got="$(typed "what can you do" "will you delete my stuff" "put the documents in a folder called Papers" "what are you going to move" "take out the garden notes")"; says "Tell me which files, and where"; says "I never delete files"; says "They are"; says "Garden Notes stays where it is"
 got="$(typed "undo" "yes" "put those things over there" "the mp3 files" "cancel" "zip files")"; says "Which files do you mean?"; says "1 file goes to Music"; says "I dropped the plan"; says "I didn't find any files like that"
 [ "$(cd "$D" && ls)" = "$before" ] || { ls "$D"; exit 1; }

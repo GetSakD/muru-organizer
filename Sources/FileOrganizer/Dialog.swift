@@ -21,6 +21,9 @@ final class Dialog {
     private var lastPlace: URL?
     /// What the plan was made for, so "also the STL files" adds to it.
     private var asked: Request?
+    /// The next plan is this one with a change, and `back` is what they want in it now even if they took it out before.
+    private var changing = false
+    private var back = ""
     /// Typing goes straight to the plan. Someone who talks hears first what it understood, because words are easily misheard.
     var typing = false
     private let org: Organizer
@@ -223,8 +226,11 @@ final class Dialog {
         let now = open ?? (reviewing ? asked : nil)
         // "also the resume"
         if reviewing, let now, let g = Rx.groups("(?i)^(?:(?:and|also|add|include|plus|with)\\s+)+(?!(?:\(Request.verbs)|call|name|make|keep|by)\\b)((?:\\S+\\s*){1,6})$", in: said),
-           let better = Self.corrected(now, by: "also " + g[1]), better.kinds != now.kinds || better.about != now.about { return await start(better) }
-        if reviewing, let now, !isQuestion, t.split(separator: " ").count <= 6, let better = Self.corrected(now, by: t), Self.isClear(better) { return await start(better) }
+           let better = Self.corrected(now, by: "also " + g[1]), better.kinds != now.kinds || better.about != now.about {
+            (changing, back) = (true, g[1])
+            return await start(better)
+        }
+        if reviewing, let now, !isQuestion, t.split(separator: " ").count <= 6, let better = Self.corrected(now, by: t), Self.isClear(better) { changing = true; return await start(better) }
         // "move those", and nothing was said before
         if typing, !reviewing, r.isEverything, r.place == nil, Rx.has("(?i)\\b(?:those|these|them)\\b", t), !Rx.has("(?i)\\b(?:all|everything)\\b", t) { return Answer(say: "Which files do you mean, and where should they go?") }
         if !isQuestion, Self.isClear(r), typing || Rx.has("(?i)\\b(?:\(Request.verbs))\\b", r.text) { return await start(r) }
@@ -370,6 +376,8 @@ final class Dialog {
     }
 
     private func organize(_ r: Request) async -> Answer {
+        let left = Set(changing ? org.plan.filter { !$0.include && !$0.unsure }.map(\.source.path) : []), again = back
+        (changing, back) = (false, "")
         org.section = .cleanUp
         if r.place == nil, let lastPlace, !typing { org.place = Place(lastPlace) }
         if r.cant == nil || !r.isEmpty {
@@ -382,6 +390,9 @@ final class Dialog {
         asked = r
         org.ask(r)
         await org.scanDone()
+        // what they took out of the plan stays out when they add something to it
+        for i in org.plan.indices where left.contains(org.plan[i].source.path) { org.plan[i].include = false }
+        for i in again.isEmpty ? [] : match(again) { org.plan[i].include = true }
         if !org.askProblem.isEmpty {
             if org.askProblem.hasPrefix("I couldn't find a folder") {
                 question = .place(Rx.replace("(?i)\\s+(?:in|on|from|inside) (?:my |the )?\(NSRegularExpression.escapedPattern(for: r.place ?? ""))(?: folder)?", in: r.text, with: ""))
@@ -458,14 +469,14 @@ final class Dialog {
             let what = Rx.replace("(?i)\\s*\\b(?:in|into|under|(?:going|goes|go|went) (?:in|to|into))\\s+(?:the |my )?\(place).*$|\\s+(?:in )?there$", in: g[1], with: "")
             guard let i = match(what).first else { return nil }
             let p = org.plan[i]
-            if let asked, asked.into != nil, p.why.isEmpty || !p.canChoose { return "You asked for \(asked.summary(in: org.place.name)). \(name(p)) looks like one of them. Tell me to skip it if it isn't." }
+            if asked?.into != nil, p.why.isEmpty || !p.canChoose { return "\(name(p)) looks like one of the files you asked for. Tell me to skip it if it isn't." }
             return "\(name(p)) goes to \(target(p)) because \(p.why.isEmpty ? "of the kind of file it is" : p.why)."
         }
         if let g = Rx.groups("(?i)^(?:what|which|how many)\\b.*\\b\(place)\\b", in: t), let b = places.first(where: { $0.lowercased() == g[1].lowercased() }) {
             let names = org.plan.filter { $0.include && $0.branch == b }.map(name)
             return names.isEmpty ? "Nothing goes to \(b)." : "\(files(names.count)) \(names.count == 1 ? "goes" : "go") to \(b)\(names.count > 3 ? ", for example" : ":") \(Self.list(Array(names.prefix(3))))."
         }
-        if Rx.has("(?i)^(?:what|which)(?: files?| ones?)?\\b.*\\b(?:move|moving|in (?:it|the plan)|list|files)\\b", t) {
+        if Rx.has("(?i)^(?:what|which)(?: files?| ones?)?\\b.*\\b(?:move|moving|happens?|in (?:it|the plan)|list|files)\\b", t) {
             let names = org.plan.filter(\.include).map(name)
             return ask(summary() + (names.isEmpty ? "" : " \(names.count > 5 ? "Some of them" : names.count == 1 ? "It's" : "They are")\(names.count > 5 ? ":" : "") \(Self.list(Array(names.prefix(5))))."))
         }
@@ -551,6 +562,7 @@ final class Dialog {
         let what = u.files.joined(separator: " and ")
         switch u.kind {
         case .organize:
+            changing = reviewing && request != nil
             let r = u.request(said, changing: request, earlier: before.filter(\.mine).suffix(6).map(\.text).joined(separator: " "))
             return r.isEmpty && !Rx.has("(?i)\\b(?:\(Request.verbs)|everything|all|mess)\\b", said) ? Answer(say: u.say.isEmpty ? "Which files do you mean, and where should they go?" : u.say) : await start(r)
         case .skip where reviewing && !what.isEmpty: return Answer(say: skip(await find(what), what))
