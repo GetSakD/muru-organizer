@@ -5,3 +5,4 @@ train.jsonl
 valid.jsonl
 adapter*/
 models/
+picks*.jsonl
