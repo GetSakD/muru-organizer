@@ -345,6 +345,8 @@ final class Organizer: ObservableObject {
         closeLookup()
         plan = []; progress = 0; self.found = 0; known = 0; byName = 0; minutesLeft = nil; current = ""
         trash = StorageReport(); trashTicked = []; problems = found
+        sets = steps.compactMap { $0.1 }.filter { !$0.about.isEmpty && $0.category == nil }.map { $0.about.components(separatedBy: " or ") }
+        topics = sets.flatMap { $0 }.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
         phase = .scanning; didMove = false
         await stopPreparing()
         let several = steps.count > 1
@@ -725,7 +727,10 @@ final class Organizer: ObservableObject {
             for topic in r.notAbout.components(separatedBy: " or ") {
                 // "not the beach photo" is the one with beach in its name. The AI is only asked if no name says it
                 let words = Rx.all("[\\p{L}\\p{N}]{2,}", in: topic.lowercased()).filter { !Request.filler.contains($0) }.map { $0.count > 4 && $0.hasSuffix("s") ? String($0.dropLast()) : $0 }
-                let named = words.isEmpty ? [] : all.filter { a in words.allSatisfy { (a.0.url.lastPathComponent + " " + a.1.title + " " + (a.1.typed ?? "")).lowercased().contains($0) } }
+                func says(_ name: (OrgUnit, AIAnswer) -> String) -> [(OrgUnit, AIAnswer, Date)] { words.isEmpty ? [] : all.filter { a in words.allSatisfy { name(a.0, a.1).lowercased().contains($0) } } }
+                // the real name counts before the title, which the AI can give to a whole set of photos
+                var named = says { u, _ in u.url.lastPathComponent }
+                if named.isEmpty { named = says { $1.title + " " + ($1.typed ?? "") } }
                 if !named.isEmpty { out += named; continue }
                 not.about = topic
                 guard let some = await pick(not, from: all, courses: courses) else { return nil }
@@ -768,7 +773,8 @@ final class Organizer: ObservableObject {
 
     private func pick(_ r: Request, from all: [String]) async -> [Int]? {
         let topics = r.about.components(separatedBy: " or ")
-        func key(_ topic: String, _ line: String) -> String { topic.lowercased() + "\n" + line }
+        // the answer depends on what else they asked for
+        func key(_ topic: String, _ line: String) -> String { topic.lowercased() + "\n" + self.topics.joined(separator: "\n").lowercased() + "\n" + line }
         // one topic at a time is clearer for the AI. With many files that would take too long
         if topics.count > 1 && topics.count * all.count <= 400 {
             var out: Set<Int> = []
@@ -796,14 +802,37 @@ final class Organizer: ObservableObject {
             for _ in 0..<2 where hits == nil && !Task.isCancelled { hits = await which(r, lines) }
             guard var hits, !Task.isCancelled else { return nil }
             if hits.count == lines.count && hits.count > 1 { hits = await doubted(r, lines) }
-            out += lines.indices.filter(hits.union(Request.named(r.about, in: lines)).contains).map { $0 + start }
+            // the ones that don't say it in their name get a second look
+            let sure = Request.named(r.about, in: lines), maybe = hits.union(Request.named(r.about, in: lines, inside: true)).subtracting(sure)
+            if maybe.count <= 15 { hits = await checked(r.about, maybe, lines) } else { hits = maybe }
+            if Task.isCancelled { return nil }
+            out += lines.indices.filter(hits.union(sure).contains).map { $0 + start }
         }
         return out
     }
 
+    /// Everything they asked for in this message. A cover letter isn't a contract if they want both.
+    private var topics: [String] = []
+
+    private func checked(_ topic: String, _ maybe: Set<Int>, _ lines: [String]) async -> Set<Int> {
+        let all = topics.contains { $0.lowercased() == topic.lowercased() } ? Array(topics.prefix(20)) : [topic]
+        var out: Set<Int> = []
+        for i in maybe.sorted() where !Task.isCancelled {
+            guard let s = try? await ai.ask(Request.groupPrompt(lines[i], all), images: [], instructions: "", maxTokens: 4), let g = Rx.groups("\\b([A-Z])\\b", in: s) else { out.insert(i); continue }
+            ScanLog.raw("\(topic)? \(lines[i].prefix(60)): \(g[1])")
+            // in a group that goes to the same place is fine too
+            let n = Int(g[1].unicodeScalars.first!.value) - 65
+            if n < all.count, all[n].lowercased() == topic.lowercased() || together(all[n], topic) { out.insert(i) }
+        }
+        return out
+    }
+
+    private var sets: [[String]] = []
+    private func together(_ a: String, _ b: String) -> Bool { sets.contains { $0.contains(a) && $0.contains(b) } }
+
     private func which(_ r: Request, _ lines: [String]) async -> Set<Int>? {
-        let names = Request.pickNames(lines), ask = r.pickPrompt(names, lines)
-        guard let s = try? await ai.ask(ask.question, images: [], instructions: ask.list, maxTokens: 60 + 16 * lines.count) else { return nil }
+        let names = Request.pickNames(lines)
+        guard let s = try? await ai.ask(r.pickPrompt(names, lines), images: [], instructions: "", maxTokens: 60 + 16 * lines.count) else { return nil }
         ScanLog.raw("\(r.about): \(s)")
         return Request.parsePick(s, names: names)
     }

@@ -78,7 +78,7 @@ enum Snapshot {
         await take("8 review", folder)
         org.reset()
         org.closeLookup()
-        await org.scan(folder: sample, request: Request("group the mp3 files in one folder"))
+        await org.scan(folder: sample, request: Request("group the wav files in one folder"))
         await take("8 nothing found", folder)
         org.reset()
         for s in SidebarItem.allCases.dropFirst() { org.section = s; await take("9 " + s.rawValue, folder) }

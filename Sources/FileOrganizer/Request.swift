@@ -337,7 +337,7 @@ struct Request {
         go ahead want wanna need like lets let's get got make sure organize organise orangize organized organizing sort sorted sorting tidy clean cleanup
         cleaning up out put move file files folder folders stuff things thing items item new old recent some which what where when then now also them
         hello contents content separately other others more many lot lots thanks thank find gather collect combine show nevermind mind never leave rest
-        about alone but separate different own category categories group groups type types kind kinds help look find take called named name right away quickly neatly nicely properly computer mac laptop downloaded saved made created added today redo clear empty whatever through split took taken goes again yes yeah yep no nope sure whats what's
+        about alone but separate different own category categories group groups type types kind kinds help look find take called named name right away quickly neatly nicely properly computer mac laptop downloaded saved made created added today redo clear empty whatever through split took taken goes again wait instead actually yes yeah yep no nope sure whats what's
         """.split(whereSeparator: \.isWhitespace).map(String.init))
     private static let numbers = ["a": 1, "an": 1, "one": 1, "couple": 2, "couple of": 2, "two": 2, "few": 3, "three": 3, "four": 4, "five": 5, "six": 6,
                                   "seven": 7, "eight": 8, "nine": 9, "ten": 10, "twelve": 12]
@@ -1209,18 +1209,35 @@ struct Request {
 
     private static func hasVerb(_ s: String) -> Bool { Rx.has("(?i)\\b(?:\(verbs)|goes?|name|call)\\b", s) }
 
+    private static let lineSays = "what it is | category | first name | words from inside"
+
     /// Asks which files the request means, from what the app already knows about them. The AI is good with names and bad with numbers,
-    /// so it answers with names. The list comes first and stays the same for every topic, so it's only read once.
-    func pickPrompt(_ names: [String], _ lines: [String]) -> (list: String, question: String) {
-        ("""
-        Files on a computer. Each line is: what it is | category | first name | words from inside
+    /// so it answers with names. Of eight ways to ask this one found the most right files and the fewest wrong ones (tests/picks.py).
+    func pickPrompt(_ names: [String], _ lines: [String]) -> String {
+        """
+        Files on a computer. Each line is: \(Self.lineSays)
 
         \(zip(names, lines).map { "- " + ([$0] + $1.components(separatedBy: " | ").dropFirst()).joined(separator: " | ") }.joined(separator: "\n"))
-        """, """
+
         A person said: "the files about \(about)". Which of these files do they mean? Only the ones that really are about that.
         Reply with ONLY a JSON array of what they are, copied from the start of their lines. If there are none, reply [].
-        """)
+        """
     }
+
+    /// A second look at one file: which of all the groups they asked for is it in, or in none? The answer is a letter.
+    static func groupPrompt(_ line: String, _ topics: [String]) -> String {
+        """
+        A person sorts files. Which group is this file in?
+
+        File: \(line)
+        (\(lineSays))
+
+        \((topics + ["something else"]).enumerated().map { "\(letter($0.offset)). \($0.element)" }.joined(separator: "\n"))
+
+        Reply with one letter.
+        """
+    }
+    static func letter(_ i: Int) -> String { String(UnicodeScalar(UInt8(65 + min(i, 25)))) }
 
     /// Numbers in an answer. nil if it can't be read.
     static func parsePick(_ s: String, count: Int) -> Set<Int>? {
@@ -1247,15 +1264,15 @@ struct Request {
         return hits
     }
 
-    /// Files that have the topic in their title or name, so nobody has to guess about them.
-    static func named(_ topic: String, in lines: [String]) -> Set<Int> {
+    /// Files that have the topic in their title or name, so nobody has to guess about them. With `inside`, also in the words from inside.
+    static func named(_ topic: String, in lines: [String], inside: Bool = false) -> Set<Int> {
         func stem(_ w: String) -> String { w.count < 4 ? w : w.hasSuffix("ies") ? w.dropLast(3) + "y" : Rx.has("(?:x|s|z|ch|sh)es$", w) ? String(w.dropLast(2)) : w.hasSuffix("s") && !w.hasSuffix("ss") ? String(w.dropLast()) : w }
         func words(_ s: String) -> Set<String> { Set(Rx.all("[\\p{L}\\p{N}]+", in: s.lowercased()).map(stem)) }
         let want = words(topic).subtracting(filler.union(["paper", "document", "photo", "picture", "about"]))
         guard !want.isEmpty else { return [] }
         return Set(lines.indices.filter { i in
             let p = lines[i].components(separatedBy: " | ")
-            return want.isSubset(of: words(p[0] + " " + (p.count > 2 ? p[2] : "")))
+            return want.isSubset(of: words(p[0] + " " + (p.count > 2 ? p[2] : "") + " " + (inside ? p.dropFirst(3).joined(separator: " ") : "")))
         })
     }
 }

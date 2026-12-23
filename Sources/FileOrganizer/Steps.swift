@@ -57,7 +57,7 @@ struct Steps {
         let words = said + " " + earlier, known = Planner.normalize(words), whole = Request(said)
         func says(_ name: String) -> Bool { !Planner.normalize(name).isEmpty && known.contains(Planner.normalize(name)) }
         func there(_ name: String) -> Bool { (folders + Place.standard.map(\.name)).contains { Planner.normalize($0) == Planner.normalize(name) } }
-        let deletes = Rx.has("(?i)\\b(?:\(Request.gone)|toss|dump|bin|trash|only keep|keep (?:only )?(?:one|1|the))\\b", words)
+        let deletes = Rx.has("(?i)\\b(?:\(Request.gone)|can go(?!\\s+(?:in|into|to|on|under|with|inside)\\b)|(?:don'?t|do not|no longer|not) need(?:ed)?|useless|junk|toss|dump|bin|trash|only keep|keep (?:only )?(?:one|1|the))\\b", words)
 
         for step in list.prefix(12) {
             func text(_ k: String) -> String { ((step[k] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -137,7 +137,7 @@ struct Steps {
             if all[0].dates == nil { (all[0].dates, all[0].datesText) = (whole.dates, whole.datesText) }
             if all[0].bigger == nil, all[0].smaller == nil { (all[0].bigger, all[0].smaller) = (whole.bigger, whole.smaller) }
             if all[0].count == nil { (all[0].count, all[0].oldest, all[0].bySize) = (whole.count, whole.oldest, whole.bySize) }
-            if all[0].place == nil, let p = whole.place { all[0].place = p }
+            if all[0].place == nil, let p = whole.place, ![all[0].into, all[0].to].contains(where: { $0.map(Planner.normalize) == Planner.normalize(p) }) { all[0].place = p }
             if all[0].to == nil, let to = whole.to, all[0].into != nil { all[0].to = to }
         }
         whereThey(said, folders)
@@ -209,12 +209,24 @@ struct Steps {
 
     /// The steps after they changed the plan. A step that is gone without a word about it was forgotten, so it stays.
     static func kept(_ old: [Request], _ new: [Request], _ said: String) -> [Request] {
-        guard !Rx.has("(?i)\\b(?:forget|drop|don'?t|do not|skip|no|not|without|remove|cancel|leave|instead|only|just|never)\\b", said) else { return new }
+        guard !Rx.has("(?i)\\b(?:only|just|nothing|everything|all of (?:it|them)|start over|from scratch)\\b", said) else { return new }
+        func same(_ n: Request, _ o: Request) -> Bool {
+            n.action == o.action && n.types.isSuperset(of: o.types) && n.exts.isSuperset(of: o.exts) && (o.about.isEmpty || n.about == o.about) && n.rest == o.rest && (n.naming == nil) == (o.naming == nil)
+        }
         var out = new
+        // "put the videos in Movies instead": the others go to new folders here, so this one does too
+        for i in out.indices where out[i].into == nil && old.contains(where: { same(out[i], $0) && $0.into != nil && $0.to == nil }) {
+            if let to = out[i].to, !to.contains("/") { (out[i].into, out[i].to) = (to, nil) }
+        }
+        let cancels = Rx.has("(?i)\\b(?:forget|drop|don'?t|do not|skip|no|not|without|remove|cancel|leave|instead|never)\\b", said), known = Planner.normalize(said)
         for (i, o) in old.enumerated() where !new.contains(where: { n in
-            n.action == o.action && (o.into != nil && n.into.map(Planner.normalize) == o.into.map(Planner.normalize) || o.action == .storage && n.clutter == o.clutter
-                || n.types.isSuperset(of: o.types) && n.exts.isSuperset(of: o.exts) && (o.about.isEmpty || n.about == o.about) && n.rest == o.rest && (n.naming == nil) == (o.naming == nil))
-        }) { out.insert(o, at: min(i, out.count)) }
+            same(n, o) || n.action == o.action && (o.into != nil && n.into.map(Planner.normalize) == o.into.map(Planner.normalize) || o.action == .storage && n.clutter == o.clutter)
+        }) {
+            // "forget the photos" is about that step
+            let words = (o.about.components(separatedBy: " or ") + [o.into ?? ""]).filter { !$0.isEmpty }, q = Request("organize " + Rx.replace("(?i)\\b(?:no|not|forget|drop|skip|leave|don'?t|without|remove|cancel)\\b", in: said, with: ""))
+            let named = words.contains { known.contains(Planner.normalize($0)) } || !q.types.isDisjoint(with: o.types) || !q.exts.isDisjoint(with: o.exts) || o.action == .storage && Rx.has("(?i)\\b(?:delet\\w*|trash\\w*|cop(?:y|ies)|\(Request.doubles))\\b", said)
+            if !(cancels && named) { out.insert(o, at: min(i, out.count)) }
+        }
         return out
     }
 
@@ -260,7 +272,7 @@ struct Steps {
         each every both same only other another folder folders file files called named name names naming rename renamed renaming call move moved moving throw toss dump stick drop shove put
         delete deleted remove erase trash find search look looking show want wanted need needed should would could have that this them they their from into onto that's it's don't i'm
         gonna wanna gotta kinda like just also then goes going keep keeping leave leaving left rest else ones thing things something anything everything nothing sort sorted organize organized
-        group grouped tidy open sure make making made create copies copy copied extra original orginal orignal duplicate duplicates dupes some many much more most very specific messy mess dont doesnt thats touch alone untouched stay stays belongs belong
+        group grouped tidy open sure make making made create copies copy copied extra original orginal orignal duplicate duplicates dupes some many much more most very specific messy mess dont doesnt thats touch alone untouched stay stays belongs belong anymore longer useless junk
         """.split(whereSeparator: \.isWhitespace).map(String.init))
 
     /// The message cut at every comma, "and" and "then".

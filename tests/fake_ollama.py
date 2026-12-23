@@ -101,6 +101,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             hits = [int(n) for n, line in re.findall(r"^(\d+)\. (.+)$", prompt, re.M) if any(w in line.lower() for w in words)]
             self.send({"response": str(hits)})
             return
+        if "Reply with one letter." in prompt:
+            line = re.search(r"File: (.+)", prompt).group(1).lower()
+            menu = re.findall(r"^([A-Z])\. (.+)$", prompt, re.M)
+            self.send({"response": next((a for a, t in menu if all(w.rstrip("s") in line for w in t.lower().split())), menu[-1][0])})
+            return
         if "Which of these files do they mean" in prompt:
             about = re.search(r'"the files about (.+?)"', prompt).group(1).lower().split()
             groups = " ".join(about).split(" or ")

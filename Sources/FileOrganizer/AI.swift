@@ -248,7 +248,7 @@ enum Qwen {
         return try await container.perform { context in
             func prepared(_ text: String, _ pictures: [UserInput.Image]) async throws -> LMInput {
                 try await context.processor.prepare(input: UserInput(
-                    chat: [.system(instructions), .user(text, images: pictures)],
+                    chat: (instructions.isEmpty ? [] : [.system(instructions)]) + [.user(text, images: pictures)],
                     processing: .init(resize: CGSize(width: 448, height: 448)),
                     additionalContext: ["enable_thinking": false]))
             }

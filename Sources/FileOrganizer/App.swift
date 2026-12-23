@@ -424,6 +424,9 @@ struct ReviewView: View {
     private var count: Int { org.plan.filter(\.include).count + org.trashTicked.count }
     /// The app couldn't tell what it is, so it asks.
     private func asks(_ p: PlanItem) -> Bool { p.unsure && p.canChoose }
+    /// The best copy of a duplicate is listed but stays, so it doesn't count.
+    private var toTrash: Int { org.trash.spare.count }
+    private var all: Int { org.plan.count + toTrash }
     private var groups: [DestGroup] {
         Dictionary(grouping: org.plan.indices.filter { !asks(org.plan[$0]) }, by: { org.plan[$0].destDir.path })
             .sorted { $0.key.localizedStandardCompare($1.key) == .orderedAscending }
@@ -434,7 +437,7 @@ struct ReviewView: View {
         VStack(spacing: 0) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Review: \(org.plan.count) item\(org.plan.count == 1 ? "" : "s")" + (groups.isEmpty ? "" : " into \(groups.count) folder\(groups.count == 1 ? "" : "s")")).font(.title2.weight(.semibold))
+                    Text("Review: \(all) item\(all == 1 ? "" : "s")" + (org.plan.isEmpty || groups.isEmpty ? "" : " into \(groups.count) folder\(groups.count == 1 ? "" : "s")" + (toTrash == 0 ? "" : " and the Trash"))).font(.title2.weight(.semibold))
                     if !org.asked.isEmpty { Text(org.asked).foregroundStyle(.secondary) }
                     Text("Click a name to change it\(org.plan.contains(where: \.canChoose) ? ", pick another category on the right" : ""), or untick what should stay.").foregroundStyle(.secondary)
                 }
