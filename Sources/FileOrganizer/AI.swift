@@ -22,15 +22,28 @@ struct QwenChoice {
     let id: String
     let label: String
     let gigabytes: Double
+    /// What it learned from sorting files: only the trained part (`adapter_config.json` and `adapters.safetensors`), or a whole trained model.
+    var lessons: URL? = nil
 
-    static let options = [
+    static let small = "mlx-community/Qwen3.5-4B-MLX-4bit"
+    private static let plain = [
         QwenChoice(id: "mlx-community/Qwen3.5-9B-MLX-4bit", label: "Qwen 3.5 9B (best)", gigabytes: 6.0),
-        QwenChoice(id: "mlx-community/Qwen3.5-4B-MLX-4bit", label: "Qwen 3.5 4B (faster)", gigabytes: 3.0),
+        QwenChoice(id: small, label: "Qwen 3.5 4B (faster)", gigabytes: 3.0),
     ]
+
+    /// A trained one is only a choice on a Mac that has it, and never picked automatically.
+    static var options: [QwenChoice] {
+        let folder = Memory.url.deletingLastPathComponent().appendingPathComponent("Trained", isDirectory: true)
+        return plain + (FileManager.default.fileExists(atPath: folder.path) ? [trained(in: folder)] : [])
+    }
+
+    static func trained(in folder: URL) -> QwenChoice {
+        QwenChoice(id: "trained", label: "Qwen 3.5 4B trained to sort files (trial)", gigabytes: 3.0, lessons: folder)
+    }
 
     static var memoryGB: Double { Double(ProcessInfo.processInfo.physicalMemory) / 1_073_741_824 }
 
-    static var automatic: QwenChoice { memoryGB >= 15 ? options[0] : options[1] }
+    static var automatic: QwenChoice { memoryGB >= 15 ? plain[0] : plain[1] }
 
     static func saved() -> QwenChoice {
         let id = UserDefaults.standard.string(forKey: "qwenModel") ?? ""
@@ -57,16 +70,8 @@ final class AIEngine: ObservableObject {
     /// Set by the command line tool to use Ollama instead of the built-in model.
     var ollamaOnly: String?
 
-    /// A folder with what the small Qwen learned from sorting files: only the trained part (`adapter_config.json` and
-    /// `adapters.safetensors`) or a whole trained model. It comes with the app; the setting is for trying another one.
-    private var lessons = UserDefaults.standard.string(forKey: "trainedAdapter").map { URL(fileURLWithPath: $0, isDirectory: true) }
-        ?? Bundle.main.url(forResource: "Trained", withExtension: nil)
-
-    /// The command line tool uses this one, always with the small Qwen it was trained on.
-    func use(trained folder: URL) {
-        lessons = folder
-        choice = QwenChoice.options[1]
-    }
+    /// The command line tool uses this one, whatever is chosen in Settings.
+    func use(trained folder: URL) { choice = .trained(in: folder) }
 
     /// Loads Qwen (downloading it the first time). Safe to call many times.
     func prepare() async {
@@ -77,15 +82,14 @@ final class AIEngine: ObservableObject {
         defer { loading = false }
         status = "Loading \(choice.label)…"
         MLX.Memory.cacheLimit = 1 << 30         // used memory is kept for the next question, by default without a real limit
-        let small = choice.id == QwenChoice.options[1].id
-        let part = small ? lessons.flatMap { FileManager.default.fileExists(atPath: $0.appendingPathComponent("adapter_config.json").path) ? $0 : nil } : nil
-        let whole = small && part == nil ? lessons : nil
+        let part = choice.lessons.flatMap { FileManager.default.fileExists(atPath: $0.appendingPathComponent("adapter_config.json").path) ? $0 : nil }
+        let whole = part == nil ? choice.lessons : nil
+        let model = choice.lessons == nil ? choice.id : QwenChoice.small
         do {
             let c = try await VLMModelFactory.shared.loadContainer(
                 from: #hubDownloader(),
                 using: #huggingFaceTokenizerLoader(),
-                configuration: whole.map { ModelConfiguration(directory: $0, extraEOSTokens: ["<|im_end|>"]) }
-                    ?? ModelConfiguration(id: choice.id, extraEOSTokens: ["<|im_end|>"]),
+                configuration: whole.map { ModelConfiguration(directory: $0, extraEOSTokens: ["<|im_end|>"]) } ?? ModelConfiguration(id: model, extraEOSTokens: ["<|im_end|>"]),
                 progressHandler: { p in
                     let f = p.fractionCompleted
                     Task { @MainActor in
@@ -97,15 +101,15 @@ final class AIEngine: ObservableObject {
                     }
                 }
             )
-            var trained = whole != nil
+            var problem = ""
             if let part {
-                do { try await Qwen.learn(from: part, container: c); trained = true }
-                catch { print("The trained part couldn't load (\(error.localizedDescription)).") }
+                do { try await Qwen.learn(from: part, container: c) }
+                catch { problem = " The trained part couldn't load (\(error.localizedDescription)), so this is the normal Qwen 3.5 4B."; print(problem) }
             }
             container = c
             downloadProgress = nil
             kind = .qwen
-            status = "\(choice.label)\(trained ? ", trained to sort files," : "") is running on this Mac. Private and free; nothing leaves your computer."
+            status = "\(choice.label) is running on this Mac. Private and free; nothing leaves your computer.\(problem)"
         } catch {
             downloadProgress = nil
             await fallback(reason: "Qwen couldn't load (\(error.localizedDescription)).")
