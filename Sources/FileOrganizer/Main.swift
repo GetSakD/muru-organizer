@@ -2,7 +2,7 @@ import Foundation
 
 /// Opens the window, or runs one cleanup in Terminal:
 ///   FileOrganizer --preview ~/Downloads
-///   FileOrganizer --clean ~/Downloads [--rule "leave zip files alone"] [--redo] [--ollama MODEL]
+///   FileOrganizer --clean ~/Downloads [--rule "leave zip files alone"] [--redo] [--ollama MODEL] [--trained FOLDER]
 ///   FileOrganizer --clean ~/Desktop --ask "put bank statements in a folder called Taxes"
 ///   FileOrganizer --storage ~/Downloads
 ///   FileOrganizer --prepare [--ollama MODEL]   gets new files ready in folders that were organized before; moves nothing
@@ -92,6 +92,7 @@ enum Main {
             switch args[i] {
             case "--rule" where i + 1 < args.count: extra.append(args[i + 1]); i += 1
             case "--ollama" where i + 1 < args.count: org.ai.ollamaOnly = args[i + 1]; i += 1
+            case "--trained" where i + 1 < args.count: org.ai.use(trained: URL(fileURLWithPath: (args[i + 1] as NSString).expandingTildeInPath, isDirectory: true)); i += 1
             case "--ask" where i + 1 < args.count: request = Request(args[i + 1]); i += 1
             case "--redo": org.redo = true
             default: print("I don't know \(args[i])"); exit(2)

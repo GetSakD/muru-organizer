@@ -57,6 +57,15 @@ final class AIEngine: ObservableObject {
     /// Set by the command line tool to use Ollama instead of the built-in model.
     var ollamaOnly: String?
 
+    /// A folder with what the small Qwen learned from sorting files (`adapter_config.json` and `adapters.safetensors`). Only for trying it out.
+    private var lessons = UserDefaults.standard.string(forKey: "trainedAdapter").map { URL(fileURLWithPath: $0, isDirectory: true) }
+
+    /// The command line tool uses this one, always with the small Qwen it was trained on.
+    func use(trained folder: URL) {
+        lessons = folder
+        choice = QwenChoice.options[1]
+    }
+
     /// Loads Qwen (downloading it the first time). Safe to call many times.
     func prepare() async {
         if let ollamaOnly { ollamaModel = ollamaOnly; kind = .ollama; status = "Using Ollama"; return }
@@ -82,10 +91,15 @@ final class AIEngine: ObservableObject {
                     }
                 }
             )
+            var trained = false
+            if let lessons, choice.id == QwenChoice.options[1].id {
+                do { try await Qwen.learn(from: lessons, container: c); trained = true }
+                catch { print("The trained part couldn't load (\(error.localizedDescription)).") }
+            }
             container = c
             downloadProgress = nil
             kind = .qwen
-            status = "\(choice.label) is running on this Mac. Private and free; nothing leaves your computer."
+            status = "\(choice.label)\(trained ? ", trained to sort files," : "") is running on this Mac. Private and free; nothing leaves your computer."
         } catch {
             downloadProgress = nil
             await fallback(reason: "Qwen couldn't load (\(error.localizedDescription)).")
@@ -193,6 +207,19 @@ enum Qwen {
     final class Seen: @unchecked Sendable {
         struct Start { let key: String, tokens: [Int], cache: [KVCache], state: LMOutput.State }
         var starts: [Start] = []
+    }
+
+    /// Adds what was learned in training to the model in memory. The downloaded model itself stays as it is.
+    static func learn(from folder: URL, container: ModelContainer) async throws {
+        let adapter = try LoRAContainer.from(directory: folder)
+        // "-1", every layer in the training tools, would crash here
+        guard adapter.configuration.numLayers > 0 else {
+            throw NSError(domain: "AI", code: 2, userInfo: [NSLocalizedDescriptionKey: "num_layers has to be a number above 0"])
+        }
+        try await container.perform { context in
+            try adapter.load(into: context.model)       // fails when a name in it doesn't belong to this model
+            eval(context.model.parameters())
+        }
     }
 
     static func answer(_ prompt: String, instructions: String, images: [CGImage], container: ModelContainer, seen: Seen, maxTokens: Int) async throws -> (String, String) {
