@@ -57,7 +57,8 @@ final class AIEngine: ObservableObject {
     /// Set by the command line tool to use Ollama instead of the built-in model.
     var ollamaOnly: String?
 
-    /// A folder with what the small Qwen learned from sorting files (`adapter_config.json` and `adapters.safetensors`). Only for trying it out.
+    /// A folder with what the small Qwen learned from sorting files: only the trained part (`adapter_config.json` and
+    /// `adapters.safetensors`) or a whole trained model. Only for trying it out.
     private var lessons = UserDefaults.standard.string(forKey: "trainedAdapter").map { URL(fileURLWithPath: $0, isDirectory: true) }
 
     /// The command line tool uses this one, always with the small Qwen it was trained on.
@@ -75,11 +76,15 @@ final class AIEngine: ObservableObject {
         defer { loading = false }
         status = "Loading \(choice.label)…"
         MLX.Memory.cacheLimit = 1 << 30         // used memory is kept for the next question, by default without a real limit
+        let small = choice.id == QwenChoice.options[1].id
+        let part = small ? lessons.flatMap { FileManager.default.fileExists(atPath: $0.appendingPathComponent("adapter_config.json").path) ? $0 : nil } : nil
+        let whole = small && part == nil ? lessons : nil
         do {
             let c = try await VLMModelFactory.shared.loadContainer(
                 from: #hubDownloader(),
                 using: #huggingFaceTokenizerLoader(),
-                configuration: ModelConfiguration(id: choice.id, extraEOSTokens: ["<|im_end|>"]),
+                configuration: whole.map { ModelConfiguration(directory: $0, extraEOSTokens: ["<|im_end|>"]) }
+                    ?? ModelConfiguration(id: choice.id, extraEOSTokens: ["<|im_end|>"]),
                 progressHandler: { p in
                     let f = p.fractionCompleted
                     Task { @MainActor in
@@ -91,9 +96,9 @@ final class AIEngine: ObservableObject {
                     }
                 }
             )
-            var trained = false
-            if let lessons, choice.id == QwenChoice.options[1].id {
-                do { try await Qwen.learn(from: lessons, container: c); trained = true }
+            var trained = whole != nil
+            if let part {
+                do { try await Qwen.learn(from: part, container: c); trained = true }
                 catch { print("The trained part couldn't load (\(error.localizedDescription)).") }
             }
             container = c
