@@ -256,8 +256,8 @@ if echo "$got" | grep -q "huge"; then echo "it looked for more than was asked"; 
 got="$(binned "delete all duplicates" "yes" "delete all duplicates")"; says "Moved 2 files"; says "There are no duplicates"
 [ "$(ls "$T/bin")" = "$(printf 'arm (1).stl\narm copy.stl')" ] && [ -f "$D/arm.stl" ] && [ -f "$D/hw3 copy.txt" ] || { ls "$D" "$T/bin"; exit 1; }
 cp "$D/arm.stl" "$D/arm copy.stl"; touch -t 202612010900 "$D"/*; rm -f "$T/bin/"*
-got="$(printf '%s\n' "I need you to open the Talking Files folder and find all the duplicates and then delete all the duplicates but keep one copy of it." "Yes, that is right, but I needed to be specific." "no" "stop" | "$BIN" --talk --ollama fake --trash "$T/bin")"
-says "look for duplicates in"; says "move the extra copies to the Trash, so one of each stays. Is that right?"
+got="$(printf '%s\n' "I need you to open the Talking Files folder and find all the duplicates and then delete all the duplicates but keep one copy of it." "Yes, that is right, but I needed to be specific." "no" "stop" | "$BIN" --talk --ollama fake --trash "$T/bin")"; says "in Talking Files. It's “arm copy.stl”."
+says "look for duplicates in Talking Files"; says "move the extra copies to the Trash, so one of each stays. Is that right?"
 if echo "$got" | grep -qE "huge|organize everything"; then echo "it wasn't specific"; echo "$got"; exit 1; fi
 echo "== files they describe exactly can go to the Trash too, and only those"
 rm "$D"/arm*; rm -f "$T/bin/"*; echo x > "$D/old.png"; echo x > "$D/new.png"; echo y > "$D/old.jpg"; touch -t 202501010900 "$D"/*.png "$D/old.jpg"; before="$(cd "$D" && ls)"
@@ -273,7 +273,7 @@ got="$(binned "delete the duplicate md files but keep the one in the Keep folder
 
 echo "== a folder that is there is where they mean, without the word folder"
 mkdir "$D/Misc"; mv "$D/Keep/a copy.md" "$D/Misc/"
-got="$(binned "find duplicates in Keep" "find duplicates in Purple" "rename everything in Misc to Thing 1, Thing 2 and so on" "yes")"; says "duplicates in Keep"; says "couldn't find a folder called Purple"; says "a copy.md becomes Thing 1.md"
+got="$(binned "find duplicates in Keep" "delete the md files in Misc" "no" "find duplicates in Purple" "rename everything in Misc to Thing 1, Thing 2 and so on" "yes")"; says "duplicates in Keep"; says "MD files in Misc. Should I move the 1 ticked"; says "couldn't find a folder called Purple"; says "a copy.md becomes Thing 1.md"
 [ -f "$D/Misc/Thing 1.md" ] && [ -f "$D/new.png" ] || { ls -R "$D"; exit 1; }
 got="$(binned "put school stuff in School, work stuff in Work and everything else in Misc")"; says "Everything about “school” in Talking Files, into a folder called School."
 

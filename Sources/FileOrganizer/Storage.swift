@@ -35,6 +35,7 @@ struct StorageReport {
     var installers: [StoredFile] = []
     var duplicates: [[StoredFile]] = []     // each set has the same contents; the first one is the best to keep
     var large: [StoredFile] = []
+    var skippedSmall = false                // the whole home folder has too many small files to compare
     var asked: [StoredFile] = []            // the ones someone described: "screenshots older than a year"
 
     var all: [StoredFile] { installers + duplicates.flatMap { $0 } + large + asked }
@@ -50,11 +51,14 @@ struct StorageReport {
         let copies = duplicates.flatMap { $0.dropFirst() }
         let parts = [part(asked, "file", "files"), part(copies, "extra copy", "extra copies"), part(large, r.count == nil ? "huge file" : "file", r.count == nil ? "huge files" : "files"),
                      part(installers, "old installer", "old installers")].compactMap { $0 }
-        let what = r.clutterText(in: folder)
+        let what = r.clutterText(in: folder), small = skippedSmall && r.clutter.contains(.duplicates) ? " I left out files under 100 KB. Name a folder, and I'll compare those too." : ""
         guard !parts.isEmpty else {
-            return r.clutter == [.duplicates] ? "There are no \(what): no two files have the same contents." : r.clutter == [.asked] ? "I didn't find any files like that. I looked for: \(what)." : "I didn't find any \(what)."
+            return r.clutter == [.duplicates] ? "There are no \(what): no two files have the same contents." + small : r.clutter == [.asked] ? "I didn't find any files like that. I looked for: \(what)." : "I didn't find any \(what)."
         }
         var s = "I found \(Dialog.list(parts))" + (r.filters ? ". I looked for: \(what)." : " in \(folder).")
+        // a few are named, so nobody has to look for them
+        if (1...3).contains(copies.count) { s += " \(copies.count == 1 ? "It's" : "They're") \(Dialog.list(copies.map { "“\($0.url.lastPathComponent)”" }))." }
+        s += small
         guard !ticked.isEmpty else { return s + " \(copies.count + large.count + installers.count + asked.count == 1 ? "It's" : "They're") on the screen. Tick what should go to the Trash and press Move to Trash." }
         if !copies.isEmpty { s += " One of each stays: " + (r.keepIn.map { "the one in \($0) if there is one." } ?? (r.keepNewest ? "the newest one." : "the oldest one with the cleanest name.")) }
         return s + " Should I move the \(ticked.count) ticked file\(ticked.count == 1 ? "" : "s") to the Trash? You can put them back from there."
@@ -84,7 +88,7 @@ enum StorageScan {
         progress("Looking through \(root.lastPathComponent)…")
         walk(root, inside: nil, quiet: asked == nil ? 5 * 60 : Request.quiet, into: &files, progress: progress)
 
-        var report = StorageReport()
+        var report = StorageReport(skippedSmall: asked != nil && smallest > 1)
         if let asked, asked.filters {
             files = files.filter { f in
                 asked.fits(OrgUnit(url: f.url, kind: .file)) && (!asked.looseOnly || f.url.deletingLastPathComponent().path == root.path)

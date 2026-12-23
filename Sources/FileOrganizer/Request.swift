@@ -366,6 +366,12 @@ struct Request {
             front = g[1].lowercased().hasPrefix("download") ? "Downloads" : g[1].capitalized
             t = " " + g[2]
         }
+        // "open the Robotics folder and find…"
+        if front == nil, let g = Rx.groups("(?i)^\\W*(?:(?:i\\s+(?:want|need)\\s+you\\s+to|can you|could you|just|now)\\s+)*(?:(?:go|look)\\s+(?:in|into|to|inside|through)|open(?: up)?|in|inside)\\s+(?:my |the )?(?:folder\\s+(?:called |named )?[\"“]?([^,.\"”]+?)[\"”]?|[\"“]?((?:(?!(?:and|then|folder)\\b)[^,.\"”\\s]+\\s+){1,5}?)folder)[\\s,]*(?:(?:\\b(?:and|then|i\\s+(?:want|need)\\s+you\\s+to|please|can you|could you|just|to|in (?:there|it))\\b)[\\s,]*)+((?:\(Self.verbs)|take|find|get|remove|keep|pick|bring|send|show|look for)\\b.*)$", in: t),
+           !Rx.has("(?i)^(?:this|that|a|one|every|each|same|new)\\b", (g[1] + g[2]).trimmingCharacters(in: .whitespaces)), !Rx.has("(?i)\\b(?:from|on|inside|out of)\\s+(?:my |the )?(?:desktop|downloads?)\\b", g[3]) {
+            front = clean(g[1] + g[2])
+            t = " " + g[3]
+        }
         t = Rx.replace("(?i)[ ,]*\\b(?:(?:but|and)\\s+)?(?:keep|with|make|have)\\s+(?:sub-?)?folders?\\s+(?=by\\b)", in: t, with: " ")
         t = Rx.replace("(?i)\\b(every|each|any) (?:single|last)\\b", in: t, with: "$1")
         t = Rx.replace("(?i)\\bout of (?=(?:my |the )?(?:\(Self.places))\\b)", in: t, with: "from ")
@@ -1073,12 +1079,18 @@ struct Request {
         let before = ns.substring(to: m.range.location), after = ns.substring(from: m.range.location + m.range.length), at = m.range(at: 1), name = ns.substring(with: at)
         if Rx.has("(?i)\\b(?:put|move|send|dump|group|collect|gather|throw|store|combine)\\b", before), !Rx.has("(?i)^\\W*(?:(?:in)?to\\b|in an?\\b)", after) { return text }
         // also next to the folder they were in last
-        let near = [current] + (current.path.hasPrefix(Rules.home.path + "/") ? [current.deletingLastPathComponent()] : []) + Place.standard.map(\.url)
+        let near = around(current)
         let there = near.contains { d in
             ((try? FileManager.default.contentsOfDirectory(at: d, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? [])
                 .contains { Planner.normalize($0.lastPathComponent) == Planner.normalize(name) && Inventory.isDir($0) && !Inventory.isBundle($0) }
         }
         return there ? ns.substring(to: m.range.location) + "in my \(name) folder" + after : text
+    }
+
+    /// The folder they're in, the one around it, and the usual places.
+    private static func around(_ current: URL) -> [URL] {
+        let up = current.deletingLastPathComponent()
+        return [current] + (up.path == Rules.home.path || up.pathComponents.count < 3 ? [] : [up]) + Place.standard.map(\.url)
     }
 
     /// The folder it names. Looks in the usual places, a few levels down. nil if there is no such folder.
@@ -1136,7 +1148,8 @@ struct Request {
             if !Inventory.isDir(current.appendingPathComponent(place)) { return Rules.home.appendingPathComponent(name) }
         }
         let wanted = Planner.normalize(place)
-        var level = [current] + ["Desktop", "Downloads", "Documents", "Pictures", "Movies"].map { Rules.home.appendingPathComponent($0) }
+        var level = around(current)
+        if let hit = level.dropFirst().first(where: { $0.path == current.deletingLastPathComponent().path }).map({ $0.appendingPathComponent(place) }), Inventory.isDir(hit) { return hit }
         for _ in 0..<4 {
             if let hit = level.first(where: { Planner.normalize($0.lastPathComponent) == wanted }) { return hit }
             level = level.flatMap { d in

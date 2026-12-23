@@ -605,3 +605,5 @@ put photos from december 5 2025 in a folder called Party  =>  Photos in here, fr
 move pdfs made between november 1 2025 and november 15 2025 to documents  =>  PDFs in here, moved to Documents, from November 1, 2025 to November 15, 2025
 move files from after 2024 to a folder called New  =>  Everything in here, after 2024, into a folder called New
 put files newer than 3 days in a folder called Fresh  =>  Everything in here, from the last 3 days, into a folder called Fresh
+I need you to open the Robotics folder and find all the duplicates and delete them but keep one copy  =>  duplicates in Robotics, to the Trash
+in my Robotics folder i want you to put all the stl files in a folder called Prints  =>  STL files in Robotics, into a folder called Prints
