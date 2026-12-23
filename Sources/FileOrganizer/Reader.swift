@@ -15,6 +15,22 @@ struct FileContent {
     var writing: Int { visual.components(separatedBy: Reader.textMark).dropFirst().first?.count ?? 0 }
 }
 
+/// Lets Vision look at a few pictures at a time. All of them at once isn't faster, because they share one chip, and it takes
+/// a lot of memory and heat while Qwen is working too.
+enum Eyes {
+    private static let turn = NSCondition()
+    nonisolated(unsafe) private static var busy = 0
+
+    static func look<T>(_ work: () -> T) -> T {
+        turn.lock()
+        while busy >= (ProcessInfo.processInfo.thermalState == .nominal ? 4 : 2) { turn.wait() }
+        busy += 1
+        turn.unlock()
+        defer { turn.lock(); busy -= 1; turn.broadcast(); turn.unlock() }
+        return work()
+    }
+}
+
 /// Reads files with Apple's built-in frameworks: PDFKit, Vision (text + photo recognition),
 /// AVFoundation (video frames) and Quick Look (previews of everything else).
 enum Reader {
@@ -189,7 +205,7 @@ enum Reader {
         ocr.usesLanguageCorrection = true
         let classify = VNClassifyImageRequest()
         let handler = VNImageRequestHandler(cgImage: image, options: [:])
-        try? handler.perform([ocr, classify])
+        Eyes.look { try? handler.perform([ocr, classify]) }
 
         let lines = (ocr.results ?? []).compactMap { $0.topCandidates(1).first?.string }
         let labels = (classify.results ?? [])

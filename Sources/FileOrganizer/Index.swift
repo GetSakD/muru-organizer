@@ -135,7 +135,7 @@ enum Clusterer {
         if let known = prints.object(forKey: key) { return known }
         guard let img = Reader.imageThumbnail(url, maxPixels: 360) else { return nil }
         let req = VNGenerateImageFeaturePrintRequest()
-        try? VNImageRequestHandler(cgImage: img, options: [:]).perform([req])
+        Eyes.look { try? VNImageRequestHandler(cgImage: img, options: [:]).perform([req]) }
         if let new = req.results?.first { prints.setObject(new, forKey: key) }
         return req.results?.first
     }

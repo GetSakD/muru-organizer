@@ -330,6 +330,9 @@ final class Organizer: ObservableObject {
     /// Waits for the scan that is running.
     func scanDone() async { await scanTask?.value }
 
+    /// macOS says the Mac is hot and slows it down. Going on would make it hotter and gain nothing.
+    nonisolated static var isHot: Bool { [.serious, .critical].contains(ProcessInfo.processInfo.thermalState) }
+
     /// Fills `plan`. Nothing moves.
     func scan(folder: URL, extraRules: [String] = [], request: Request? = nil) async {
         root = folder
@@ -390,6 +393,16 @@ final class Organizer: ObservableObject {
                         background: Bool = false) async -> [(OrgUnit, AIAnswer, Date)] {
         func show(_ change: () -> Void) { if !background { change() } }
         var stopped: Bool { Task.isCancelled || (background && !Self.hasPowerToSpare) }
+        /// Waits while the Mac is hot, and then says if the scan was stopped.
+        func rested() async -> Bool {
+            if Self.isHot && !stopped {
+                let t0 = Date()
+                show { current = "Your Mac is hot, so this waits until it has cooled down…"; minutesLeft = nil }
+                repeat { try? await Task.sleep(for: .seconds(5)) } while Self.isHot && !stopped
+                ScanLog.note(String(format: "waited %.0fs for the Mac to cool down", Date().timeIntervalSince(t0)))
+            }
+            return !stopped
+        }
         ScanLog.on = !background
         defer { ScanLog.on = true }
         var answers: [(OrgUnit, AIAnswer, Date)] = []
@@ -443,7 +456,7 @@ final class Organizer: ObservableObject {
         let desk = Desk(), early = todo
         let reading = Task.detached(priority: .utility) {
             for batch in Self.makeBatches(Clusterer.group(early)).prefix(8) {
-                if Task.isCancelled { return }
+                if Task.isCancelled || Self.isHot { return }
                 await desk.read(batch.map { $0[0] })
             }
         }
@@ -458,7 +471,7 @@ final class Organizer: ObservableObject {
         // the rules changed: the AI only looks again at the files that a rule could be about
         if !check.isEmpty {
             show { current = "Applying your rules to files it already knows…" }
-            let hits = await ruled(check.map { line($0.0, $0.2.title, $0.2.branch) }, by: ruleList) { stopped }
+            let hits = await ruled(check.map { line($0.0, $0.2.title, $0.2.branch) }, by: ruleList, goOn: rested)
             for (i, (u, e, a)) in check.enumerated() {
                 if hits.contains(i) { resort.append((u, e)); continue }
                 memory.store(u.url, isFolder: u.isFolder, a, rules: key, backup: e.backup, unopened: e.unopened)
@@ -471,7 +484,7 @@ final class Organizer: ObservableObject {
         var toRule: [Named] = []
         if !ruleList.isEmpty && !named.isEmpty {
             show { current = "Checking your rules…" }
-            let hits = await ruled(named.map { $0.line + " | " + $0.unit.url.lastPathComponent }, by: ruleList) { stopped }
+            let hits = await ruled(named.map { $0.line + " | " + $0.unit.url.lastPathComponent }, by: ruleList, goOn: rested)
             toRule = named.indices.filter(hits.contains).map { named[$0] }
             named = named.indices.filter { !hits.contains($0) }.map { named[$0] }
         }
@@ -485,7 +498,7 @@ final class Organizer: ObservableObject {
             let size = withRules ? 12 : Names.batchSize
             different += groups.count
             for start in stride(from: 0, to: groups.count, by: size) {
-                if stopped { break }
+                guard await rested() else { break }
                 let part = Array(groups[start..<min(start + size, groups.count)])
                 show { current = "Sorting by name: " + part.prefix(3).map(\.[0].title).joined(separator: ", ") + "…" }
                 let t0 = Date()
@@ -507,7 +520,7 @@ final class Organizer: ObservableObject {
         }
         // what it remembers and a rule could be about, without opening the files
         for start in stride(from: 0, to: resort.count, by: 12) {
-            if stopped { break }
+            guard await rested() else { break }
             let part = Array(resort[start..<min(start + 12, resort.count)])
             show { current = "Applying your rules to files it already knows…" }
             let t0 = Date()
@@ -541,7 +554,7 @@ final class Organizer: ObservableObject {
         let opening = Date(), before = done
         defer { ahead.forEach { $0.cancel() } }
         for (bi, batch) in batches.enumerated() {
-            if stopped { break }
+            guard await rested() else { break }
             let start = Date()
             while ahead.count < 3 && bi + ahead.count < batches.count {
                 let b = batches[bi + ahead.count]
@@ -782,7 +795,7 @@ final class Organizer: ObservableObject {
         return out
     }
 
-    /// Reads a batch of items at the same time (4 at once).
+    /// Reads a batch of items at the same time.
     nonisolated static func prepareAll(_ sets: [[OrgUnit]], root: URL, desk: Desk) async -> [Prepared] {
         await withTaskGroup(of: (Int, Prepared).self) { g in
             for (i, s) in sets.enumerated() { g.addTask { (i, await prepare(s, root: root, desk: desk)) } }
@@ -856,10 +869,10 @@ final class Organizer: ObservableObject {
     }
 
     /// Which of these the person's rules could be about. A quick question for 40 at a time, so only those need a closer look.
-    private func ruled(_ lines: [String], by rules: [String], stopped: () -> Bool) async -> Set<Int> {
+    private func ruled(_ lines: [String], by rules: [String], goOn: () async -> Bool) async -> Set<Int> {
         var hits = Set<Int>()
         for start in stride(from: 0, to: lines.count, by: Request.pickSize) {
-            if stopped() { break }
+            guard await goOn() else { break }
             let part = Array(lines[start..<min(start + Request.pickSize, lines.count)]), t0 = Date()
             let s = try? await ai.ask(CustomRules.prompt(part, rules: rules), images: [], maxTokens: 250)
             hits.formUnion((s.flatMap { Request.parsePick($0, count: part.count) } ?? Set(part.indices)).map { $0 + start })

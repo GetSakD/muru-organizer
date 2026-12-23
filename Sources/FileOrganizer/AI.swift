@@ -65,6 +65,7 @@ final class AIEngine: ObservableObject {
         loading = true
         defer { loading = false }
         status = "Loading \(choice.label)…"
+        MLX.Memory.cacheLimit = 1 << 30         // used memory is kept for the next question, by default without a real limit
         do {
             let c = try await VLMModelFactory.shared.loadContainer(
                 from: #hubDownloader(),
