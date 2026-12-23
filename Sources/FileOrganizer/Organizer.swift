@@ -719,7 +719,7 @@ final class Organizer: ObservableObject {
             Prompt.lastBatchSize = 4           // room for the longest list of numbers
             var hits: Set<Int>?
             for _ in 0..<2 where hits == nil && !Task.isCancelled {
-                if let s = try? await ai.ask(r.pickPrompt(lines), images: []) { ScanLog.raw(s); hits = Request.parsePick(s, count: lines.count) }
+                if let s = try? await ai.ask(r.pickPrompt(lines), images: [], sorting: true) { ScanLog.raw(s); hits = Request.parsePick(s, count: lines.count) }
             }
             guard var hits, !Task.isCancelled else { return nil }
             if hits.count == lines.count && hits.count > 1 { hits = await doubted(r, lines) }
@@ -733,7 +733,7 @@ final class Organizer: ObservableObject {
     private func doubted(_ r: Request, _ lines: [String]) async -> Set<Int> {
         let half = lines.count / 2, blank = ["Blank Page | Documents | page one.txt | ", "Empty Page | Documents | page two.txt | "]
         let mixed = [blank[0]] + lines[..<half] + [blank[1]] + lines[half...]
-        if let s = try? await ai.ask(r.pickPrompt(mixed), images: []), let hits = Request.parsePick(s, count: mixed.count) {
+        if let s = try? await ai.ask(r.pickPrompt(mixed), images: [], sorting: true), let hits = Request.parsePick(s, count: mixed.count) {
             ScanLog.raw("asked again: " + s)
             if !hits.contains(0) && !hits.contains(half + 1) { return Set(hits.map { $0 <= half ? $0 - 1 : $0 - 2 }) }
         }
