@@ -988,13 +988,16 @@ struct SettingsView: View {
             if !org.rules.isEmpty { Section("Your rules") { RulesList() } }
             Section {
                 AIBadge()
-                Picker("Model", selection: Binding(get: { ai.choice.id }, set: { id in
-                    if let c = QwenChoice.options.first(where: { $0.id == id }) { Task { await ai.switchModel(c) } }
-                })) {
-                    ForEach(QwenChoice.options, id: \.id) { Text("\($0.label), about \(Int($0.gigabytes)) GB").tag($0.id) }
+                let models = QwenChoice.options
+                if models.count > 1 {
+                    Picker("Model", selection: Binding(get: { ai.choice.id }, set: { id in
+                        if let c = models.first(where: { $0.id == id }) { Task { await ai.switchModel(c) } }
+                    })) {
+                        ForEach(models, id: \.id) { Text($0.label).tag($0.id) }
+                    }
+                    Text("The trained one gives better names, but it sounds sure even when it's wrong, so look at the plan before you apply it. Files it already knows keep their answers. Press Forget All below to let it look at everything again.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
-                Text(String(format: "This Mac has %.0f GB of memory. Picked automatically: %@.", QwenChoice.memoryGB, QwenChoice.automatic.label))
-                    .font(.caption).foregroundStyle(.secondary)
             } header: { Text("AI (runs on this Mac)") }
             TalkSettings()
             Section("Memory") {

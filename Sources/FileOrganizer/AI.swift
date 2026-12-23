@@ -17,7 +17,7 @@ enum EngineKind: String {
     case none = "No AI"
 }
 
-/// Which Qwen fits this Mac. Picked automatically from the Mac's memory.
+/// The Qwen that does the work: the normal one, or one that was trained on this Mac.
 struct QwenChoice {
     let id: String
     let label: String
@@ -25,29 +25,21 @@ struct QwenChoice {
     /// What it learned from sorting files: only the trained part (`adapter_config.json` and `adapters.safetensors`), or a whole trained model.
     var lessons: URL? = nil
 
-    static let small = "mlx-community/Qwen3.5-4B-MLX-4bit"
-    private static let plain = [
-        QwenChoice(id: "mlx-community/Qwen3.5-9B-MLX-4bit", label: "Qwen 3.5 9B (best)", gigabytes: 6.0),
-        QwenChoice(id: small, label: "Qwen 3.5 4B (faster)", gigabytes: 3.0),
-    ]
+    static let normal = QwenChoice(id: "mlx-community/Qwen3.5-4B-MLX-4bit", label: "Qwen 3.5 4B", gigabytes: 3.0)
 
-    /// A trained one is only a choice on a Mac that has it, and never picked automatically.
+    /// A trained one is only a choice on a Mac that has it.
     static var options: [QwenChoice] {
         let folder = Memory.url.deletingLastPathComponent().appendingPathComponent("Trained", isDirectory: true)
-        return plain + (FileManager.default.fileExists(atPath: folder.path) ? [trained(in: folder)] : [])
+        return [normal] + (FileManager.default.fileExists(atPath: folder.path) ? [trained(in: folder)] : [])
     }
 
     static func trained(in folder: URL) -> QwenChoice {
-        QwenChoice(id: "trained", label: "Qwen 3.5 4B trained to sort files (trial)", gigabytes: 3.0, lessons: folder)
+        QwenChoice(id: "trained", label: "Qwen 3.5 4B, trained to sort files (trial)", gigabytes: 3.0, lessons: folder)
     }
 
-    static var memoryGB: Double { Double(ProcessInfo.processInfo.physicalMemory) / 1_073_741_824 }
-
-    static var automatic: QwenChoice { memoryGB >= 15 ? plain[0] : plain[1] }
-
     static func saved() -> QwenChoice {
-        let id = UserDefaults.standard.string(forKey: "qwenModel") ?? ""
-        return options.first { $0.id == id } ?? automatic
+        let id = UserDefaults.standard.string(forKey: "model") ?? ""
+        return options.first { $0.id == id } ?? options.last ?? normal          // the trained one, until they pick the other
     }
 }
 
@@ -84,7 +76,7 @@ final class AIEngine: ObservableObject {
         MLX.Memory.cacheLimit = 1 << 30         // used memory is kept for the next question, by default without a real limit
         let part = choice.lessons.flatMap { FileManager.default.fileExists(atPath: $0.appendingPathComponent("adapter_config.json").path) ? $0 : nil }
         let whole = part == nil ? choice.lessons : nil
-        let model = choice.lessons == nil ? choice.id : QwenChoice.small
+        let model = choice.lessons == nil ? choice.id : QwenChoice.normal.id
         do {
             let c = try await VLMModelFactory.shared.loadContainer(
                 from: #hubDownloader(),
@@ -123,7 +115,7 @@ final class AIEngine: ObservableObject {
     }
 
     func switchModel(_ c: QwenChoice) async {
-        UserDefaults.standard.set(c.id, forKey: "qwenModel")
+        UserDefaults.standard.set(c.id, forKey: "model")
         choice = c
         container = nil
         seen = Qwen.Seen()

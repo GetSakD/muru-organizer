@@ -19,7 +19,7 @@ A folder is only made when something goes in it.
 curl -fsSL https://raw.githubusercontent.com/GetSakD/muru-organizer/main/get.sh | bash
 ```
 
-Needs macOS 14 or newer and an Apple chip (M1 or newer). The first time it opens, it downloads its AI model (3 to 6 GB, depending on your Mac's memory). After that your files never leave your Mac.
+Needs macOS 14 or newer and an Apple chip (M1 or newer). The first time it opens, it downloads its AI model (about 3 GB). After that your files never leave your Mac.
 
 ## Use
 
