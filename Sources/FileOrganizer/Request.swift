@@ -109,7 +109,7 @@ struct Request {
         if stay { s += ", only better names" }
         if let byDate { s += ", sorted by \(byDate.rawValue)" }
         if let into { s += ", into a folder called \(into)" }
-        if keepNames { s += ", with the names they have" } else if rename && to != nil { s += ", with better names" }
+        if keepNames { s += ", keeping their names" } else if rename && to != nil { s += ", with better names" }
         return s
     }
 

@@ -328,8 +328,14 @@ struct AskBox: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 if talk.state == .off { TalkButton(size: 30) }
-                TextField("What to organize", text: $text, prompt: Text(talk.state == .off ? "organize the PDFs in Downloads from last week" : "or type it here").foregroundStyle(.tertiary))
+                TextField("What to organize", text: $text, prompt: Text(""))
                     .textFieldStyle(.plain).font(.title3).onSubmit(go)
+                    .background(alignment: .leading) {      // a plain field shows its own example as dark as typed text
+                        if text.isEmpty {
+                            Text(talk.state == .off ? "organize the PDFs in Downloads from last week" : "or type it here")
+                                .font(.title3).foregroundStyle(Color(nsColor: .placeholderTextColor)).lineLimit(1).accessibilityHidden(true)
+                        }
+                    }
                 Button("Go", action: go).buttonStyle(.borderedProminent)
                     .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
             }
@@ -387,9 +393,9 @@ struct CheckCard: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(what).font(.title3.weight(.medium))
                 if let cant = r.cant { Text(cant).font(.callout).foregroundStyle(.orange) }
-                if let next = r.next { Text("After that: \(next)").font(.callout).foregroundStyle(.secondary).lineLimit(2) }
                 Text(count).font(.callout).foregroundStyle(found?.isEmpty == true ? .orange : .secondary).lineLimit(2)
                 if let waiting { Text(waiting).font(.callout).foregroundStyle(.orange) }
+                if let next = r.next { Text("After that: \(next)").font(.callout).foregroundStyle(.secondary).lineLimit(2) }
             }
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 8) {
                 if r.whole == nil { GridRow { Text(r.to == nil ? "Which folder?" : "From"); PlacePicker(place: $org.place) } }
@@ -609,7 +615,7 @@ struct ReviewView: View {
                     }
                 }
             }
-            .listStyle(.inset(alternatesRowBackgrounds: true))
+            .listStyle(.inset)
             Divider()
             HStack {
                 Button("Cancel", role: .cancel) { org.reset() }
@@ -637,7 +643,7 @@ struct ReviewRow: View {
             Toggle("", isOn: $item.include).labelsHidden().toggleStyle(.checkbox).padding(.top, 3)
             Image(nsImage: NSWorkspace.shared.icon(forFile: item.source.path)).resizable().frame(width: 32, height: 32)
             VStack(alignment: .leading, spacing: 3) {
-                Text("was: " + item.source.path.replacingOccurrences(of: Rules.home.path + "/", with: ""))
+                Text("was: " + prettyPath(item.source.path))
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
                 TextField("New name", text: $item.newName).textFieldStyle(.plain).font(.body.weight(.medium))
                 if !item.note.isEmpty {
@@ -759,7 +765,7 @@ struct BrowseView: View {
             }
             .frame(minWidth: 380, idealWidth: 440, maxHeight: .infinity, alignment: .top)
 
-            DetailPane(node: selection)
+            DetailPane(node: selection, nothing: search.count < 2 && roots.isEmpty)
                 .frame(minWidth: 340, maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -804,6 +810,7 @@ struct BrowseView: View {
 
 struct DetailPane: View {
     let node: Node?
+    var nothing = false         // nothing on the left to pick
 
     var body: some View {
         if let n = node {
@@ -831,6 +838,8 @@ struct DetailPane: View {
                 Spacer(minLength: 0)
             }
             .padding()
+        } else if nothing {
+            Color.clear
         } else {
             ContentUnavailableView("Pick something on the left", systemImage: "sidebar.left",
                                    description: Text("Open a folder to see its branches and files."))

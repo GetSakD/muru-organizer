@@ -109,7 +109,7 @@ clean --ask "organize my school stuff" | grep "ws.md"; hasnt "ws.md"; has "holid
 clean --ask "organize the zip files from today" | grep "I didn't find any"; clean --ask "organize unicorns" | grep "I didn't find any"
 clean --ask "organize everything except zips"; has "holiday.zip"; hasnt "IMG_1.jpg"
 
-echo "== kinds of files by their ending, together in one folder, with the names they have and without the AI"
+echo "== kinds of files by their ending, together in one folder, keeping their names and without the AI"
 fresh; mkdir "$T/d/old"; echo x > "$T/d/bracket v2.stl"; echo x > "$T/d/old/part_7.STL"; echo x > "$T/d/hinge.obj"; echo "Chase statement" > "$T/d/scan1.txt"; age; : > "$ASKED"
 clean --ask "stl files and group them all together nothing else leave evrything else untouched"
 has "STL Files/bracket v2.stl"; has "STL Files/part_7.STL"; has "hinge.obj"; has "scan1.txt"; [ -z "$(asked)" ] || { echo "it asked the AI"; exit 1; }
