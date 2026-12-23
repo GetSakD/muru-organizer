@@ -14,7 +14,7 @@ final class Dialog {
     struct Answer { var say: String; var over = false }
 
     /// What a plain "yes" would answer.
-    private enum Question { case none, apply, undo(String), place(String), start(Request), rule(String, then: Request?), show(Lookup.Hit) }
+    private enum Question { case none, apply, undo(String), place(String), start(Request), rule(String, then: Request?), show(Lookup.Hit), trash }
 
     private(set) var lines: [Line] = []
     private var question = Question.none
@@ -27,27 +27,32 @@ final class Dialog {
     /// Typing goes straight to the plan. Someone who talks hears first what it understood, because words are easily misheard.
     var typing = false
     private let org: Organizer
-    private let findSpace: (URL) async -> String
+    /// What a look for duplicates and huge files came to. `ticked` files go to the Trash after a yes.
+    struct Found { var say: String; var ticked = 0 }
+    typealias FindSpace = (_ folder: URL, _ asked: Request) async -> Found
+    private let findSpace: FindSpace
+    private let trash: () async -> String
     private let tell: (String) async -> Void
 
     var waitsForYes: Bool {
         switch question {
         case .none, .place: return false
-        case .apply, .undo, .start, .rule, .show: return true
+        case .apply, .undo, .start, .rule, .show, .trash: return true
         }
     }
 
-    /// `findSpace` looks for duplicates and big files and says what it found. `tell` says something while the work goes on.
-    init(org: Organizer, findSpace: @escaping (URL) async -> String, tell: @escaping (String) async -> Void) {
+    /// `findSpace` looks for duplicates and big files, and `trash` moves the ticked ones to the Trash. `tell` says something while the work goes on.
+    init(org: Organizer, findSpace: @escaping FindSpace, trash: @escaping () async -> String, tell: @escaping (String) async -> Void) {
         self.org = org
         self.findSpace = findSpace
+        self.trash = trash
         self.tell = tell
     }
 
     static let goAhead = "Should I go ahead?"
 
-    static let help = "Tell me which files, and where they should go, in your own words. I show you a plan, and you can write what should be different. I can also find a file, look for duplicates and huge files, and undo a cleanup."
-    static let safe = "I never delete files, and nothing leaves your Mac. You see a plan first, nothing moves before you say yes, and undo puts everything back."
+    static let help = "Tell me which files, and where they should go, in your own words. I show you a plan, and you can write what should be different. I can also find a file, find duplicates and move the copies to the Trash, and undo a cleanup."
+    static let safe = "I never delete files, and nothing leaves your Mac. Files go to the Trash only if you ask for it and say yes. You see a plan first, nothing moves before you say yes, and undo puts everything back."
 
     /// A plan on the screen has its own buttons for yes and no.
     var asksToApply: Bool { if case .apply = question { return true } else { return false } }
@@ -157,6 +162,8 @@ final class Dialog {
         case .start(let r):
             if Self.isYes(t) { return r.action == .storage ? Answer(say: await space(r)) : await organize(r) }
             if Self.isNo(t) { return Answer(say: "Okay, I won't. What should I do instead?") }
+            if r.action == .storage, let better = Self.changedSpace(r, by: said) { return await start(better, .storage) }
+            if r.action == .storage, Rx.has("(?i)^\\W*(?:yes|yeah|yep|yup|sure|ok|okay|right|correct|exactly|that(?:'s| is) (?:right|correct))\\b", said) { return Answer(say: await space(r)) }
             if let rule = CustomRules.fromWords(t) { return askRule(rule, then: r) }
             if r.action != .storage, Rx.has("(?i)^(?:how many|which|what(?:'s| is| are)?)\\b(?: (?:ones?|files?|will|would|are|is|do|does|you|it|they|that|those|these|happens?|going|gonna|to|be|move|moved|organi[sz]e|sort|in|there|exactly))*$", t) {
                 return await describe(r)
@@ -176,6 +183,10 @@ final class Dialog {
                 let next = await start(then, then.action)
                 return Answer(say: done + " " + next.say)
             }
+        case .trash:
+            if Self.isYes(t) { return Answer(say: await andNext(await trash())) }
+            if Self.isNo(t) { return Answer(say: await andNext("Okay, nothing went to the Trash. The list stays on the Storage page.")) }
+            org.nextAsk = nil
         case .show(let hit):
             if Self.isYes(t) || Rx.has("(?i)^(?:open|show)\\b(?:\\s+(?:me|it|that|the|file|first|one|please))*$", t) {
                 org.reveal(hit.url)
@@ -235,7 +246,7 @@ final class Dialog {
         if typing, !reviewing, r.isEverything, r.place == nil, Rx.has("(?i)\\b(?:those|these|them)\\b", t), !Rx.has("(?i)\\b(?:all|everything)\\b", t) { return Answer(say: "Which files do you mean, and where should they go?") }
         if !isQuestion, Self.isClear(r), typing || Rx.has("(?i)\\b(?:\(Request.verbs))\\b", r.text) { return await start(r) }
         if typing, !org.ai.isReady, org.ai.downloadProgress == nil { await org.ai.ready() }
-        if org.ai.isReady, let a = await think(said, about: now, reviewing: reviewing) { return a }
+        if org.ai.isReady, let a = await think(said, about: now?.action == .organize ? now : nil, reviewing: reviewing) { return a }
         if !isQuestion, Rx.has("(?i)\\b(?:\(Request.verbs))\\b", r.text) || r.to != nil || r.newName != nil || !r.notTypes.isEmpty || !r.notAbout.isEmpty { return await start(r) }
         return Answer(say: org.ai.isReady ? "Sorry, I didn't get that. Tell me which files, and where they should go."
             : "My AI is still getting ready, so I only understand simple requests. Try: organize the PDFs in Downloads.")
@@ -313,12 +324,37 @@ final class Dialog {
         return "I moved \(files(last.moves.count)) in \((last.folder as NSString).lastPathComponent): \(Self.list(to))\(last.byFolder.count > 3 ? ", and some to other folders" : ""). It's all in History."
     }
 
-    private func spaceFolder(_ r: Request) -> Place { r.place.flatMap { p in Place.standard.first { $0.name == p } } ?? Place.everything }
+    private func spaceFolder(_ r: Request) -> Place { typing ? r.folder(current: org.place.url).map { Place($0) } ?? org.place : r.place.flatMap { p in Place.standard.first { $0.name == p } } ?? Place.everything }
 
     private func space(_ r: Request) async -> String {
+        var r = r
+        if r.clutter.isEmpty { r.clutter = Request.allClutter }
+        let folder = spaceFolder(r)
         org.section = .storage
-        await tell("Okay, looking for duplicates, huge files and old installers. This can take a minute.")
-        return Task.isCancelled ? "Okay, I stopped." : await findSpace(spaceFolder(r).url)
+        if typing { org.place = folder }
+        org.nextAsk = r.next
+        let looking = "Looking for \(Self.inside(r.clutterText(in: folder.url == Place.everything.url ? "your home folder" : folder.name))). This can take a minute." + (r.cant.map { " " + $0 } ?? "")
+        await tell(typing ? note(looking) : looking)
+        if Task.isCancelled { return "Okay, I stopped." }
+        let found = await findSpace(folder.url, r)
+        if r.toTrash, found.ticked > 0 { question = .trash; return found.say }
+        return await andNext(found.say)
+    }
+
+    /// "Everything in Downloads" in the middle of a sentence.
+    private static func inside(_ s: String) -> String { s.hasPrefix("Everything") ? "e" + s.dropFirst() : s }
+
+    /// "only the duplicates", "not the installers", "in my downloads", "and delete them". nil if it changes nothing.
+    private static func changedSpace(_ r: Request, by said: String) -> Request? {
+        let new = Request(said)
+        var all = r
+        if Rx.has("(?i)\\b(?:not|no|without|except|skip|forget)\\b", said) {
+            if Rx.has("(?i)\\b(?:huge|large|big)\\b", said) { all.clutter.remove(.large) }
+            if Rx.has("(?i)\\binstallers?\\b", said) { all.clutter.remove(.installers) }
+        } else if new.action == .storage, new.clutter != Request.allClutter { (all.clutter, all.count, all.bySize) = (new.clutter, new.count, new.bySize); all.take(new) }
+        if new.toTrash || Rx.has("(?i)\\b(?:delete|remove|trash|get rid of|throw)\\b.*\\b(?:them|it|those|copies|rest|others?)\\b", said) && !Rx.has("(?i)\\b(?:don't|dont|do not|never)\\b", said) { all.toTrash = true }
+        if let p = new.place { all.place = p }
+        return all.clutter == r.clutter && all.toTrash == r.toTrash && all.place == r.place || all.clutter.isEmpty ? nil : all
     }
 
     /// "organize the photos" + "the one on my desktop" -> one request
@@ -367,8 +403,14 @@ final class Dialog {
             question = .place(r.text)
             return Answer(say: "Which folder should I look in? Desktop, Downloads, or another one?")
         }
+        if typing, action == .storage { return Answer(say: await space(r)) }        // looking changes nothing, so there is nothing to ask first
         question = .start(r)
-        if action == .storage { return Answer(say: "You want me to look for duplicates and huge files in \(spaceFolder(r).name == "Everything" ? "your whole home folder" : spaceFolder(r).name). Is that right?") }
+        if action == .storage {
+            if r.clutter.isEmpty { r.clutter = Request.allClutter }
+            question = .start(r)
+            let then = !r.toTrash || r.clutter == [.large] ? "" : r.clutter == [.duplicates] ? " and move the extra copies to the Trash, so one of each stays" : r.clutter == [.asked] ? " and move them to the Trash" : " and move what you don't need to the Trash"
+            return Answer(say: "You want me to look for \(Self.inside(r.clutterText(in: spaceFolder(r).name == "Everything" ? "your whole home folder" : spaceFolder(r).name)))\(then).\(r.cant.map { " " + $0 } ?? "") Is that right?")
+        }
         let what = r.summary(in: r.place ?? lastPlace.map { Place($0).name } ?? org.place.name)
         let sorted = r.cant != nil ? " " + r.cant! : r.into == nil && r.to == nil && !r.byTopic && !r.stay && r.byDate == nil && r.kinds != nil ? " They'd be sorted by topic, unless you say together." : ""
         let then = r.next.map { " After that comes: \($0)." } ?? ""
@@ -383,7 +425,7 @@ final class Dialog {
         if r.cant == nil || !r.isEmpty {
             if typing {
                 let what = r.summary(in: r.place ?? org.place.name)
-                await tell(note("\(what). I'm looking for them now, and nothing moves yet."))
+                await tell(note("\(what). \(r.cant.map { $0 + " " } ?? "")I'm looking for them now, and nothing moves yet."))
             } else { await tell("Okay, I'm looking. Nothing moves yet.") }
         }
         if Task.isCancelled { return Answer(say: "Okay, I stopped.") }       // End was pressed while it was talking
@@ -546,7 +588,7 @@ final class Dialog {
     /// The AI reads the whole message. nil if it can't be asked.
     private func think(_ said: String, about request: Request?, reviewing: Bool) async -> Answer? {
         var facts = "The folder on the screen: \(org.place.name). Files are sorted into folders by type (\(Taxonomy.types.map(\.name).joined(separator: ", "))) with categories inside them (\(Taxonomy.branches.map(\.name).joined(separator: ", "))), or all together in one folder.\n"
-        facts += "The app can also find a file, find duplicates and huge files, undo a cleanup, and follow rules such as \"always put receipts in Money\". It shows a plan first, and nothing moves before they say yes. Everything stays on this Mac, and nothing is deleted.\n"
+        facts += "The app can also find a file, find duplicates and huge files, undo a cleanup, and follow rules such as \"always put receipts in Money\". It shows a plan first, and nothing moves before they say yes. Everything stays on this Mac. It can move duplicates, old installers and files they describe exactly to the Trash, after a yes.\n"
         facts += "Last cleanup: \(lastCleanup())\n"
         if reviewing {
             let near = org.plan.filter { p in Rx.all("\\p{L}{4,}", in: said.lowercased()).contains { p.newName.lowercased().contains($0) } }

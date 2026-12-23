@@ -35,13 +35,35 @@ struct StorageReport {
     var installers: [StoredFile] = []
     var duplicates: [[StoredFile]] = []     // each set has the same contents; the first one is the best to keep
     var large: [StoredFile] = []
+    var asked: [StoredFile] = []            // the ones someone described: "screenshots older than a year"
 
-    var all: [StoredFile] { installers + duplicates.flatMap { $0 } + large }
-    var isEmpty: Bool { installers.isEmpty && duplicates.isEmpty && large.isEmpty }
+    var all: [StoredFile] { installers + duplicates.flatMap { $0 } + large + asked }
+    var isEmpty: Bool { all.isEmpty }
+
+    /// What they asked to get rid of: all copies but the best one, old installers, and files they described. Huge files are for the person to pick.
+    var spare: Set<String> { Set((duplicates.flatMap { $0.dropFirst() } + installers + asked).map(\.id)) }
+
+    /// What it found, in words. `ticked` is what goes to the Trash after a yes.
+    func words(_ r: Request, in folder: String, ticked: Set<String>) -> String {
+        func size(_ f: [StoredFile]) -> String { ByteCountFormatter.string(fromByteCount: f.reduce(0) { $0 + $1.size }, countStyle: .file) }
+        func part(_ f: [StoredFile], _ one: String, _ many: String) -> String? { f.isEmpty ? nil : "\(f.count) \(f.count == 1 ? one : many) (\(size(f)))" }
+        let copies = duplicates.flatMap { $0.dropFirst() }
+        let parts = [part(asked, "file", "files"), part(copies, "extra copy", "extra copies"), part(large, r.count == nil ? "huge file" : "file", r.count == nil ? "huge files" : "files"),
+                     part(installers, "old installer", "old installers")].compactMap { $0 }
+        let what = r.clutterText(in: folder)
+        guard !parts.isEmpty else {
+            return r.clutter == [.duplicates] ? "There are no \(what): no two files have the same contents." : r.clutter == [.asked] ? "I didn't find any files like that. I looked for: \(what)." : "I didn't find any \(what)."
+        }
+        var s = "I found \(Dialog.list(parts))" + (r.filters ? ". I looked for: \(what)." : " in \(folder).")
+        guard !ticked.isEmpty else { return s + " \(copies.count + large.count + installers.count + asked.count == 1 ? "It's" : "They're") on the screen. Tick what should go to the Trash and press Move to Trash." }
+        if !copies.isEmpty { s += " One of each stays: " + (r.keepIn.map { "the one in \($0) if there is one." } ?? (r.keepNewest ? "the newest one." : "the oldest one with the cleanest name.")) }
+        return s + " Should I move the \(ticked.count) ticked file\(ticked.count == 1 ? "" : "s") to the Trash? You can put them back from there."
+    }
 
     mutating func remove(_ gone: Set<String>) {
         installers.removeAll { gone.contains($0.id) }
         large.removeAll { gone.contains($0.id) }
+        asked.removeAll { gone.contains($0.id) }
         duplicates = duplicates.map { $0.filter { !gone.contains($0.id) } }.filter { $0.count > 1 }
     }
 }
@@ -53,26 +75,51 @@ enum StorageScan {
     static let installerAge: TimeInterval = 30 * 24 * 3600
     private static let skipNames: Set<String> = ["Library", "Applications", "node_modules", "venv"]
 
+    /// Everything, or only what `asked` is about. Someone who asks means small copies too, unless it's about the whole home folder.
     /// nil when it was cancelled.
-    static func run(_ root: URL, progress: (String) -> Void = { _ in }) -> StorageReport? {
+    static func run(_ root: URL, asked: Request? = nil, progress: (String) -> Void = { _ in }) -> StorageReport? {
+        let what = asked?.clutter ?? Request.allClutter
+        let smallest = asked == nil || root.path == Rules.home.path ? duplicateSize : 1
         var files: [StoredFile] = []
         progress("Looking through \(root.lastPathComponent)…")
-        walk(root, inside: nil, into: &files, progress: progress)
+        walk(root, inside: nil, quiet: asked == nil ? 5 * 60 : Request.quiet, into: &files, progress: progress)
 
         var report = StorageReport()
+        if let asked, asked.filters {
+            files = files.filter { f in
+                asked.fits(OrgUnit(url: f.url, kind: .file)) && (!asked.looseOnly || f.url.deletingLastPathComponent().path == root.path)
+            }
+            // what belongs to a project or an app's data isn't clutter
+            if what != [.large] { files.removeAll { $0.inside != nil } }
+        }
+        if what == [.asked] {
+            report.asked = first(asked!, of: files)
+            return Task.isCancelled ? nil : report
+        }
         let old = Date().addingTimeInterval(-installerAge)
         var rest: [StoredFile] = []
         for f in files {
-            if f.inside == nil && Rules.installerExt.contains(f.url.pathExtension.lowercased()) && f.created < old { report.installers.append(f) } else { rest.append(f) }
+            if what.contains(.installers) && f.inside == nil && Rules.installerExt.contains(f.url.pathExtension.lowercased()) && f.created < old { report.installers.append(f) } else { rest.append(f) }
         }
-        report.duplicates = duplicates(rest, progress: progress)
+        if what.contains(.duplicates) { report.duplicates = duplicates(rest, smallest: smallest, asked: asked, progress: progress) }
         let copies = Set(report.duplicates.flatMap { $0 }.map(\.id))
-        report.large = rest.filter { $0.size >= largeSize && !copies.contains($0.id) }.sorted { $0.size > $1.size }
+        if what.contains(.large) {
+            // "the 5 biggest PDFs" can be small ones
+            report.large = asked?.count != nil ? first(asked!, of: rest) : rest.filter { $0.size >= largeSize && !copies.contains($0.id) }.sorted { $0.size > $1.size }
+        }
         report.installers.sort { $0.size > $1.size }
         return Task.isCancelled ? nil : report
     }
 
-    private static func walk(_ dir: URL, inside: String?, into files: inout [StoredFile], progress: (String) -> Void) {
+    /// "the 10 biggest", "the 5 oldest", or all of them.
+    private static func first(_ r: Request, of files: [StoredFile]) -> [StoredFile] {
+        let sorted = files.sorted { a, b in
+            r.bySize || r.count == nil ? (r.oldest ? a.length < b.length : a.length > b.length) : (r.oldest ? a.created < b.created : a.created > b.created)
+        }
+        return r.count.map { Array(sorted.prefix($0)) } ?? sorted
+    }
+
+    private static func walk(_ dir: URL, inside: String?, quiet: TimeInterval, into files: inout [StoredFile], progress: (String) -> Void) {
         if Task.isCancelled { return }
         let items = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey, .isPackageKey, .isSymbolicLinkKey],
                                                                   options: [.skipsHiddenFiles])) ?? []
@@ -81,8 +128,8 @@ enum StorageScan {
             if Inventory.isDir(u) {
                 if skipNames.contains(u.lastPathComponent) || Inventory.isBundle(u) { continue }
                 let everyday = dir.path == Rules.home.path && ["Desktop", "Downloads", "Documents", "Pictures", "Movies", "Music"].contains(u.lastPathComponent)
-                walk(u, inside: inside ?? (everyday ? nil : Inventory.wholeKind(u)?.rawValue), into: &files, progress: progress)
-            } else if Rules.skipReason(u) == nil, let f = StoredFile(u, inside: inside) {
+                walk(u, inside: inside ?? (everyday ? nil : Inventory.wholeKind(u)?.rawValue), quiet: quiet, into: &files, progress: progress)
+            } else if Rules.skipReason(u, quiet: quiet) == nil, let f = StoredFile(u, inside: inside) {
                 files.append(f)
                 if files.count % 500 == 0 { progress("Looked at \(files.count) files…") }
             }
@@ -92,10 +139,10 @@ enum StorageScan {
     // MARK: duplicates
 
     /// Files with exactly the same contents. Copies inside projects, photo sets and backups are left out: those need every file.
-    private static func duplicates(_ files: [StoredFile], progress: (String) -> Void) -> [[StoredFile]] {
+    private static func duplicates(_ files: [StoredFile], smallest: Int64, asked: Request?, progress: (String) -> Void) -> [[StoredFile]] {
         var seen = Set<String>()
         let candidates = files.filter { f in
-            guard f.inside == nil, f.length >= duplicateSize else { return false }
+            guard f.inside == nil, f.length >= smallest else { return false }
             // two names for the same file on the disk take up space only once
             guard let a = try? FileManager.default.attributesOfItem(atPath: f.url.path), let n = a[.systemFileNumber] as? NSNumber else { return false }
             return seen.insert("\(a[.systemNumber] ?? "") \(n)").inserted
@@ -108,7 +155,12 @@ enum StorageScan {
             // the first bytes rule out most of them, so only real copies are read to the end
             for part in same(set, limit: 65_536) { out += same(part, limit: nil) }
         }
-        return out.map { $0.sorted(by: keepFirst) }.sorted { extra($0) > extra($1) }
+        func rank(_ f: StoredFile) -> Int { asked?.keepIn.map { p in f.url.deletingLastPathComponent().pathComponents.contains { $0.caseInsensitiveCompare(p) == .orderedSame } ? 0 : 1 } ?? 0 }
+        func best(_ a: StoredFile, _ b: StoredFile) -> Bool {
+            if rank(a) != rank(b) { return rank(a) < rank(b) }
+            return asked?.keepNewest == true && a.created != b.created ? a.created > b.created : keepFirst(a, b)
+        }
+        return out.map { $0.sorted(by: best) }.sorted { extra($0) > extra($1) }
     }
 
     /// Exact copies by the first one's path, for a clean-up: one look is enough for all of them.
@@ -175,6 +227,11 @@ enum StorageScan {
         var gone = Set<String>()
         var bytes: Int64 = 0
         var left = 0                // changed, missing or not allowed
+
+        var words: String {
+            "Moved \(gone.count) file\(gone.count == 1 ? "" : "s") (\(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))) to the Trash. The space is free once you empty it."
+                + (left > 0 ? " \(left) stayed because \(left == 1 ? "it" : "they") changed or couldn't be moved." : "")
+        }
     }
 
     /// Moves the ticked files to the Trash. A file that changed since the scan stays, and so does the last copy of a set.
@@ -185,7 +242,7 @@ enum StorageScan {
             r.gone.insert(f.id)
             r.bytes += f.size
         }
-        for f in report.installers + report.large where ticked.contains(f.id) { go(f) }
+        for f in report.installers + report.large + report.asked where ticked.contains(f.id) { go(f) }
         for set in report.duplicates {
             let chosen = set.filter { ticked.contains($0.id) }
             guard !chosen.isEmpty else { continue }

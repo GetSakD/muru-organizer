@@ -64,13 +64,24 @@ Press the microphone (⌘L) and have a conversation:
 > **App:** 52 files go to School, 17 to Personal and 5 to Work. Should I go ahead?\
 > **You:** Skip the resumes.
 
-It waits until you've been quiet for a moment, so you can stop to think. Then it says back what it understood, and nothing starts before you say yes (or press **Yes**). Files only move after a second yes to the plan, and you can say "undo". Moving files to the Trash can't be done by voice. The microphone is off while it talks or works.
+It waits until you've been quiet for a moment, so you can stop to think. Then it says back what it understood, and nothing starts before you say yes (or press **Yes**). Files only move after a second yes to the plan, and you can say "undo". Files only go to the Trash if you ask for it, and after another yes. The microphone is off while it talks or works.
 
 Hearing and talking run on your Mac, with [Parakeet](https://huggingface.co/moondream/parakeet-ultra) and [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) through [FluidAudio](https://github.com/FluidInference/FluidAudio). They are downloaded the first time you use the microphone (about 600 MB). In **Settings** you can pick another voice, change how long it waits, or have it answer in text only.
 
 ### What a request can do
 
-It only sorts the files you asked for. Folder names, file types, sizes and dates are checked first, and the AI picks files by what they're about. It works in one folder at a time. If you ask for something it can't do, like converting or emailing files, it says so and moves nothing.
+It only sorts the files you asked for. Folder names, file types, sizes and dates are checked first, and the AI picks files by what they're about. It works in one folder at a time. If it can't do a part of what you ask, like unzipping, it says which part.
+
+You can be as exact as you like:
+
+```
+move the 10 biggest videos from Downloads to Movies
+put school stuff in School, work stuff in Work and everything else in Misc
+move files with invoice or receipt in the name to a folder called Money
+rename the photos in my Trip folder to Trip 1, Trip 2 and so on
+put the date in front of the name of every PDF in Downloads
+put photos from December 5 2025 in a folder called Party
+```
 
 ### Move files somewhere else
 
@@ -105,7 +116,7 @@ If one is wrong, pick another category in the review, or drag the file to anothe
 
 ### Free up space
 
-**Storage** finds files with exactly the same contents, files over 200 MB, and installers older than 30 days. You tick what goes, and it moves to the Trash. One copy of a duplicate always stays, and copies inside code projects, photo sets and backups are never offered.
+**Storage** finds files with exactly the same contents, files over 200 MB, and installers older than 30 days. You tick what goes, and it moves to the Trash. Or write it in the message box: "find duplicates in Downloads and delete the copies". It ticks the copies, shows them, and moves them after you say yes. You can say which copy to keep ("but keep the newest one"), or name other files exactly: "delete screenshots older than 6 months". It doesn't guess when it's about the Trash, so "delete the photos about work" isn't possible. One copy of a duplicate always stays, and copies inside code projects, photo sets and backups are never offered.
 
 ### Its memory
 
@@ -119,7 +130,7 @@ A new rule is applied from that memory too, so the files aren't opened again. Fi
 
 ### What it never does
 
-- It never deletes or overwrites your files. Only **Storage** moves files to the Trash, and only the ones you tick.
+- It never deletes or overwrites your files. Only **Storage** moves files to the Trash, and only the ones that are ticked, after you say yes.
 - Code projects, photo shoots, 3D models and apps move as one piece.
 - Files that changed in the last 5 minutes, unfinished downloads and files that are only in iCloud are left alone.
 

@@ -82,7 +82,7 @@ struct ContentView: View {
                 case .history: HistoryView()
                 case .settings: SettingsView()
                 }
-                if talk.state != .off || (org.section ?? .cleanUp) == .cleanUp && !(talk.isNew && org.phase == .idle && org.lookup == nil) { TalkBar(voice: talk.voice, speech: talk.speech) }
+                if talk.state != .off || (org.section ?? .cleanUp) == .cleanUp && !(talk.isNew && org.phase == .idle && org.lookup == nil) || org.section == .storage && !talk.isNew { TalkBar(voice: talk.voice, speech: talk.speech) }
             }
         }
         .task {

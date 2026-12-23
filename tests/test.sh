@@ -245,7 +245,45 @@ got="$(typed "put the documents in a folder called Papers" "skip the garden note
 got="$(typed "what can you do" "will you delete my stuff" "put the documents in a folder called Papers" "what are you going to move" "take out the garden notes")"; says "Tell me which files, and where"; says "I never delete files"; says "They are"; says "Garden Notes stays where it is"
 got="$(typed "undo" "yes" "put those things over there" "the mp3 files" "cancel" "zip files")"; says "Which files do you mean?"; says "1 file goes to Music"; says "I dropped the plan"; says "I didn't find any files like that"
 [ "$(cd "$D" && ls)" = "$before" ] || { ls "$D"; exit 1; }
+
+echo "== copies go to the Trash after a typed yes, one of each stays, and nothing else goes"
+cp "$D/arm.stl" "$D/arm copy.stl"; cp "$D/arm.stl" "$D/arm (1).stl"; echo Laplace2 > "$D/hw3 copy.txt"; rm "$D/song.mp3" "$D/Resume Old.txt"; touch -t 202612010900 "$D"/*; mkdir "$T/bin"
+binned() { printf '%s\n' "$@" | "$BIN" --type --ollama fake --in "$D" --trash "$T/bin"; }
+got="$(binned "find duplicates in this folder and then delete all the copies except the orginal" "no" "find the duplicates" "yes" "how's the weather")"
+says "Looking for duplicates in Talking Files"; says "I found 2 extra copies"; says "Should I move the 2 ticked files to the Trash?"; says "nothing went to the Trash"; says "Tick what should go"
+[ -z "$(ls "$T/bin")" ] || { echo "it moved files without a yes"; exit 1; }
+if echo "$got" | grep -q "huge"; then echo "it looked for more than was asked"; echo "$got"; exit 1; fi
+got="$(binned "delete all duplicates" "yes" "delete all duplicates")"; says "Moved 2 files"; says "There are no duplicates"
+[ "$(ls "$T/bin")" = "$(printf 'arm (1).stl\narm copy.stl')" ] && [ -f "$D/arm.stl" ] && [ -f "$D/hw3 copy.txt" ] || { ls "$D" "$T/bin"; exit 1; }
+cp "$D/arm.stl" "$D/arm copy.stl"; touch -t 202612010900 "$D"/*; rm -f "$T/bin/"*
+got="$(printf '%s\n' "I need you to open the Talking Files folder and find all the duplicates and then delete all the duplicates but keep one copy of it." "Yes, that is right, but I needed to be specific." "no" "stop" | "$BIN" --talk --ollama fake --trash "$T/bin")"
+says "look for duplicates in"; says "move the extra copies to the Trash, so one of each stays. Is that right?"
+if echo "$got" | grep -qE "huge|organize everything"; then echo "it wasn't specific"; echo "$got"; exit 1; fi
+echo "== files they describe exactly can go to the Trash too, and only those"
+rm "$D"/arm*; rm -f "$T/bin/"*; echo x > "$D/old.png"; echo x > "$D/new.png"; echo y > "$D/old.jpg"; touch -t 202501010900 "$D"/*.png "$D/old.jpg"; before="$(cd "$D" && ls)"
+got="$(binned "delete the png files" "no" "delete photos about the beach" "delete everything")"; says "I found 2 files"; says "nothing went to the Trash"; says "won't put them in the Trash"; says "say exactly which ones"
+[ "$(cd "$D" && ls)" = "$before" ] || { ls "$D"; exit 1; }
+got="$(binned "delete png files smaller than 1 mb with old in the name, then put the text files in a folder called Notes" "yes")"; says "Should I move the 1 ticked file to the Trash?"; says "Moved 1 file"; says "Now the next part"; says "to Notes"
+[ "$(ls "$T/bin")" = old.png ] && [ -f "$D/new.png" ] && [ -f "$D/old.jpg" ] || { ls "$D" "$T/bin"; exit 1; }
+
+echo "== the copy that stays is the one they want"
+rm -f "$T/bin/"*; mkdir "$D/Keep"; echo same > "$D/a.md"; echo same > "$D/Keep/a copy.md"; touch -t 202501010900 "$D/a.md" "$D/Keep/a copy.md"
+got="$(binned "delete the duplicate md files but keep the one in the Keep folder" "yes")"; says "the one in Keep"; says "Moved 1 file"
+[ -f "$D/Keep/a copy.md" ] && [ ! -e "$D/a.md" ] || { ls -R "$D"; exit 1; }
+
+echo "== a part it can't do is said, and the rest is done"
+got="$(binned "put the jpg files in a folder called Pics and then unzip the zips")"; says "I can't do this part: “unzip the zips”"; says "to Pics"
+rm -rf "$T/bin"
 rm -rf "$D"
+
+echo "== exact names, the biggest ones, and several folders in one message"
+fresh; for i in 1 2 3; do head -c $((i * 3000)) /dev/zero > "$T/d/v$i.mp4"; echo "p$i" > "$T/d/IMG_$i.jpg"; done; echo x > "$T/d/holiday.zip"; echo x > "$T/d/b.pdf"; age; : > "$ASKED"
+clean --ask "move the 2 biggest videos into a folder called Big and keep the names"; has "Big/v3.mp4"; has "Big/v2.mp4"; has "v1.mp4"
+clean --ask "rename all the photos to Beach 1, Beach 2 and so on"; has "Beach 1.jpg"; has "Beach 3.jpg"; hasnt "IMG_1.jpg"; has "v1.mp4"
+clean --ask "put the date in front of the name of every photo"; has "2026-12-01 Beach 1.jpg"; has "holiday.zip"
+clean --ask "replace Beach with Lake in the names of the photos"; has "2026-12-01 Lake 1.jpg"
+[ -z "$(asked)" ] || { echo "it asked the AI for something that was said exactly"; exit 1; }
+"$BIN" --undo; "$BIN" --undo; "$BIN" --undo; has "IMG_1.jpg"; has "IMG_3.jpg"
 
 echo "== what can't be moved stays, the reason is given, and the rest still goes"
 if [ "$(id -u)" != 0 ]; then

@@ -139,7 +139,7 @@ struct Understood {
         if fresh.byDate == nil, ["month", "year"].contains(sort), Rx.has("\\b(?:months?|years?|dates?|when|time)\\b", all) { r.byDate = Request.Period(rawValue: sort); r.into = nil }
         if sort == "topic", fresh.into == nil, r.into != nil, Rx.has("(?i)\\b(?:topics?|separate\\w*|categor\\w+|subjects?|class(?:es)?|different)\\b", said) { r.into = nil; r.byTopic = true; r.together = false }
         if sort == "names", !r.keepNames, Rx.has("\\b(?:names?|rename|named|call|called)\\b", all), r.into == nil, r.to == nil { r.stay = true }
-        if r.into != nil { (r.stay, r.byDate, r.byTopic, r.together) = (false, nil, false, true) }
+        if r.into != nil { (r.stay, r.byTopic, r.together) = (false, false, true); if fresh.byDate == nil { r.byDate = nil } }
         r.text = old == nil ? fresh.text : "organize " + Rx.replace(" in $", in: r.summary(in: r.place ?? ""), with: "")
         return r
     }
@@ -171,7 +171,7 @@ extension Request {
         let g = Self.groups(all)
         (types, exts, apps, about, either) = (g.types, g.exts, g.apps, g.about, g.either)
         if dates == nil { (dates, datesText) = (g.dates, g.datesText) }
-        if count == nil { (count, oldest) = (g.count, g.oldest) }
+        if count == nil { (count, oldest, bySize) = (g.count, g.oldest, g.bySize) }
     }
 
     /// Everything a newer message says about anything but which files are meant.
@@ -181,17 +181,22 @@ extension Request {
         if new.dates != nil { dates = new.dates; datesText = new.datesText }
         if new.notDates != nil { notDates = new.notDates; notDatesText = new.notDatesText }
         if new.bigger != nil || new.smaller != nil { bigger = new.bigger; smaller = new.smaller }
-        if new.count != nil { count = new.count; oldest = new.oldest }
+        if new.count != nil { count = new.count; oldest = new.oldest; bySize = new.bySize }
         // "not the PDFs either"
         notTypes = notTypes.union(new.notTypes).subtracting(new.types)
         notExts = notExts.union(new.notExts).subtracting(new.exts)
         if !new.notAbout.isEmpty { notAbout = new.notAbout }
         if new.keepNames { keepNames = true }
+        if new.naming != nil { naming = new.naming }
+        if new.flat { flat = true }
+        if !new.inName.isEmpty { inName = new.inName }
+        if !new.notInName.isEmpty { notInName = new.notInName }
+        if !new.nameStart.isEmpty { nameStart = new.nameStart }
         if new.looseOnly { looseOnly = true }
         if new.into != nil, !(new.together && new.into == (new.groupName ?? "All Files")) { into = new.into }
-        if new.byDate != nil { byDate = new.byDate; into = nil } else if new.byTopic { into = nil; byDate = nil; byTopic = true }
+        if new.byDate != nil { byDate = new.byDate; into = new.into } else if new.byTopic { into = nil; byDate = nil; byTopic = true }
         else if new.together { into = new.kinds == nil && new.about.isEmpty && new.into == "All Files" ? groupName ?? new.into : new.into }
         if new.stay { stay = true; into = nil }
-        if into != nil { byDate = nil }
+        if into != nil, new.byDate == nil { byDate = nil }
     }
 }

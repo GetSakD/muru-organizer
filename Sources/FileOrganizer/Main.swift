@@ -7,7 +7,7 @@ import Foundation
 ///   FileOrganizer --storage ~/Downloads
 ///   FileOrganizer --prepare [--ollama MODEL]   gets new files ready in folders that were organized before; moves nothing
 ///   FileOrganizer --talk [--ollama MODEL]      a conversation, typed instead of spoken
-///   FileOrganizer --type [--ollama MODEL] [--in FOLDER]      the same as typing in the window
+///   FileOrganizer --type [--ollama MODEL] [--in FOLDER] [--trash FOLDER]      the same as typing in the window
 ///   FileOrganizer --voice-check                it listens to its own voice and prints what it heard
 ///   FileOrganizer --explain                    how it reads each request typed in; does nothing
 ///   FileOrganizer --find "where's my passport?"
@@ -79,7 +79,17 @@ enum Main {
             if let t = value("--trained") { org.ai.use(trained: URL(fileURLWithPath: t)) }
             if let f = value("--in") { org.place = Place(URL(fileURLWithPath: (f as NSString).expandingTildeInPath).standardizedFileURL) }
             await org.ai.ready()
-            let dialog = Dialog(org: org, findSpace: { _ in "Storage only works in the app's window." }, tell: { print($0) })
+            // for the tests: files go to the folder after --trash instead of the real Trash
+            var found = StorageReport(), ticked: Set<String> = []
+            let bin = value("--trash").map { URL(fileURLWithPath: $0) }
+            let dialog = Dialog(org: org, findSpace: { folder, asked in
+                guard bin != nil, let r = StorageScan.run(folder, asked: asked) else { return Dialog.Found(say: "Storage only works in the app's window.") }
+                (found, ticked) = (r, asked.toTrash ? r.spare : [])
+                return Dialog.Found(say: r.words(asked, in: Place(folder).name, ticked: ticked), ticked: ticked.count)
+            }, trash: {
+                guard let bin else { return "Storage only works in the app's window." }
+                return StorageScan.trash(ticked, in: found) { try FileManager.default.moveItem(at: $0, to: bin.appendingPathComponent($0.lastPathComponent)) }.words
+            }, tell: { print($0) })
             dialog.typing = args[0] == "--type"
             if !dialog.typing { print(dialog.greeting()) }
             while let words = readLine() {

@@ -13,11 +13,12 @@ final class StorageCleaner: ObservableObject {
 
     var tickedSize: Int64 { report.all.filter { ticked.contains($0.id) }.reduce(0) { $0 + $1.size } }
 
-    func scan(_ root: URL) {
+    /// `asked`: only what someone asked for.
+    func scan(_ root: URL, asked: Request? = nil) {
         phase = .scanning
         status = ""; message = ""; ticked = []; report = StorageReport()
         let job = Task.detached {
-            StorageScan.run(root) { s in Task { @MainActor in self.status = s } }
+            StorageScan.run(root, asked: asked) { s in Task { @MainActor in self.status = s } }
         }
         self.job = job
         Task {
@@ -27,19 +28,23 @@ final class StorageCleaner: ObservableObject {
 
     func cancel() { job?.cancel() }
 
-    /// Scans, waits, and says what it found.
-    func report(for root: URL) async -> String {
-        guard phase != .trashing else { return "I'm still moving files to the Trash. Ask me again in a moment." }
+    /// Scans, waits, and says what it found. If they want it gone, the spare ones are ticked, and a yes moves those.
+    func report(for root: URL, _ asked: Request) async -> Dialog.Found {
+        guard phase != .trashing else { return Dialog.Found(say: "I'm still moving files to the Trash. Ask me again in a moment.") }
         job?.cancel()
-        scan(root)
+        scan(root, asked: asked)
         while phase == .scanning && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(200)) }
-        guard phase == .results else { return "Okay, I stopped looking." }
-        func part(_ n: Int, _ one: String, _ many: String, _ size: Int64) -> String? { n == 0 ? nil : "\(n) \(n == 1 ? one : many) of \(bytes(size)) in total" }
-        let copies = report.duplicates.flatMap { $0.dropFirst() }
-        func sum(_ f: [StoredFile]) -> Int64 { f.reduce(0) { $0 + $1.size } }
-        let parts = [part(copies.count, "extra copy", "extra copies", sum(copies)), part(report.large.count, "huge file", "huge files", sum(report.large)),
-                     part(report.installers.count, "old installer", "old installers", sum(report.installers))].compactMap { $0 }
-        return parts.isEmpty ? "I didn't find anything to clear out." : "I found \(Dialog.list(parts)). They're on the screen. Tick what should go to the Trash. I don't do that part by voice."
+        guard phase == .results else { return Dialog.Found(say: "Okay, I stopped looking.") }
+        if asked.toTrash { ticked = report.spare }
+        return Dialog.Found(say: report.words(asked, in: Place(root).url == Place.everything.url ? "your home folder" : Place(root).name, ticked: ticked), ticked: ticked.count)
+    }
+
+    /// After a yes: what is ticked on the screen right now.
+    func trashTicked() async -> String {
+        guard phase == .results, !ticked.isEmpty else { return "Nothing is ticked, so nothing went to the Trash." }
+        trash()
+        while phase == .trashing { try? await Task.sleep(for: .milliseconds(100)) }
+        return message
     }
 
     func set(_ f: StoredFile, _ on: Bool) { if on { ticked.insert(f.id) } else { ticked.remove(f.id) } }
@@ -65,8 +70,7 @@ final class StorageCleaner: ObservableObject {
             }.value
             report.remove(r.gone)
             ticked = []
-            message = "Moved \(r.gone.count) file\(r.gone.count == 1 ? "" : "s") (\(bytes(r.bytes))) to the Trash. The space is free once you empty it."
-            if r.left > 0 { message += " \(r.left) stayed because they changed or couldn't be moved." }
+            message = r.words
             phase = .results
         }
     }
@@ -141,7 +145,7 @@ struct StorageView: View {
             }
             if storage.report.isEmpty {
                 ContentUnavailableView("Nothing to clean up", systemImage: "checkmark.circle",
-                                       description: Text("No duplicates, files over \(bytes(StorageScan.largeSize)) or installers older than 30 days."))
+                                       description: Text("I didn't find anything like that here."))
             } else {
                 list
             }
@@ -163,6 +167,15 @@ struct StorageView: View {
 
     private var list: some View {
         List {
+            if !storage.report.asked.isEmpty {
+                Section {
+                    ForEach(storage.report.asked) { StorageRow(file: $0) }
+                } header: {
+                    header("What you asked for", total(storage.report.asked)) {
+                        Button("Tick All") { storage.report.asked.forEach { storage.set($0, true) } }
+                    }
+                }
+            }
             if !storage.report.duplicates.isEmpty {
                 Section {
                     ForEach(storage.report.duplicates, id: \.[0].id) { set in
@@ -191,7 +204,7 @@ struct StorageView: View {
                 Section {
                     ForEach(storage.report.large) { StorageRow(file: $0) }
                 } header: {
-                    header("Files over \(bytes(StorageScan.largeSize))", total(storage.report.large)) { EmptyView() }
+                    header(storage.report.large.allSatisfy { $0.size >= StorageScan.largeSize } ? "Files over \(bytes(StorageScan.largeSize))" : "The biggest files", total(storage.report.large)) { EmptyView() }
                 }
             }
         }

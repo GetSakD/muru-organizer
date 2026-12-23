@@ -34,10 +34,13 @@ enum Planner {
         return branch.isEmpty || normalize(branch) == normalize(top) ? d : d.appendingPathComponent(branch)
     }
 
-    static func build(root: URL, answers: [(OrgUnit, AIAnswer, Date)], courses: [String], rules: [String], into: String? = nil, keepNames: Bool = false, stay: Bool = false, byDate: Request.Period? = nil, loose: Bool = false) -> [PlanItem] {
+    static func build(root: URL, answers: [(OrgUnit, AIAnswer, Date)], courses: [String], rules: [String], into: String? = nil, keepNames: Bool = false, stay: Bool = false, byDate: Request.Period? = nil, loose: Bool = false, flat: Bool = false, naming: Request.Naming? = nil) -> [PlanItem] {
         let period = DateFormatter()
         period.locale = Locale(identifier: "en_US"); period.dateFormat = byDate == .year ? "yyyy" : "MMMM yyyy"
         var items: [PlanItem] = []
+        // "Trip 1" is the oldest one
+        var number: [String: Int] = [:]
+        if naming != nil { for (i, a) in answers.filter({ !$0.0.isFolder }).sorted(by: { ($0.2, $0.0.url.lastPathComponent) < ($1.2, $1.0.url.lastPathComponent) }).enumerated() { number[a.0.url.path] = i + 1 } }
         for (u, a, date) in answers {
             if !rules.isEmpty && a.leaveAlone { continue }
             var unsure = a.confidence < 0.35 && a.typed == nil
@@ -52,6 +55,7 @@ enum Planner {
             // a folder the person asked for stays flat, unless their rules name what goes inside it
             if ownFolder && !CustomRules.mention(branch, in: rules) { branch = "" }
             if let into { top = Taxonomy.type(into)?.name ?? Rules.titleCase(into); branch = "" }       // they said where it goes
+            if flat { branch = "" }
             if byDate != nil { branch = period.string(from: date) }
             let dest = stay ? u.url.deletingLastPathComponent() : loose ? root : folder(root, top, branch)
             if stay && u.isFolder { continue }
@@ -70,7 +74,10 @@ enum Planner {
 
             var note = unsure ? "AI wasn't sure what this is. Rename it here or untick it." : ""
             let name: String
-            if keepNames && a.typed == nil {
+            if let naming, !u.isFolder {
+                let ext = Rules.fullExt(u.url), new = naming.name(Rules.baseStem(u.url), date: date, n: number[u.url.path] ?? 1)
+                name = new == Rules.baseStem(u.url) ? u.url.lastPathComponent : ext.isEmpty ? new : "\(new).\(ext)"
+            } else if keepNames && a.typed == nil {
                 name = u.url.lastPathComponent
                 if unsure { note = into == nil ? "AI wasn't sure what this is. Pick a category or untick it." : "" }
             } else if u.isFolder {

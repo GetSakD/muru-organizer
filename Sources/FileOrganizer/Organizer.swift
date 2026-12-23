@@ -326,7 +326,7 @@ final class Organizer: ObservableObject {
         let (off, ruleList) = CustomRules.kinds(rules + extraRules)
         let leave = request?.kinds == nil ? off : []
         // someone asking for certain files means the sorted ones too
-        let again = redo || request.map { $0.needsPick || !$0.fileNames.isEmpty || $0.into != nil || $0.kinds != nil || $0.stay || $0.to != nil || !$0.inName.isEmpty || !$0.nameStart.isEmpty } ?? false
+        let again = redo || request.map { $0.needsPick || !$0.fileNames.isEmpty || $0.into != nil || $0.kinds != nil || $0.stay || $0.to != nil || !$0.inName.isEmpty || !$0.nameStart.isEmpty || $0.count != nil || $0.bigger != nil || $0.smaller != nil } ?? false
         current = "Looking through \(folder.lastPathComponent)…"
         let units = await Task.detached {
             (request?.scan(folder, openFolders: open, redo: again) ?? Inventory.scan(folder, openFolders: open, redo: again)).units
@@ -339,7 +339,7 @@ final class Organizer: ObservableObject {
         // "the ones about my old job" needs to know what's inside
         let inside = request.map { !$0.about.isEmpty && $0.category == nil || !$0.notAbout.isEmpty && $0.notCategory == nil } ?? false
         // "put the STL files together" with the names they have: there is nothing to find out
-        let simple = request?.newName != nil || request.map { ($0.into != nil || $0.byDate != nil || $0.loose == true) && $0.keepNames && !$0.needsPick } ?? false && ruleList.isEmpty
+        let simple = request?.newName != nil || request.map { ($0.into != nil || $0.byDate != nil || $0.loose == true || $0.stay && $0.naming != nil) && $0.keepNames && !$0.needsPick } ?? false && ruleList.isEmpty
         var answers = simple ? units.map { ($0, AIAnswer(confidence: 1), Self.date(of: $0)) }
             : await answer(units, in: folder, courses: courseList, rules: ruleList, inside: inside)
         remembered = memory.count
@@ -362,7 +362,7 @@ final class Organizer: ObservableObject {
         let final = answers
         target = request?.to.map { URL(fileURLWithPath: $0) } ?? folder
         let to = target, loose = request?.loose ?? false
-        plan = await Task.detached { Planner.build(root: to, answers: final, courses: courseList, rules: ruleList, into: request?.into, keepNames: request?.keepNames ?? false, stay: request?.stay ?? false, byDate: request?.byDate, loose: loose) }.value
+        plan = await Task.detached { Planner.build(root: to, answers: final, courses: courseList, rules: ruleList, into: request?.into, keepNames: request?.keepNames ?? false, stay: request?.stay ?? false, byDate: request?.byDate, loose: loose, flat: request?.flat ?? false, naming: request?.naming) }.value
         if request?.newName != nil { for i in plan.indices { plan[i].given = true } }
         progress = 1; current = ""
         if !plan.isEmpty { phase = .review; return }

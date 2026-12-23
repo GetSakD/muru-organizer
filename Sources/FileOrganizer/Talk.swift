@@ -127,7 +127,7 @@ final class Talk: ObservableObject {
     var isNew: Bool { lines.isEmpty && state == .off && !isBusy }
 
     private func conversation(_ org: Organizer, _ storage: StorageCleaner) -> Dialog {
-        let d = dialog ?? Dialog(org: org, findSpace: { await storage.report(for: $0) }, tell: { [weak self] s in await self?.say(s) })
+        let d = dialog ?? Dialog(org: org, findSpace: { await storage.report(for: $0, $1) }, trash: { await storage.trashTicked() }, tell: { [weak self] s in await self?.say(s) })
         dialog = d
         if watching == nil {
             var was = org.phase
