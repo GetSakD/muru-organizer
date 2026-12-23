@@ -57,7 +57,7 @@ enum Snapshot {
         await take("5 message", folder)
         talk.demo(.off, ["put those things over there", "Which files do you mean?", "whats the weather", Understood.onlyFiles])
         await take("5 question", folder)
-        await org.scan(folder: sample, request: Request("put all the 3d print files in a folder called 3d print"))
+        await org.scan(folder: sample, request: Request("put all the 3d print files in a folder called 3d print and keep the names"))
         talk.demo(.off, ["put all the 3d print files in a folder called 3d print", "3 files go to 3D Print. Should I go ahead?"])
         await take("6 plan with messages", folder)
         org.reset()

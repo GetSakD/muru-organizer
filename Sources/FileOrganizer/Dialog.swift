@@ -43,6 +43,9 @@ final class Dialog {
 
     static let goAhead = "Should I go ahead?"
 
+    static let help = "Tell me which files, and where they should go, in your own words. I show you a plan, and you can write what should be different. I can also find a file, look for duplicates and huge files, and undo a cleanup."
+    static let safe = "I never delete files, and nothing leaves your Mac. You see a plan first, nothing moves before you say yes, and undo puts everything back."
+
     /// A plan on the screen has its own buttons for yes and no.
     var asksToApply: Bool { if case .apply = question { return true } else { return false } }
 
@@ -204,6 +207,8 @@ final class Dialog {
         if Self.isYes(t) { return Answer(say: reviewing ? ask("The plan is still open.") : "Okay. What should I do next?") }
 
         if Rx.has("(?i)^(?:undo|put (?:it|them|everything|all of it|that) back)\\b", t) { return Answer(say: askUndo()) }
+        if typing, Rx.has("(?i)^(?:help|what (?:else )?can (?:you|i|this|it)(?: \\w+)? (?:do|say|write|ask)|what do you do|how (?:does|do) (?:it|this|you|i)\\b(?: \\w+){0,3}? (?:work|use (?:it|this|you)|start)|what is this)\\b", t) { return Answer(say: Self.help) }
+        if typing, Rx.has("(?i)\\b(?:is (?:it|this|that) safe|(?:will|do|can|could|would) (?:you|it|this) (?:ever )?(?:delete|remove|lose|break|upload|send))\\b", t) { return Answer(say: Self.safe) }
         if Rx.has("(?i)^what (?:did|have) you (?:just )?(?:do|done|move|moved|change|changed|organi[sz]ed?)\\b", t) { return Answer(say: lastCleanup()) }
         if let rule = CustomRules.fromWords(t) { return askRule(rule) }
         if reviewing, let s = await change(t) { return Answer(say: s) }
@@ -446,7 +451,7 @@ final class Dialog {
             return ask("Okay, it will be called \(name).")
         }
         if let g = Rx.groups("(?i)^(?:only|just)\\s+(?:move |do |take |organi[sz]e )?(.+)$", in: t) { return keep(only: await find(g[1]), g[1]) }
-        if let g = Rx.groups("(?i)^(?:skip|leave out|leave|ignore|(?:don't|do not) (?:move|touch|include|change|do|organi[sz]e)|untick|exclude|not|except(?: for)?|without)\\s+(.+?)(?:\\s+(?:alone|out|there|where (?:it is|they are)|as (?:it is|they are)))?$", in: t) {
+        if let g = Rx.groups("(?i)^(?:skip|leave out|leave|ignore|take out|take(?=\\s.+\\sout$)|remove|drop|forget(?: about)?|(?:don't|do not) (?:move|touch|include|change|do|organi[sz]e)|untick|exclude|not|except(?: for)?|without)\\s+(.+?)(?:\\s+(?:alone|out|there|where (?:it is|they are)|as (?:it is|they are)))?$", in: t) {
             return skip(await find(g[1]), g[1])
         }
         if let g = Rx.groups("(?i)^why\\b(?:'s| is| are| did you put| does| do| did)?\\s*(.+)$", in: t) {
@@ -459,6 +464,10 @@ final class Dialog {
         if let g = Rx.groups("(?i)^(?:what|which|how many)\\b.*\\b\(place)\\b", in: t), let b = places.first(where: { $0.lowercased() == g[1].lowercased() }) {
             let names = org.plan.filter { $0.include && $0.branch == b }.map(name)
             return names.isEmpty ? "Nothing goes to \(b)." : "\(files(names.count)) \(names.count == 1 ? "goes" : "go") to \(b)\(names.count > 3 ? ", for example" : ":") \(Self.list(Array(names.prefix(3))))."
+        }
+        if Rx.has("(?i)^(?:what|which)(?: files?| ones?)?\\b.*\\b(?:move|moving|in (?:it|the plan)|list|files)\\b", t) {
+            let names = org.plan.filter(\.include).map(name)
+            return ask(summary() + (names.isEmpty ? "" : " \(names.count > 5 ? "Some of them" : names.count == 1 ? "It's" : "They are")\(names.count > 5 ? ":" : "") \(Self.list(Array(names.prefix(5))))."))
         }
         if Rx.has("(?i)^(?:what|which|how many|read|tell me|show me|say)\\b.*\\b(?:plan|list|changes?|moving|move|going|again|happens?)\\b", t) { return ask(summary()) }
         return nil
@@ -527,7 +536,7 @@ final class Dialog {
     private func think(_ said: String, about request: Request?, reviewing: Bool) async -> Answer? {
         var facts = "The folder on the screen: \(org.place.name). Files are sorted into folders by type (\(Taxonomy.types.map(\.name).joined(separator: ", "))) with categories inside them (\(Taxonomy.branches.map(\.name).joined(separator: ", "))), or all together in one folder.\n"
         facts += "The app can also find a file, find duplicates and huge files, undo a cleanup, and follow rules such as \"always put receipts in Money\". It shows a plan first, and nothing moves before they say yes. Everything stays on this Mac, and nothing is deleted.\n"
-        facts += "It remembers \(org.remembered) files it has read. Last cleanup: \(lastCleanup())\n"
+        facts += "Last cleanup: \(lastCleanup())\n"
         if reviewing {
             let near = org.plan.filter { p in Rx.all("\\p{L}{4,}", in: said.lowercased()).contains { p.newName.lowercased().contains($0) } }
             facts += "A plan is on the screen and waits for a yes. \(summary())\nSome files in it:\n"

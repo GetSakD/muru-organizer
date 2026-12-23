@@ -649,7 +649,13 @@ final class Organizer: ObservableObject {
             var want = r, not = r
             want.notAbout = ""
             (not.about, not.notAbout, not.text) = (r.notAbout, "", "the files about \(r.notAbout)")
-            guard let all = want.about.isEmpty ? answers : await pick(want, from: answers, courses: courses), let out = await pick(not, from: all, courses: courses) else { return nil }
+            guard let all = want.about.isEmpty ? answers : await pick(want, from: answers, courses: courses), var out = await pick(not, from: all, courses: courses) else { return nil }
+            // leaving out all of them can't be what they want, so then only the ones that have it in their name
+            if out.count == all.count, all.count > 1 {
+                let words = Rx.all("[\\p{L}\\p{N}]{3,}", in: r.notAbout.lowercased()).map { $0.count > 4 && $0.hasSuffix("s") ? String($0.dropLast()) : $0 }.filter { !["the", "and"].contains($0) }
+                let named = all.filter { a in words.contains { (a.0.url.lastPathComponent + " " + a.1.title).lowercased().contains($0) } }
+                if !named.isEmpty { out = named }
+            }
             let gone = Set(out.map(\.0.id))
             return all.filter { !gone.contains($0.0.id) }
         }
@@ -681,7 +687,31 @@ final class Organizer: ObservableObject {
         return [title, "\(Taxonomy.typeName(for: u)) \(branch)", e?.was ?? u.url.lastPathComponent, String((e?.hint ?? "").prefix(80))].joined(separator: " | ")
     }
 
+    /// What the AI said about each file and topic, so "also the music" can't change which files are about taxes.
+    private var picked: [String: Bool] = [:]
+
     private func pick(_ r: Request, from all: [String]) async -> [Int]? {
+        let topics = r.about.components(separatedBy: " or ")
+        func key(_ topic: String, _ line: String) -> String { topic.lowercased() + "\n" + line }
+        // one topic at a time is clearer for the AI. With many files that would take too long
+        if topics.count > 1 && topics.count * all.count <= 400 {
+            var out: Set<Int> = []
+            for t in topics {
+                var one = r
+                (one.about, one.text) = (t, "the files about \(t)")
+                guard let hits = await pick(one, from: all) else { return nil }
+                out.formUnion(hits)
+            }
+            return out.sorted()
+        }
+        let known = all.map { picked[key(r.about, $0)] }
+        if !known.contains(nil) { return all.indices.filter { known[$0] == true } }
+        guard let hits = await askWhich(r, from: all) else { return nil }
+        for i in all.indices { picked[key(r.about, all[i])] = hits.contains(i) }
+        return hits
+    }
+
+    private func askWhich(_ r: Request, from all: [String]) async -> [Int]? {
         await ai.ready()
         var out: [Int] = []
         for start in stride(from: 0, to: all.count, by: Request.pickSize) {

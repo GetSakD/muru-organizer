@@ -118,10 +118,19 @@ struct Understood {
             r.notTypes.subtract(r.types); r.notExts.subtract(r.exts)
         } else if except.isEmpty, old != nil, fresh.notAbout.isEmpty { r.notAbout = "" }
 
+        // "dump them in Desk Stuff" names a new folder, wherever the AI wrote it
+        var (place, folder) = (place, folder)
+        if folder.isEmpty, fresh.into == nil {
+            for p in [place, to] where says(p) && !Place.standard.contains(where: { $0.name.lowercased() == p.lowercased() }) &&
+                Rx.has("(?i)\\b(?:put|move|dump|throw|stick|chuck|drop|toss|shove|place|store|group|gather|keep)\\b.*\\b(?:in|into|to)\\s+(?:an? |one |my |the )?(?:folder (?:called |named )?)?\(NSRegularExpression.escapedPattern(for: p))\\b", said) {
+                folder = p
+                if p == place { place = "" }
+            }
+        }
         if fresh.place == nil, !place.isEmpty, says(place) { r.place = Rx.replace("(?i)^(?:my|the) |\\s+folder$", in: place, with: "") }
         if fresh.to == nil, let p = Place.standard.first(where: { $0.name.lowercased() == to.lowercased() }), says(to), p.name != r.place { r.to = p.name }
 
-        if fresh.into == nil {
+        if fresh.into == nil || madeUp {
             let name = Rx.replace("(?i)\\s+folder$", in: Rules.cleanName(folder, maxLength: 60), with: "")
             let isPlace = Place.standard.contains { $0.name.lowercased() == name.lowercased() }
             if !name.isEmpty, !isPlace, says(name) { r.into = name }

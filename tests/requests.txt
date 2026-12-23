@@ -517,3 +517,6 @@ the pdfs and the tax stuff  =>  PDFs, and everything about “tax”, in here
 photos and videos about the beach  =>  Photos and Videos about “beach” in here
 beach and mountain photos  =>  Photos about “beach and mountain” in here
 pdfs about taxes and school  =>  PDFs about “taxes and school” in here
+everythign for school except the gatsby essay in a School folder  =>  Everything about “school”, except what is about “gatsby essay”, in here, into a folder called School
+can you group stuff i made with my printer and keep the names as they are  =>  3D print files in here, keeping their names
+organize the pdfs in a different folder  =>  PDFs in here, into a folder called PDFs

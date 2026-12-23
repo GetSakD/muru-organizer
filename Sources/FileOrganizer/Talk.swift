@@ -353,7 +353,7 @@ struct TalkBar: View {
             Divider()
             // the page itself shows the conversation while no plan is open
             if !talk.lines.isEmpty, !(isCleanUp && org.phase == .idle) {
-                Transcript(voice: voice) { EmptyView() }
+                Transcript(voice: voice) { EmptyView() }.frame(maxWidth: 788)
                     .frame(height: talk.lines.count == 1 && talk.lines[0].text.count < 80 ? 54 : 130)
             }
             if talk.state != .off {

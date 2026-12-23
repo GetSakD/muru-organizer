@@ -85,7 +85,7 @@ struct Request {
     var groupName: String? {
         for s in [inName, nameStart] where !s.isEmpty { return Rules.titleCase(Rules.cleanName(s, maxLength: 40)) }
         if either, !about.isEmpty, let kinds {
-            let all = [kinds] + about.components(separatedBy: " or "), name = Dialog.list(all)
+            let all = [kinds] + about.components(separatedBy: " or ").map { Rx.replace("(?i)^(?:my|the) ", in: $0, with: "") }, name = Dialog.list(all)
             return Rules.titleCase(Rules.cleanName(name.count <= 40 ? name : Dialog.list(Array(all.prefix(2))), maxLength: 40))
         }
         if !about.isEmpty { return Rules.titleCase(Rules.cleanName(about.replacingOccurrences(of: " or ", with: " and "), maxLength: 40)) }
@@ -178,7 +178,7 @@ struct Request {
         ("illustrator (?:files?|docs?|documents?)", "Illustrator files", ["ai"]),
         ("(?:text|txt) (?:files?|docs?|documents?)", "Text files", ["txt"]),
         ("(?:e-?books?|epubs?)(?: files?)?", "Ebooks", ["epub"]),
-        ("3-?d[ -]?(?:prints?|printing|printed|printable|printer)(?: (?:files?|models?|stuff|things?|parts?|projects?))?|3-?d models?(?: files?)?", "3D print files", ["stl", "3mf", "obj", "step", "stp", "gcode"]),
+        ("3-?d[ -]?(?:prints?|printing|printed|printable|printer)(?: (?:files?|models?|stuff|things?|parts?|projects?))?|3-?d models?(?: files?)?|(?:(?:files?|stuff|things?|ones?|everything|what)\\s+)?(?:that |which )?i(?:'ve| have)? made (?:on|with|using) (?:my|the) (?:3-?d )?printer", "3D print files", ["stl", "3mf", "obj", "step", "stp", "gcode"]),
     ]
     /// Programs whose files are known by their ending or by the program's name in theirs.
     private static let programFiles: [(String, String, Set<String>, String)] = [
@@ -443,7 +443,7 @@ struct Request {
         if into == nil, Rx.has("(?i)\\bfolder\\b|\\btogether\\b", t), let g = take("[ ,]*\\b(?:and|then)\\s+(?:then\\s+)?(?:name|call)\\s+(?:it|that|this|the folder)\\s+[\"“]?(.+?)[\"”]?(?=\\s*(?:[,.!?]|\\bfrom\\b|\\b(?:in|on)\\s+(?:my |the )?(?:\(Self.places))\\b|$))") { into = clean(g[1]) }
         if fileNames.count == 1, let g = take("[ ,]*\\b(?:and|then)\\s+(?:then\\s+)?(?:(?:name|call)\\s+(?:it|that|this)|rename\\s+(?:it|that|this)\\s+(?:to|as))\\s+[\"“]?(.+?)[\"”]?[\\s.!]*$") { newName = clean(g[1]); rename = true }
         else if into == nil, take("[ ,]*\\b(?:and|then)\\s+(?:then\\s+)?(?:name|call)\\s+(?:it|that|this|them|these)\\s+.+$") != nil { cant = "You can type any name you like in the plan, before anything moves." }
-        while take("\\b(?:all )?(?:together|(?:in|into|to|inside) (?:one|1|a single|the same|a separate|its own|their own)(?: single| big)? (?:folder|place|group|pile))\\b(?! (?:called|named))|\\bin one\\b") != nil { together = !byTopic }
+        while take("\\b(?:all )?(?:together|(?:in|into|to|inside) (?:one|1|a single|the same|a separate|a different|a new|another|its own|their own)(?: single| big| new)? (?:folder|place|group|pile))\\b(?! (?:called|named))|\\bin one\\b") != nil { together = !byTopic }
         // "find my resumes and put them…" says nothing more about which files
         _ = take("\\b(?:and|then)\\s+(?:then\\s+)?(?:put|move|group|gather|collect|place|store|keep)\\s+(?:all\\s+)?(?:of\\s+)?(?:them|those|these|it|everything)\\b(?:\\s+all)?")
 
@@ -503,6 +503,8 @@ struct Request {
         let moving = action != .find && Rx.has("(?i)\\b(put|move|file)\\b", text)
         if into == nil, let g = take("\\binto\\s+(?:a |the |my )?(?:new )?(?!(?:separate |different |their own )?(?:folders?|categor\\w*|groups?|types?|order|piles?)\\b)(.+?)(?:\\s+folder)?" + end) { into = clean(g[1]) }
         if into == nil, moving, let g = take("\\b(?:in|to|under)\\s+(?:a |the |my )?(?:new )?(?!(?:\(Self.places))\\b)([^,.]+?)\\s+folder\\b") { into = clean(g[1]) }
+        // "in a School folder" is a new one. "In my School folder" is one that's there
+        if into == nil, action == .organize, let g = take("\\b(?:in|to|under)\\s+an?\\s+(?:new )?(?!(?:\(Self.places)|new|separate|single|different|big|folder)\\b)([^,.]+?)\\s+folder\\b") { into = clean(g[1]) }
         if into?.isEmpty == true { into = nil }
 
         // where to look. "~/Documents/School" is as clear as it gets

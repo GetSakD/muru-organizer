@@ -82,7 +82,7 @@ struct ContentView: View {
                 case .history: HistoryView()
                 case .settings: SettingsView()
                 }
-                if talk.state != .off || (org.section ?? .cleanUp) == .cleanUp && !(talk.isNew && org.phase == .idle) { TalkBar(voice: talk.voice, speech: talk.speech) }
+                if talk.state != .off || (org.section ?? .cleanUp) == .cleanUp && !(talk.isNew && org.phase == .idle && org.lookup == nil) { TalkBar(voice: talk.voice, speech: talk.speech) }
             }
         }
         .task {
@@ -207,7 +207,7 @@ struct CleanUpView: View {
                 Spacer()
                 Button { talk.clear(); org.closeLookup() } label: { Label("New Request", systemImage: "square.and.pencil") }.disabled(talk.isBusy)
             }
-            .padding(.horizontal, 14).padding(.top, 10)
+            .padding(.horizontal, 14).padding(.vertical, 10)
             Transcript(voice: talk.voice) {
                 if let l = org.lookup { FoundCard(lookup: l) }
             }
@@ -274,8 +274,8 @@ struct MessageBox: View {
     private var isEmpty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     private var works: Bool { talk.isBusy || org.isBusy }
     private var example: String {
-        if talk.isNew { return "Put my school PDFs in one folder…" }
         if case .review = org.phase { return "Change the plan, or ask about it…" }
+        if talk.isNew { return "Put my school PDFs in one folder…" }
         return "Send a message"
     }
 
@@ -308,7 +308,8 @@ struct MessageBox: View {
     }
 
     private func round(_ icon: String, _ label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: icon).font(.body.weight(.semibold)).frame(width: 28, height: 28).background(Color.accentColor.opacity(isEmpty && icon != "stop.fill" ? 0.25 : 1), in: Circle()).foregroundStyle(.white) }
+        let off = isEmpty && icon != "stop.fill"
+        return Button(action: action) { Image(systemName: icon).font(.body.weight(.semibold)).frame(width: 28, height: 28).background(off ? AnyShapeStyle(.quaternary) : AnyShapeStyle(Color.accentColor), in: Circle()).foregroundStyle(off ? AnyShapeStyle(.secondary) : AnyShapeStyle(.white)) }
             .buttonStyle(.plain).help(label).accessibilityLabel(label)
     }
 }
@@ -338,7 +339,7 @@ struct FoundCard: View {
                 Button("Close") { org.closeLookup() }.keyboardShortcut(.cancelAction)
             }
             if lookup.hits.isEmpty && !lookup.guessing {
-                Text("I looked for \(lookup.request.about.isEmpty ? "" : "“\(lookup.request.about)” in ")\(lookup.request.place ?? "all your folders"). Try another word, or something that's written in it.").font(.callout).foregroundStyle(.secondary)
+                Text("I looked for \(lookup.request.about.isEmpty ? "" : "“\(lookup.request.about)” in ")\(lookup.request.place.map { $0.contains("/") ? prettyPath($0) : $0 } ?? "all your folders"). Try another word, or something that's written in it.").font(.callout).foregroundStyle(.secondary)
             } else if lookup.guessing {
                 Text("Nothing has exactly that name, so I'm thinking about what else it could be called.").font(.callout).foregroundStyle(.secondary)
             } else if !lookup.guessed.isEmpty {
@@ -439,7 +440,7 @@ struct ReviewView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Review: \(org.plan.count) item\(org.plan.count == 1 ? "" : "s")" + (groups.isEmpty ? "" : " into \(groups.count) folder\(groups.count == 1 ? "" : "s")")).font(.title2.weight(.semibold))
                     if !org.asked.isEmpty { Text(org.asked).foregroundStyle(.secondary) }
-                    Text("Click a name to change it\(org.plan.contains(where: \.canChoose) ? ", or pick another category on the right and it learns from that" : ""). Untick anything you want left where it is.").foregroundStyle(.secondary)
+                    Text("Click a name to change it\(org.plan.contains(where: \.canChoose) ? ", pick another category on the right" : ""), or untick what should stay.").foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button("All") { for i in org.plan.indices { org.plan[i].include = true } }
