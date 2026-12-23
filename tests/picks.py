@@ -102,54 +102,77 @@ def ask(p, n=220):
     ids = tok.apply_chat_template([{"role": "user", "content": p}], add_generation_prompt=True, enable_thinking=False)
     return generate(model, tok, prompt=ids, max_tokens=n, sampler=sampler, verbose=False)
 def num(lines): return "\n".join(f"{i+1}. {l}" for i, l in enumerate(lines))
-def A(lines, groups):                       # today: one question for each group
+def names(lines): return "\n".join(f"- {l}" for l in lines)
+def title(l): return l.split(" | ")[0]
+def find(text, lines):                     # the names it wrote, back to numbers
+    got = re.findall(r'"([^"]+)"', text); low = [title(l).lower() for l in lines]
+    return [low.index(g.lower().split(" | ")[0]) + 1 for g in got if g.lower().split(" | ")[0] in low]
+LINE = "what it is | category | first name | words from inside"
+def E(lines, groups):                       # names instead of numbers, all groups at once
+    s = ask(f'''Files on a computer. Each line is: {LINE}
+
+{names(lines)}
+
+A person wants these groups of files: {"; ".join(groups)}
+
+Which files are in each group? A file is in a group only if it really is one of those. Most files are in no group.
+Reply with ONLY JSON: for each group what its files are, copied from the start of their lines, for example {{"{list(groups)[0]}": ["...", "..."]}}. A group without files is [].''', 420)
     out = {}
     for g in groups:
-        s = ask(f'''A person said: "the files about {g}"
-Which of these items do they mean? Their folder, file type and dates were already checked, so only judge what each item is about: {g}
-Each line is: number. what it is | category | first name | words from inside
-
-{num(lines)}
-
-Reply with ONLY a JSON array of the numbers that match, for example [2, 5]. If none match, reply [].''')
-        m = re.search(r"\[([\d\s,\"]*)\]", s); out[g] = [int(n) for n in re.findall(r"\d+", m.group(1))] if m else []
+        m = re.search(rf'"{re.escape(g)}"\s*:\s*\[(.*?)\]', s, re.S); out[g] = find(m.group(1), lines) if m else []
     return out
-def grouped(rules):
-    def f(lines, groups):
-        names = "\n".join(f"{chr(65+i)} = {g}" for i, g in enumerate(groups))
-        s = ask(f'''Files on a computer. Each line is: number. what it is | category | first name | words from inside
+def F(lines, groups):                       # names, one question for each group
+    out = {}
+    for g in groups:
+        s = ask(f'''Files on a computer. Each line is: {LINE}
 
-{num(lines)}
+{names(lines)}
 
-A person wants these groups of files:
-{names}
-
-{rules}
-Reply with ONLY JSON: for each letter the numbers of its files, for example {{"A": [2, 5], "B": []}}.''')
-        out = {}
-        for i, g in enumerate(groups):
-            m = re.search(rf'"{chr(65+i)}"\s*:\s*\[([\d\s,\"]*)\]', s); out[g] = [int(n) for n in re.findall(r"\d+", m.group(1))] if m else []
-        return out
-    return f
-B = grouped("Which files are in each group? A file is in a group only if it really is one of those, not because it's similar or in the same category. Most files are in no group. A file is in one group at most.")
-CC = grouped("Go through the files one by one. Put a file in a group only if the person would be surprised not to find it there. A bank statement isn't a tax paper, and a lease isn't a bank paper. Files that fit no group are left out, and a group can be empty.")
-def D(lines, groups):                       # a letter for each file
-    names = "\n".join(f"{chr(65+i)} = {g}" for i, g in enumerate(groups))
-    s = ask(f'''Files on a computer. Each line is: number. what it is | category | first name | words from inside
-
-{num(lines)}
-
-A person wants these groups of files:
-{names}
-0 = none of these
-
-Which group is each file in? Most files are 0. A file is in a group only if it really is one of those, not because it's similar.
-Reply with ONLY one line for each file: number and letter, for example 1 0''', 260)
+A person said: "the files about {g}". Which of these files do they mean? Only the ones that really are about that.
+Reply with ONLY a JSON array of what they are, copied from the start of their lines. If there are none, reply [].''', 420)
+        out[g] = find(s, lines)
+    return out
+import mlx.core as mx
+def logits(p):
+    ids = tok.apply_chat_template([{"role": "user", "content": p}], add_generation_prompt=True, enable_thinking=False)
+    return mx.softmax(model(mx.array([ids]))[0, -1].astype(mx.float32))
+def one(t): return tok.encode(t, add_special_tokens=False)[0]
+def I(lines, groups):                       # one short question for each file, the answer is one letter
     out = {g: [] for g in groups}; keys = list(groups)
-    for n, l in re.findall(r"^\s*(\d+)[.:]?\s+([A-Z0])\b", s, re.M):
-        if l != "0" and ord(l) - 65 < len(keys): out[keys[ord(l) - 65]].append(int(n))
+    menu = "\n".join(f"{chr(65+i)}. {g}" for i, g in enumerate(keys)) + f"\n{chr(65+len(keys))}. something else"
+    ids = [one(chr(65+i)) for i in range(len(keys) + 1)]
+    for n, l in enumerate(lines):
+        p = logits(f'''A person sorts files. Which group is this file in?
+
+File: {l}
+({LINE})
+
+{menu}
+
+Reply with one letter.''')
+        v = [p[i].item() for i in ids]; b = v.index(max(v))
+        if b < len(keys): out[keys[b]].append(n + 1)
     return out
-for name, f in [("A today", A), ("B grouped", B), ("C grouped, examples", CC), ("D letter for each", D)]:
+SURE = {}
+def H(lines, groups):                       # yes or no for each file and group
+    out = {}
+    for g in groups:
+        out[g] = []
+        for n, l in enumerate(lines):
+            if (g, l) not in SURE:
+                p = logits(f'''Someone asks for: {g}
+
+File: {l}
+({LINE})
+
+Is this file what they ask for? Reply with yes or no.''')
+                y = sum(p[one(t)].item() for t in ("yes", "Yes")); no = sum(p[one(t)].item() for t in ("no", "No")); SURE[(g, l)] = y / (y + no + 1e-9)
+            if SURE[(g, l)] > H.at: out[g].append(n + 1)
+    return out
+def at(x):
+    def f(lines, groups): H.at = x; return H(lines, groups)
+    return f
+for name, f in [("E names, all groups", E), ("F names, each group", F), ("I one letter for each file", I), ("H yes or no, over 0.5", at(0.5)), ("H over 0.7", at(0.7)), ("H over 0.85", at(0.85)), ("H over 0.3", at(0.3))]:
     wrong = missed = perfect = 0; t = time.time(); notes = []
     for lines, groups, maybe in C:
         got = f(lines, groups); bad = []
