@@ -69,6 +69,17 @@ fresh; echo "Chase statement" > "$T/d/scan1.txt"; echo x > "$T/d/holiday.zip"; a
 clean --rule "put bank statements in a folder called Taxes" --rule "leave zip files alone"
 has "Taxes/Chase Bank Statement 2026-12-01.txt"; has "holiday.zip"
 
+echo "== files that a rule leaves alone stay, whatever the AI thinks"
+fresh; for n in a b c; do echo $n > "$T/d/$n trip.zip"; echo $n > "$T/d/doc $n.pdf"; done; echo "Chase statement" > "$T/d/scan1.txt"; age
+clean --rule "Never touch my zip files." --rule "ignore pdfs" --rule "leave the garden stuff alone"
+has "a trip.zip"; has "b trip.zip"; has "c trip.zip"; has "doc a.pdf"; hasnt "scan1.txt"
+clean --rule "leave zip files alone" --ask "put the zip files in a folder called Old"; hasnt "a trip.zip"
+
+echo "== when the AI picks every file, it's asked again"
+fresh; for n in 1 2 3 4 5 6 7; do echo "Laplace transform $n" > "$T/d/scan00$n.txt"; done; age
+clean --ask "put the ones about scuba diving in a folder called Sea" | grep "I didn't find any"; hasnt "Sea"
+clean --ask "put the ones about laplace in a folder called Sums"; [ "$(find "$T/d/Sums" -type f | wc -l)" -eq 7 ] || { list; exit 1; }
+
 echo "== exact copies are looked at once"
 fresh; for n in scan1 scan2 "scan2 (1)"; do echo "Chase statement" > "$T/d/$n.txt"; done; echo "nothing special" > "$T/d/scan9.txt"; age; : > "$ASKED"; clean
 [ "$(grep -c scan "$ASKED")" = 2 ] || { echo "it looked at the copies too:"; cat "$ASKED"; exit 1; }

@@ -27,6 +27,22 @@ enum CustomRules {
         return rule.isEmpty ? nil : rule
     }
 
+    /// Splits off the rules that only say which kinds of files to leave alone. The app follows those itself, because the AI
+    /// forgets some. Each one comes back as a request that those files don't fit.
+    static func kinds(_ rules: [String]) -> (leave: [Request], rest: [String]) {
+        var leave: [Request] = [], rest: [String] = []
+        for rule in rules {
+            let what = Rx.groups("(?i)^\\W*(?:please |always )*(?:leave\\s+(.+?)\\s+(?:alone|untouched|where (?:they|it) (?:are|is)|as (?:they|it) (?:are|is))|(?:never|don'?t|don’t|do not)\\s+(?:ever\\s+)?(?:touch|move|organi[sz]e|sort)\\s+(.+?)|(?:ignore|skip)\\s+(.+?))\\W*$", in: rule)
+                .map { $0.dropFirst().joined() } ?? ""
+            let r = Request("organize everything except " + what)
+            var bare = r
+            (bare.notTypes, bare.notExts, bare.place) = ([], [], nil)
+            if !what.isEmpty, r.action == .organize, r.cant == nil, r.next == nil, r.place == nil, !(r.notTypes.isEmpty && r.notExts.isEmpty), bare.isEmpty { leave.append(r) }
+            else { rest.append(rule) }
+        }
+        return (leave, rest)
+    }
+
     static func tidy(_ s: String) -> String {
         String(Rx.replace("\\s+", in: s, with: " ").trimmingCharacters(in: .whitespaces).prefix(maxLength))
     }

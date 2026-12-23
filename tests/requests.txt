@@ -507,3 +507,6 @@ yo clean my downloads pls  =>  Everything in Downloads
 zip files  =>  Zips in here
 zip files from last week  =>  Zips in here, from the last 7 days
 zip my photos  =>  I can't zip files. I can sort them, give them better names, move them to another folder and find them.
+put the ones about laplace in a folder called Sums  =>  Everything about “laplace” in here, into a folder called Sums
+organize only the ones about work  =>  Everything about “work” in here
+find the ones about scuba diving  =>  find: Everything about “scuba diving” in all folders

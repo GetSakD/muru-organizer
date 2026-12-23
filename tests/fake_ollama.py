@@ -60,6 +60,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if "Which of these items" in prompt:
             about = re.search(r"is about: (.+)", prompt).group(1).lower().split()
             hits = [int(n) for n, line in re.findall(r"^(\d+)\. (.+)$", prompt, re.M) if all(w.rstrip("s") in line.lower() for w in about)]
+            if "scuba" in about:                        # the real AI picks every file when it finds none
+                hits = [int(n) for n in re.findall(r"^(\d+)\. ", prompt, re.M)]
             self.send({"response": f"Sure! {hits}"})
             return
         if "\nFiles:\n" in prompt:                    # only names: nothing was opened

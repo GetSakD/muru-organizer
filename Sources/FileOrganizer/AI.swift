@@ -55,6 +55,8 @@ final class AIEngine: ObservableObject {
     private(set) var lastSpeed = ""         // how long the last answer took, for the scan log
     private var container: ModelContainer?
     private var seen = Qwen.Seen()
+    private var helping: Task<ModelContainer?, Never>?      // the normal Qwen next to a trained one
+    private var helperSeen = Qwen.Seen()
     private var loading = false
 
     var isReady: Bool { kind != .none }
@@ -74,30 +76,8 @@ final class AIEngine: ObservableObject {
         defer { loading = false }
         status = "Loading \(choice.label)…"
         MLX.Memory.cacheLimit = 1 << 30         // used memory is kept for the next question, by default without a real limit
-        let part = choice.lessons.flatMap { FileManager.default.fileExists(atPath: $0.appendingPathComponent("adapter_config.json").path) ? $0 : nil }
-        let whole = part == nil ? choice.lessons : nil
-        let model = choice.lessons == nil ? choice.id : QwenChoice.normal.id
         do {
-            let c = try await VLMModelFactory.shared.loadContainer(
-                from: #hubDownloader(),
-                using: #huggingFaceTokenizerLoader(),
-                configuration: whole.map { ModelConfiguration(directory: $0, extraEOSTokens: ["<|im_end|>"]) } ?? ModelConfiguration(id: model, extraEOSTokens: ["<|im_end|>"]),
-                progressHandler: { p in
-                    let f = p.fractionCompleted
-                    Task { @MainActor in
-                        self.downloadProgress = f < 1 ? f : nil
-                        if f < 1 {
-                            self.status = String(format: "Downloading %@ (one time, about %.0f GB)… %.0f%%",
-                                                 self.choice.label, self.choice.gigabytes, f * 100)
-                        }
-                    }
-                }
-            )
-            var problem = ""
-            if let part {
-                do { try await Qwen.learn(from: part, container: c) }
-                catch { problem = " The trained part couldn't load (\(error.localizedDescription)), so this is the normal Qwen 3.5 4B."; print(problem) }
-            }
+            let (c, problem) = try await load(choice)
             container = c
             downloadProgress = nil
             kind = .qwen
@@ -106,6 +86,42 @@ final class AIEngine: ObservableObject {
             downloadProgress = nil
             await fallback(reason: "Qwen couldn't load (\(error.localizedDescription)).")
         }
+    }
+
+    private func load(_ choice: QwenChoice) async throws -> (ModelContainer, String) {
+        let part = choice.lessons.flatMap { FileManager.default.fileExists(atPath: $0.appendingPathComponent("adapter_config.json").path) ? $0 : nil }
+        let whole = part == nil ? choice.lessons : nil
+        let model = choice.lessons == nil ? choice.id : QwenChoice.normal.id
+        let c = try await VLMModelFactory.shared.loadContainer(
+            from: #hubDownloader(),
+            using: #huggingFaceTokenizerLoader(),
+            configuration: whole.map { ModelConfiguration(directory: $0, extraEOSTokens: ["<|im_end|>"]) } ?? ModelConfiguration(id: model, extraEOSTokens: ["<|im_end|>"]),
+            progressHandler: { p in
+                let f = p.fractionCompleted
+                Task { @MainActor in
+                    self.downloadProgress = f < 1 ? f : nil
+                    if f < 1 {
+                        self.status = String(format: "Downloading %@ (one time, about %.0f GB)… %.0f%%", choice.label, choice.gigabytes, f * 100)
+                    }
+                }
+            }
+        )
+        guard let part else { return (c, "") }
+        do { try await Qwen.learn(from: part, container: c); return (c, "") } catch {
+            let problem = "The trained part couldn't load (\(error.localizedDescription)), so this is the normal Qwen 3.5 4B."
+            print(problem)
+            return (c, " " + problem)
+        }
+    }
+
+    /// The model for this question. The trained one is better at names, but not at pictures, rules and picking files, so the
+    /// normal one does those. It loads the first time it's needed.
+    private func model(sorting: Bool) async -> (ModelContainer, Qwen.Seen)? {
+        guard let container else { return nil }
+        guard choice.lessons != nil, !sorting else { return (container, seen) }
+        if helping == nil { helping = Task { try? await load(.normal).0 } }
+        guard let normal = await helping?.value else { helping = nil; return (container, seen) }
+        return (normal, helperSeen)
     }
 
     /// Waits until a model that is still loading or downloading can answer. Cancel stops the wait.
@@ -119,16 +135,19 @@ final class AIEngine: ObservableObject {
         choice = c
         container = nil
         seen = Qwen.Seen()
+        helping = nil
+        helperSeen = Qwen.Seen()
         kind = .none
         await prepare()
     }
 
-    /// Ask the AI. Pictures go to Qwen directly; other engines only get the text.
-    func ask(_ prompt: String, images: [CGImage], instructions: String = Prompt.instructions, maxTokens: Int? = nil) async throws -> String {
+    /// Ask the AI. Pictures go to Qwen directly; other engines only get the text. `sorting` is for naming and sorting files by
+    /// their words, which is what a trained Qwen has learned.
+    func ask(_ prompt: String, images: [CGImage], instructions: String = Prompt.instructions, maxTokens: Int? = nil, sorting: Bool = false) async throws -> String {
         lastSpeed = ""
         switch kind {
         case .qwen:
-            guard let container else { throw err("Model not loaded") }
+            guard let (container, seen) = await model(sorting: sorting && images.isEmpty) else { throw err("Model not loaded") }
             let (out, speed) = try await Qwen.answer(prompt, instructions: instructions, images: images, container: container, seen: seen,
                                                      maxTokens: maxTokens ?? 60 + 70 * max(1, Prompt.lastBatchSize))
             lastSpeed = speed

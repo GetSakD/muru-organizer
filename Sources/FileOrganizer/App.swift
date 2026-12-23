@@ -995,7 +995,7 @@ struct SettingsView: View {
                     })) {
                         ForEach(models, id: \.id) { Text($0.label).tag($0.id) }
                     }
-                    Text("The trained one gives better names, but it sounds sure even when it's wrong, so look at the plan before you apply it. Files it already knows keep their answers. Press Forget All below to let it look at everything again.")
+                    Text("The trained one names and sorts files by their names and text. The normal one still does pictures, your rules, requests and talking. The trained one sounds sure even when it's wrong, so look at the plan before you apply it. To let it look at files it already knows, press Forget All below.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             } header: { Text("AI (runs on this Mac)") }

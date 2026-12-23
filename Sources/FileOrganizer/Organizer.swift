@@ -300,9 +300,9 @@ final class Organizer: ObservableObject {
 
     func prepareNewFiles() async {
         var list: [Ready] = []
-        let open = openFolders, courseList = courses, ruleList = rules
+        let open = openFolders, courseList = courses, (leave, ruleList) = CustomRules.kinds(rules)
         for folder in tidyFolders {
-            let units = await Task.detached(priority: .background) { Inventory.scan(folder, openFolders: open).units }.value
+            let units = await Task.detached(priority: .background) { Inventory.scan(folder, openFolders: open).units.filter { u in leave.allSatisfy { $0.fits(u) } } }.value
             if Task.isCancelled { return }
             let got = await settle(await answer(units, in: folder, courses: courseList, rules: ruleList, inside: false, background: true), courses: courseList, rules: ruleList)
             let n = await Task.detached { Planner.build(root: folder, answers: got, courses: courseList, rules: ruleList).count }.value
@@ -342,12 +342,16 @@ final class Organizer: ObservableObject {
         await stopPreparing()
         let open = openFolders
         asked = request?.summary(in: folder.lastPathComponent) ?? ""; askProblem = ""
-        let courseList = courses, ruleList = rules + extraRules
+        let courseList = courses
+        // "leave zip files alone" needs no AI. Someone who asks for zip files now wants them sorted after all
+        let (off, ruleList) = CustomRules.kinds(rules + extraRules)
+        let leave = request?.kinds == nil ? off : []
         // someone asking for certain files means the sorted ones too
         let again = redo || request.map { $0.needsPick || !$0.fileNames.isEmpty || $0.into != nil || !$0.types.isEmpty || !$0.exts.isEmpty || $0.stay || $0.to != nil || !$0.inName.isEmpty || !$0.nameStart.isEmpty } ?? false
         current = "Looking through \(folder.lastPathComponent)…"
         let units = await Task.detached {
             (request?.scan(folder, openFolders: open, redo: again) ?? Inventory.scan(folder, openFolders: open, redo: again)).units
+                .filter { u in leave.allSatisfy { $0.fits(u) } }
                 .sorted { ($0.isFolder ? 0 : 1) < ($1.isFolder ? 0 : 1) }
         }.value
         found = units.count
@@ -701,10 +705,24 @@ final class Organizer: ObservableObject {
             for _ in 0..<2 where hits == nil && !Task.isCancelled {
                 if let s = try? await ai.ask(r.pickPrompt(lines), images: []) { ScanLog.raw(s); hits = Request.parsePick(s, count: lines.count) }
             }
-            guard let hits, !Task.isCancelled else { return nil }
+            guard var hits, !Task.isCancelled else { return nil }
+            if hits.count == lines.count && hits.count > 4 { hits = await doubted(r, lines) }
             out += lines.indices.filter(hits.contains).map { $0 + start }
         }
         return out
+    }
+
+    /// The AI picks every file when it can't find the ones that were meant. So it's asked again with two empty pages in between,
+    /// which nobody can mean. If it picks one of those too, only files with the words in them count.
+    private func doubted(_ r: Request, _ lines: [String]) async -> Set<Int> {
+        let half = lines.count / 2, blank = ["Blank Page | Documents | page one.txt | ", "Empty Page | Documents | page two.txt | "]
+        let mixed = [blank[0]] + lines[..<half] + [blank[1]] + lines[half...]
+        if let s = try? await ai.ask(r.pickPrompt(mixed), images: []), let hits = Request.parsePick(s, count: mixed.count) {
+            ScanLog.raw("asked again: " + s)
+            if !hits.contains(0) && !hits.contains(half + 1) { return Set(hits.map { $0 <= half ? $0 - 1 : $0 - 2 }) }
+        }
+        let words = Rx.all("[\\p{L}\\p{N}]{4,}", in: r.about.lowercased()).map { $0.count > 4 && $0.hasSuffix("s") ? String($0.dropLast()) : $0 }
+        return Set(lines.indices.filter { i in !words.isEmpty && words.contains { lines[i].lowercased().contains($0) } })
     }
 
     func cancelScan() { scanTask?.cancel() }
@@ -884,7 +902,7 @@ final class Organizer: ObservableObject {
     /// The category for each name the AI is sure about.
     private func askNames(_ lines: [String], courses: [String]) async -> [Int: String] {
         guard let s = try? await ai.ask(Names.prompt(lines), images: [],
-                                        instructions: Names.fixed(courses: courses, lessons: lessons), maxTokens: 40 + 16 * lines.count) else { return [:] }
+                                        instructions: Names.fixed(courses: courses, lessons: lessons), maxTokens: 40 + 16 * lines.count, sorting: true) else { return [:] }
         ScanLog.raw(s)
         return Names.parse(s, count: lines.count, courses: courses)
     }
@@ -902,14 +920,14 @@ final class Organizer: ObservableObject {
         let fixed = Prompt.fixed(courses: courses, rules: rules, lessons: lessons)
         var res: [Int: AIAnswer] = [:]
         do {
-            let out = try await ai.ask(Prompt.batch(descs), images: images, instructions: fixed)
+            let out = try await ai.ask(Prompt.batch(descs), images: images, instructions: fixed, sorting: rules.isEmpty)
             ScanLog.raw(out)
             res = Prompt.parseBatch(out, count: items.count)
         } catch { ScanLog.raw("error: \(error.localizedDescription)") }
         // whatever is missing is asked on its own
         for (i, p) in items.enumerated() where res[i] == nil && !Task.isCancelled {
             let one = Prompt.batch(["### Item 1\n\(p.text)" + (p.image != nil ? "\n(Picture 1 shows this item.)" : "")])
-            guard let out = try? await ai.ask(one, images: p.image.map { [$0] } ?? [], instructions: fixed) else { continue }
+            guard let out = try? await ai.ask(one, images: p.image.map { [$0] } ?? [], instructions: fixed, sorting: rules.isEmpty) else { continue }
             ScanLog.raw("again: " + out)
             res[i] = Prompt.parseBatch(out, count: 1)[0]
         }

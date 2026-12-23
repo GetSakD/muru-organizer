@@ -578,7 +578,9 @@ struct Request {
         let s = Rx.replace("(?i)(?<=\\w)\\s+(?:files?|stuff|things)(?=\\s+(?:and|or)\\s)", in: s, with: "")
         let words = s.components(separatedBy: CharacterSet(charactersIn: " ,.!?;:\"“”()")).filter { !$0.isEmpty }
         let real = words.indices.filter { !filler.contains(words[$0].lowercased()) }
-        return real.isEmpty ? "" : words[real.first!...real.last!].joined(separator: " ")
+        guard !real.isEmpty else { return "" }
+        // "the ones about work" are about work
+        return Rx.replace("(?i)^(?:ones?|files?|stuff|things?|anything|everything)\\s+(?:all )?about\\s+(?=\\S)", in: words[real.first!...real.last!].joined(separator: " "), with: "")
     }
 
     private mutating func readDates(_ take: (String) -> [String]?, now: Date) {
