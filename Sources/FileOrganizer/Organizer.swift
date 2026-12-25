@@ -240,7 +240,7 @@ final class Organizer: ObservableObject {
                 }
                 if r.action == .storage { todo.append((folder, r)); continue }
                 // "from Trip into Vacation": out of Trip, and not into a folder in it
-                if r.takenOut, r.to == nil, r.into != nil, folder.path.hasPrefix(current.path + "/"), current.path != Rules.home.path { r.to = current.path }
+                if r.takenOut, r.to == nil, r.into != nil, Request.spellings(current).contains(where: { folder.path.hasPrefix($0 + "/") }), current.path != Rules.home.path { r.to = current.path }
                 do { todo.append((folder, try await Task.detached { try r.aimed(from: folder) }.value)) }
                 catch Request.Trouble.text(let why) { problems.append(why) } catch {}
             }
@@ -805,6 +805,12 @@ final class Organizer: ObservableObject {
             // the ones that don't say it in their name get a second look
             let sure = Request.named(r.about, in: lines), maybe = hits.union(Request.named(r.about, in: lines, inside: true)).subtracting(sure)
             if maybe.count <= 15 { hits = await checked(r.about, maybe, lines) } else { hits = maybe }
+            // "job application papers" is in no name. It finds the cover letter and forgets the resume, so the ones next to it are looked at too
+            if sure.isEmpty, maybe.count <= 15 {
+                func kind(_ i: Int) -> String { lines[i].components(separatedBy: " | ").dropFirst().first ?? "" }
+                let kinds = Set(hits.map(kind)), near = Set(lines.indices.filter { kinds.contains(kind($0)) }).subtracting(maybe)
+                if near.count <= 10 { hits.formUnion(await checked(r.about, near, lines, unsure: false)) }
+            }
             if Task.isCancelled { return nil }
             out += lines.indices.filter(hits.union(sure).contains).map { $0 + start }
         }
@@ -814,11 +820,12 @@ final class Organizer: ObservableObject {
     /// Everything they asked for in this message. A cover letter isn't a contract if they want both.
     private var topics: [String] = []
 
-    private func checked(_ topic: String, _ maybe: Set<Int>, _ lines: [String]) async -> Set<Int> {
+    /// `unsure` is what counts if the AI gives no answer: true for files it picked before.
+    private func checked(_ topic: String, _ maybe: Set<Int>, _ lines: [String], unsure: Bool = true) async -> Set<Int> {
         let all = topics.contains { $0.lowercased() == topic.lowercased() } ? Array(topics.prefix(20)) : [topic]
         var out: Set<Int> = []
         for i in maybe.sorted() where !Task.isCancelled {
-            guard let s = try? await ai.ask(Request.groupPrompt(lines[i], all), images: [], instructions: "", maxTokens: 4), let g = Rx.groups("\\b([A-Z])\\b", in: s) else { out.insert(i); continue }
+            guard let s = try? await ai.ask(Request.groupPrompt(lines[i], all), images: [], instructions: "", maxTokens: 4), let g = Rx.groups("\\b([A-Z])\\b", in: s) else { if unsure { out.insert(i) }; continue }
             ScanLog.raw("\(topic)? \(lines[i].prefix(60)): \(g[1])")
             // in a group that goes to the same place is fine too
             let n = Int(g[1].unicodeScalars.first!.value) - 65

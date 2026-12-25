@@ -34,7 +34,7 @@ struct Steps {
         {"do":"undo"}\(now == nil ? "" : "\n{\"do\":\"skip\",\"files\":[]} for files in the plan that should stay where they are")
         Rules: files that go to different folders are different steps. Files that go to the same folder are one step. "files" is ["everything"] for all files, \
         ["everything else"] for what earlier steps leave over. Use "in" only when they name a folder the files are in, and then always: "the songs from Old" are the songs "in" Old. A folder that files go to is always "folder", never "in". \
-        "biggest", "older than", numbers and dates stay in the words of "files". Name every group of files they mention, never leave one out. What stays goes in "except", never in "files". \
+        "biggest", "older than", numbers and dates stay in the words of "files". Name every group of files they mention, never leave one out. The name of a folder is not a group of files: "a folder Trips for my tickets and maps" is the files "tickets" and "maps" in the folder "Trips". What stays goes in "except", never in "files". \
         If it isn't about files, steps is [] and "say" is "I only organize files." \
         Files are in the folder they are looking at unless they name another, so never ask where the files are. They see the plan and say yes before anything happens, \
         so never ask for a confirmation or a detail you can leave empty. Only when no files and no folder are named at all is steps [] and "say" one short question.\(now == nil ? "" : " If they change the plan or add to it, write all its steps again with the change.")
@@ -59,6 +59,7 @@ struct Steps {
         func there(_ name: String) -> Bool { (folders + Place.standard.map(\.name)).contains { Planner.normalize($0) == Planner.normalize(name) } }
         let deletes = Rx.has("(?i)\\b(?:\(Request.gone)|can go(?!\\s+(?:in|into|to|on|under|with|inside)\\b)|(?:don'?t|do not|no longer|not) need(?:ed)?|useless|junk|toss|dump|bin|trash|only keep|keep (?:only )?(?:one|1|the))\\b", words)
 
+        var kept: [[String: Any]] = []      // the steps that were understood
         for step in list.prefix(12) {
             func text(_ k: String) -> String { ((step[k] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
             func texts(_ k: String) -> [String] {
@@ -66,12 +67,18 @@ struct Steps {
                     .filter { !$0.isEmpty && !Rx.fullMatch("(?i)(?:stuff|things?|files?) like (?:that|this|those)", $0) }
             }
             func bare(_ s: String) -> String { Rx.replace("(?i)^(?:my|the|a|an) |\\s+folder$", in: s, with: "") }
-            let what = text("do").lowercased(), files = texts("files"), except = texts("except")
+            var what = text("do").lowercased(), files = texts("files")
+            let except = texts("except")
             var place = bare(text("in")), goal = bare(text("folder"))
             if Rx.fullMatch("(?i)(?:the )?(?:trash|bin|rubbish)(?: can)?", place) { place = "" }
             // it mixes these two up now and then: "to Big" is where files go
             if what == "move", goal.isEmpty, !place.isEmpty { (goal, place) = (place, "") }
             if !place.isEmpty, !says(place) || Planner.normalize(place) == Planner.normalize(current) { place = "" }
+
+            // "photos by month": it makes up a folder for them
+            if what == "move", !text("by").isEmpty, !says(goal) { (what, goal) = ("sort", "") }
+            // "one called Money for bank and tax stuff": it says Money twice
+            if what == "move", files.allSatisfy({ Planner.normalize($0) == Planner.normalize(goal) }), let better = Self.meant(for: goal, in: said) { files = better }
 
             var made: [Request] = []
             switch what {
@@ -80,7 +87,11 @@ struct Steps {
             case "move":
                 guard !goal.isEmpty, says(goal) || goal.contains("/") || Rx.has("(?i) (?:in|on) ", goal) else { continue }
                 made = Self.requests(files)
-                for i in made.indices { made[i].send(to: goal) }
+                let by = text("by").lowercased()
+                for i in made.indices {
+                    made[i].send(to: goal)
+                    if by.contains("month"), says("month") { made[i].byDate = .month } else if by.contains("year"), says("year") { made[i].byDate = .year }
+                }
             case "sort":
                 made = Self.requests(files)
                 let by = text("by").lowercased()
@@ -113,6 +124,7 @@ struct Steps {
                 }
             default: continue
             }
+            kept.append(step)
             for i in made.indices {
                 if !place.isEmpty { made[i].place = place }
                 if !except.isEmpty, made[i].notAbout.isEmpty, Rx.has("(?i)\\b(?:not|no|but|except|don'?t|without|leave|skip|ignore|keep|never|other than|besides|stay)\\b", words) {
@@ -140,13 +152,42 @@ struct Steps {
             if all[0].place == nil, let p = whole.place, ![all[0].into, all[0].to].contains(where: { $0.map(Planner.normalize) == Planner.normalize(p) }) { all[0].place = p }
             if all[0].to == nil, let to = whole.to, all[0].into != nil { all[0].to = to }
         }
+        lastWord()
         whereThey(said, folders)
         for i in all.indices {
             if let p = all[i].place, Rx.has("(?i)\\b(?:move|put|take|get|pull|send|throw|\\w+)\\b[^,;]*\\s(?:(?:from|out of) (?:my |the )?" + NSRegularExpression.escapedPattern(for: p) + "\\b|in (?:my |the )?" + NSRegularExpression.escapedPattern(for: p) + "(?: folder)? (?:in)?to\\b)", said) { all[i].takenOut = true }
         }
         for i in all.indices where !all[i].notExts.isEmpty || !all[i].notTypes.isEmpty { all[i].notExts.subtract(all[i].exts) }
         for i in all.indices { all[i].text = "organize " + Rx.replace(" in $", in: all[i].summary(in: all[i].place ?? ""), with: "") }
-        if !all.isEmpty { missed = Self.missed(said, in: s, all) }
+        // a step that was dropped above is a part that is missing
+        let json = (try? JSONSerialization.data(withJSONObject: kept)).flatMap { String(data: $0, encoding: .utf8) } ?? s
+        if !all.isEmpty { missed = Self.missed(said, in: json + Self.state(all), all) }
+    }
+
+    /// The files for a folder: "one called Money for bank and tax stuff" -> bank, tax stuff
+    private static func meant(for folder: String, in said: String) -> [String]? {
+        let name = NSRegularExpression.escapedPattern(for: folder)
+        guard !folder.isEmpty, let g = Rx.groups("(?i)\\b\(name)[\"”]?(?:\\s+folder)?\\s+(?:is\\s+)?(?:for|with)\\s+(.+?)(?=\\s*(?:[,;.!?]|$|\\b(?:and|then|also)\\s+(?:then\\s+|also\\s+)?(?:one|a|an|another|put|move|delete|trash|rename|sort)\\b))", in: said) else { return nil }
+        let files = Rx.replace("(?i)\\s+(?:and|or|plus)\\s+", in: g[1], with: "\n").components(separatedBy: "\n").map { Rx.replace("(?i)^(?:all\\s+)?(?:of\\s+)?(?:my|the)?\\s+(?=\\S)|^all\\s+", in: " " + $0, with: "").trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        return files.isEmpty ? nil : files
+    }
+
+    /// "lease in Food, no wait lease in Home": a file can only go to one place, and what they said last counts.
+    private mutating func lastWord() {
+        func plain(_ r: Request) -> Bool { r.action == .organize && r.into != nil && r.dates == nil && r.count == nil && r.bigger == nil && r.smaller == nil && r.inName.isEmpty && r.fileNames.isEmpty && !r.rest && !r.either && r.notAbout.isEmpty && r.notTop == nil }
+        for j in all.indices.reversed() where plain(all[j]) {
+            for i in all.indices where i < j && plain(all[i]) && all[i].place == all[j].place && all[i].into != all[j].into {
+                let (a, b) = (all[i], all[j])
+                if a.kinds == nil, b.kinds == nil, !b.about.isEmpty {
+                    let left = a.about.components(separatedBy: " or ").filter { !b.about.lowercased().components(separatedBy: " or ").contains($0.lowercased()) }
+                    if left.isEmpty { all[i].cant = "gone" } else { all[i].about = left.joined(separator: " or ") }
+                } else if a.about.isEmpty, b.about.isEmpty, a.kinds != nil, b.kinds != nil {
+                    all[i].types.subtract(b.types); all[i].exts.subtract(b.exts); all[i].apps.subtract(b.apps)
+                    if all[i].kinds == nil { all[i].cant = "gone" }
+                }
+            }
+        }
+        all.removeAll { $0.cant == "gone" }
     }
 
     /// "the photos from Trip" says where they are, and the AI forgets that now and then.
@@ -299,7 +340,8 @@ struct Steps {
     /// Parts of a message that are in none of the steps. Kinds of files and numbers always count, and other words if a part has nothing else.
     static func missed(_ said: String, in json: String, _ all: [Request]) -> [String] {
         // "school stuff like homework and that essay" is one part with examples
-        let said = Rx.replace("(?i)\\b(stuff|things|files|papers|everywhere)\\s+(?:like|such as)\\s+[^,;.]+", in: said, with: "$1")
+        // and "i want 3 folders" only says how many there are
+        let said = Rx.replace("(?i)\\b(?:\\d+|two|three|four|five|six)\\s+(?:new |different |separate )*folders\\b", in: Rx.replace("(?i)\\b(stuff|things|files|papers|everywhere)\\s+(?:like|such as)\\s+[^,;.]+", in: said, with: "$1"), with: "folders")
         return parts(said).filter { p in
             if Rx.has("(?i)\\b(?:(?:any|every|no)?thing else|all else|the (?:rest|others?)|nothing)\\b", p), Rx.has("(?i)\\b(?:leave|keep|don'?t|do not|nothing|ignore|skip)\\b", p) { return false }
             let (gone, count) = unknown(p, in: json, all)

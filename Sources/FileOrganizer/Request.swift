@@ -714,7 +714,7 @@ struct Request {
         if into == nil, let g = take("\\binto\\s+(?!(?:a|an|the|my|one|folder)\\b)([^\\s,]+(?:(?:,| and|, and) [^\\s,]+)+?)(?:\\s+(?:folders|categories|groups|piles))?\\s*[.!]?\\s*$") {
             if Rx.all("[\\w]+", in: g[1]).filter({ $0.lowercased() != "and" }).allSatisfy({ Self.category($0) != nil }) { byTopic = true } else { t = beforeTopics }
         }
-        let end = "(?=\\s*(?:[,.!?]|\\bfrom\\b|\\b(?:in|on)\\s+(?:my |the )?(?:\(Self.places))\\b|$))"
+        let end = "(?=\\s*(?:[,.!?]|\\bfrom\\b|\\b(?:except|excluding|besides|apart from|other than|but(?: not)?)\\b|\\b(?:in|on)\\s+(?:my |the )?(?:\(Self.places))\\b|$))"
         if into == nil, let g = take("\\b(?:(?:in|into|to|inside|under)\\s+)?(?:a |the |my )?(?:new )?folder (?:called|named)\\s+[\"“]?(.+?)[\"”]?" + end) { into = clean(g[1]) }
         let moving = action != .find && Rx.has("(?i)\\b(?:put|move|(?<!\\b(?:every|each|the|all|any|this|one|a) )file)\\b", text)
         if into == nil, let g = take("\\binto\\s+(?:a |the |my )?(?:new )?(?!(?:separate |different |their own )?(?:folders?|categor\\w*|groups?|types?|order|piles?)\\b)(.+?)(?:\\s+folder)?" + end) { into = clean(g[1]) }

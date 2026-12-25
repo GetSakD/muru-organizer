@@ -258,7 +258,8 @@ final class Dialog {
         // what every word of is understood needs no AI
         let now = open ?? (reviewing ? asked : nil)
         // "also the resume"
-        if reviewing, let now, let g = Rx.groups("(?i)^(?:(?:and|also|add|include|plus|with)\\s+)+(?!(?:\(Request.verbs)|call|name|make|keep|by)\\b)((?:\\S+\\s*){1,6})$", in: said),
+        let more = "(?!(?:\(Request.verbs)|call|name|make|keep|by)\\b)((?:\\S+\\s*){1,6}"
+        if reviewing, let now, !isQuestion, let g = Rx.groups("(?i)^(?:(?:and|also|add|include|plus|with)\\s+)+\(more))$", in: said) ?? Rx.groups("(?i)^(?:(?:and|oh)\\s+)*(?!.*\\b(?:in|into|to|goes?|belongs?|should|is|are)\\b)\(more)?),?\\s+(?:too|as well)[\\s.!]*$", in: said),
            let better = Self.corrected(now, by: "also " + g[1]), better.kinds != now.kinds || better.about != now.about {
             (changing, back) = (true, g[1])
             return await start(better)
