@@ -1,6 +1,6 @@
 // Shows a room: from outside, or walking inside. Measures between two points.
 import * as THREE from "three";
-import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { OrbitControls } from "orbit";
 
 const v3 = (...a) => new THREE.Vector3(...a);
 
