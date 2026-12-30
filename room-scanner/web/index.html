@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Room Scanner</title>
+<meta name="claude:search" content="Turns an iPhone LiDAR recording into a 3D model of a room with photo textures. Open a Stray Scanner recording, wait while it is stitched together in the browser, then turn the room, walk inside, measure between two points and download a GLB file. A dark teal 3D viewer with a sample room, like a small Polycam or Matterport.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&display=swap">
+<style>
+:root{color-scheme:dark;--bg:#0f4650;--deep:#0a323a;--line:#3b727b;--ink:#fff;--soft:#c3dcdf;--tape:#ffd33d;--on:#1d1a08}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,"Helvetica Neue",Arial,sans-serif;display:grid;grid-template-rows:auto minmax(0,1fr);overflow:hidden}
+button,select,input,.pick{font:inherit;font-size:16px;color:inherit;border:0;border-radius:8px;min-height:44px;padding:0 16px;background:var(--deep)}
+button,.pick{cursor:pointer;font-weight:500;white-space:nowrap}
+button:hover,.pick:hover{background:#07272d}
+button:disabled{opacity:.45;cursor:default}
+button[aria-pressed=true]{background:var(--ink);color:#0a323a}
+button.main,button#measure[aria-pressed=true]{background:var(--tape);color:var(--on)}
+button.main:hover{background:#ffe07a}
+:focus-visible,.pick:focus-within{outline:3px solid var(--tape);outline-offset:2px}
+header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 16px;background:var(--deep)}
+header button{background:var(--bg)}
+h1{font-size:22px;font-weight:600;margin:0 auto 0 0;line-height:1.1}
+.pair{display:flex;gap:2px}.pair button{border-radius:0}.pair button:first-child{border-radius:8px 0 0 8px}.pair button:last-child{border-radius:0 8px 8px 0}
+main{position:relative;overflow:hidden}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;outline:0}
+#labels{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+#labels span{position:absolute;left:0;top:0;background:var(--tape);color:var(--on);font-weight:600;padding:2px 10px;border-radius:4px;white-space:nowrap}
+#about{position:absolute;left:16px;bottom:14px;right:16px;pointer-events:none;display:flex;flex-wrap:wrap;align-items:flex-end;gap:6px 28px;padding-top:70px;text-shadow:0 1px 6px #06242a}
+#about::before{content:"";position:absolute;inset:0 -16px -14px;background:linear-gradient(#0a323a00,#0a323ae0);z-index:-1}
+#about h2{font-size:32px;font-weight:600;line-height:1.05;margin:0;overflow-wrap:anywhere}
+#about p{margin:2px 0 0;color:var(--soft)}
+dl{display:flex;gap:22px;margin:0 0 0 auto}dt{font-size:14px;color:var(--soft)}dd{margin:0;font-size:22px;font-weight:600;line-height:1.1;white-space:nowrap}
+#hint{flex-basis:100%;margin:0}
+#panel{position:absolute;top:16px;right:16px;width:min(390px,calc(100% - 32px));max-height:calc(100% - 32px);overflow:auto;background:var(--deep);border-radius:14px;padding:20px;box-shadow:0 14px 40px #0006}
+#panel h2{font-size:24px;line-height:1.1;margin:0 44px 12px 0;font-weight:600}
+#close{position:absolute;top:10px;right:10px;width:44px;padding:0;background:none;font-size:24px}
+ol{margin:0 0 16px;padding-left:1.3em;color:var(--soft)}li{margin:6px 0;padding-left:4px}li::marker{color:var(--tape);font-weight:600}
+a{color:var(--tape)}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px}
+.pick{display:grid;place-items:center;background:var(--bg);position:relative;text-align:center;padding:8px 10px;white-space:normal;line-height:1.2}
+.pick input{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer;padding:0}
+.pick input::file-selector-button{cursor:pointer}
+label.field{display:block;font-size:14px;color:var(--soft)}label.field>*{display:block;width:100%;margin-top:4px;color:var(--ink);background:var(--bg)}
+#status{min-height:1.5em;margin:8px 0;overflow-wrap:anywhere}#status.bad{color:#ffb3a1}#status.good{color:var(--tape)}
+#panel .main{width:100%}
+.small{font-size:14px;color:var(--soft);margin:12px 0 0}
+#meter{height:12px;background:var(--bg);border-radius:6px;overflow:hidden;margin:8px 0 16px}#bar{height:100%;width:0;background:var(--tape);transition:width .3s}
+#working p{display:flex;justify-content:space-between;margin:0;gap:12px}
+body.drop #panel{outline:3px dashed var(--tape);outline-offset:-8px}
+@media(max-width:720px){header{padding:8px;gap:6px}header button{padding:0 11px;font-size:15px}h1{flex:1 0 calc(100% - 130px)}#new{order:0}.pair,#measure,#undo,#save{order:1}#about h2{font-size:26px}#about{left:12px;right:12px}dl{margin:0;gap:18px}dd{font-size:19px}#panel{top:8px;right:8px;width:calc(100% - 16px);max-height:calc(100% - 16px)}}
+@media(prefers-reduced-motion:reduce){#bar{transition:none}}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"}}</script>
+</head><body>
+<header>
+  <h1>Room Scanner</h1>
+  <div class="pair" role="group" aria-label="View"><button data-mode="outside" aria-pressed="true">Outside</button><button data-mode="inside" aria-pressed="false">Inside</button></div>
+  <button id="measure" aria-pressed="false">Measure</button>
+  <button id="undo" hidden>Undo</button>
+  <button id="save" disabled>Download</button>
+  <claude-share></claude-share>
+  <button id="new" class="main" aria-expanded="false" aria-controls="panel">New room</button>
+</header>
+<main>
+  <canvas id="view" tabindex="0" aria-label="3D room"></canvas>
+  <div id="labels"></div>
+  <section id="about" aria-live="polite">
+    <div><h2 id="name">Loading…</h2><p id="note"></p></div>
+    <dl><div><dt>Length</dt><dd id="long">–</dd></div><div><dt>Width</dt><dd id="wide">–</dd></div><div><dt>Height</dt><dd id="high">–</dd></div></dl>
+    <p id="hint"></p>
+  </section>
+  <section id="panel" hidden aria-label="New room">
+    <button id="close" aria-label="Close">×</button>
+    <h2>Build a room from your iPhone</h2>
+    <div id="choose">
+      <ol>
+        <li>Install <a href="https://apps.apple.com/us/app/stray-scanner/id1557051662" target="_blank" rel="noopener">Stray Scanner</a>, free, on an iPhone Pro.</li>
+        <li>Record the room for one or two minutes. Go slowly, and point at the walls, floor, ceiling and all sides of the furniture.</li>
+        <li>Share the recording to this computer with AirDrop, then open it here.</li>
+      </ol>
+      <div class="row">
+        <label class="pick">Open folder<input id="folder" type="file" webkitdirectory multiple></label>
+        <label class="pick">Open zip or .glb<input id="file" type="file" accept=".zip,.glb,application/zip"></label>
+      </div>
+      <p id="status" role="status"></p>
+      <div class="row">
+        <label class="field">Room name<input id="title" maxlength="40" placeholder="My room" autocomplete="off"></label>
+        <label class="field">Quality<select id="quality"><option value="fast">Fast</option><option value="high" selected>High</option><option value="max">Best, slowest</option></select></label>
+      </div>
+      <button id="go" class="main" disabled>Build the 3D room</button>
+      <p class="small">Your recording stays on this device. Nothing is uploaded.</p>
+      <button id="units" style="margin-top:10px;background:none;padding:0;text-decoration:underline">Show metres</button>
+    </div>
+    <div id="working" hidden>
+      <p><span id="stage"></span><span id="percent"></span></p>
+      <div id="meter" role="progressbar" aria-valuemin="0" aria-valuemax="100"><div id="bar"></div></div>
+      <button id="stop" style="background:var(--bg)">Stop</button>
+      <p class="small">Keep this page open until it's done.</p>
+    </div>
+  </section>
+</main>
+<script type="module" src="./app.js"></script>
+</body></html>
