@@ -48,7 +48,7 @@ main() {
 
   open "$app"
   echo "Done. File Organizer is open. It's in the Applications folder inside your home folder."
-  echo "The first time, it downloads its AI model (3 to 6 GB), so give it a few minutes."
+  echo "The first time, it downloads its AI model (about 3 GB), so give it a few minutes."
 }
 
 main "$@" </dev/null
