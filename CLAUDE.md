@@ -2,6 +2,8 @@
 
 A Mac app in Swift that sorts messy folders with an AI model that runs on the Mac. `README.md` says what it does for people. This file is for Claude.
 
+How the owner wants apps to look, work and get built: @.claude/app-style.md
+
 This repository is public. Never commit real names, file lists, paths, screenshots or anything else from someone's own computer.
 
 ## Check your work

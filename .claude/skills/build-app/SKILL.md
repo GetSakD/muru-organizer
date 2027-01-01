@@ -16,6 +16,7 @@ You lead the team. Each agent starts without this conversation, so give it the p
 
 - **Small** (wording, one clear fix, one file): builder, then tester.
 - **Normal** (a feature, or a bug with an unknown cause): planner, builder, then tester and reviewer.
+- **Stress test** or "pure testing": only the tester, on the whole app. Change nothing, and report what it found.
 - **Anything that moves, deletes or overwrites files, or handles keys or personal data**: always include the reviewer, even if it is small.
 
 Every agent costs usage. Run one of each, don't plan what is already clear, and don't repeat an agent's work yourself.
@@ -23,7 +24,7 @@ Every agent costs usage. Run one of each, don't plan what is already clear, and 
 ## Steps
 
 1. Work on a branch, never on `main`. Leave changes that were already there alone.
-2. Planner. If it has a question that changes what gets built, ask the person. Otherwise go on.
+2. Planner. If it has a question that changes the product, or is on the "Ask first" list in `.claude/app-style.md`, ask the person once, with its options and pick. Never ask about technical choices. If it split a big idea into parts, build the first one and say what comes next.
 3. Builder, with the plan.
 4. Tester and reviewer, at the same time.
 5. If either found a real problem, send all of them to the builder in one message, then have the tester check those again. Do this once. If problems remain, stop and say what they are.
@@ -31,4 +32,4 @@ Every agent costs usage. Run one of each, don't plan what is already clear, and 
 
 ## Report
 
-Tell the person in a few plain sentences what changed, what was tested, and what was not tested. Never say that something works if nobody ran it. Link the pull request.
+Keep it short. Start with the result and its link, then what was tested, and what was not tested. Show problems as a numbered list. Never say that something works if nobody ran it.
